@@ -94,6 +94,7 @@ pub mod provider_profiles;
 pub mod request;
 pub mod request_budget;
 pub(crate) mod scale_recommendation;
+pub mod sections;
 pub mod sequence;
 pub mod smart_select;
 pub mod snapshot;
