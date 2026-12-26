@@ -283,13 +283,13 @@ pub fn panel_params(app: &App) -> GenParams {
     GenParams {
         mode: app.ai_image.mode,
         vector_engine: app.ai_image.vector_engine,
-        provider: prefs.map(|p| p.provider).unwrap_or_default(),
+        provider: prefs.as_ref().map(|p| p.provider).unwrap_or_default(),
         custom: matches!(
             app.settings.ai.image_support(),
             crate::ai::ImageSupport::Custom { .. }
         ),
         endpoint: app.settings.ai.endpoint.clone(),
-        model: prefs.map(|p| p.model()).unwrap_or_default(),
+        model: prefs.as_ref().map(|p| p.model()).unwrap_or_default(),
         aspect: app.ai_image.aspect,
         resolution: app.ai_image.resolution,
         count: app.ai_image.count,
@@ -364,7 +364,7 @@ thread_local! {
 
 /// The gallery of this session.
 pub fn gallery() -> Ref<'static, Gallery> {
-    GALLERY.with(|g| g.borrow())
+    GALLERY.with(|g| Ref::map(g.borrow(), |g| g))
 }
 
 /// Put the gallery back as it was at the start: the tests use it.
@@ -375,7 +375,7 @@ pub fn reset() {
 
 /// The gallery of this session, to change it.
 pub fn gallery_mut() -> RefMut<'static, Gallery> {
-    GALLERY.with(|g| g.borrow_mut())
+    GALLERY.with(|g| RefMut::map(g.borrow_mut(), |g| g))
 }
 
 #[cfg(test)]
