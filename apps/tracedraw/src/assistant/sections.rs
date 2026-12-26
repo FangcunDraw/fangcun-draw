@@ -488,18 +488,22 @@ mod tests {
     }
 
     #[test]
-    fn the_fold_state_starts_empty_and_keeps_every_choice() {
+    fn the_fold_state_keeps_every_choice() {
         let mut folds = FoldState::default();
-        assert!(!folds.is_folded(SectionId::Guard));
-        folds.toggle(SectionId::Guard);
+        // The edit check starts folded; unfolding it keeps the choice.
         assert!(folds.is_folded(SectionId::Guard));
         folds.toggle(SectionId::Guard);
         assert!(!folds.is_folded(SectionId::Guard));
+        folds.toggle(SectionId::Guard);
+        assert!(folds.is_folded(SectionId::Guard));
     }
 
     #[test]
     fn folding_twice_folds_a_section_only_once() {
         let mut folds = FoldState::default();
+        folds.unfold(SectionId::Guard);
+        folds.unfold(SectionId::History);
+        folds.unfold(SectionId::Connections);
         folds.fold(SectionId::Proof);
         folds.fold(SectionId::Proof);
         assert_eq!(folds.folded_sections(), &[SectionId::Proof]);
