@@ -303,6 +303,17 @@ def check_rules(build, web):
         rules.append(("the web-only workflow runs by hand", False,
                       ", ".join(triggers)))
 
+    # 6. The jobs that build the site have a timeout, so a stuck run
+    # does not hold its place for ever.
+    for name in ("web", "deploy"):
+        block = job_block(web, name)
+        if "timeout-minutes:" in block:
+            rules.append((f"the {name} job of the web-only workflow has a timeout",
+                          True, "timeout-minutes"))
+        else:
+            rules.append((f"the {name} job of the web-only workflow has no timeout",
+                          False, "no timeout-minutes"))
+
     return rules
 
 

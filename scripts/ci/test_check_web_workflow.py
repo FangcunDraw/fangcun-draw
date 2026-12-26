@@ -75,6 +75,11 @@ WEB_TEXT = (
     "jobs:\n"
     "  web:\n"
     "    runs-on: ubuntu-latest\n"
+    "    timeout-minutes: 45\n"
+    "  deploy:\n"
+    "    needs: web\n"
+    "    runs-on: ubuntu-latest\n"
+    "    timeout-minutes: 15\n"
 )
 
 
@@ -154,6 +159,13 @@ class WebWorkflowTest(unittest.TestCase):
                                "    runs-on: ubuntu-latest\n")
         self.assertIn("the web-only workflow runs on no schedule",
                       failures(rules))
+
+    def test_a_web_job_without_a_timeout_fails(self):
+        rules = self.rules(web=WEB_TEXT.replace("    timeout-minutes: 45\n", ""))
+        self.assertIn(
+            "the web job of the web-only workflow has no timeout",
+            failures(rules),
+        )
 
     def test_the_main_workflow_without_a_schedule_fails(self):
         rules = self.rules(build=build_text(schedule=""))
