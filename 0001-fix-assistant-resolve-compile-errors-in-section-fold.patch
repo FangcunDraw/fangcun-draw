@@ -1,0 +1,216 @@
+From 34354f78c859b221a159e0bbaf44c7a698b53b81 Mon Sep 17 00:00:00 2001
+From: liaoyouyue <172836507+liaoyouyue@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 00:00:00 +0800
+Subject: [PATCH] fix(assistant): resolve compile errors in section folding
+ (#185)
+
+Rename the FoldDefaults `move` field to `move_open` (move is a Rust
+keyword), pass the panel's App to section closures as an argument
+instead of capturing it alongside the &mut App borrow, and borrow
+FontId in shorten() so the badge and title fonts are not moved.
+
+Signed-off-by: liaoyouyue <172836507+liaoyouyue@users.noreply.github.com>
+---
+ apps/tracedraw/src/assistant/sections.rs  |  6 ++--
+ apps/tracedraw/src/ui/assistant_docker.rs | 44 ++++++++++++-----------
+ 2 files changed, 26 insertions(+), 24 deletions(-)
+
+diff --git a/apps/tracedraw/src/assistant/sections.rs b/apps/tracedraw/src/assistant/sections.rs
+index 4f2e953..3fd4e8a 100644
+--- a/apps/tracedraw/src/assistant/sections.rs
++++ b/apps/tracedraw/src/assistant/sections.rs
+@@ -98,7 +98,7 @@ pub struct FoldDefaults {
+     /// The edit check is folded: it explains itself when it blocks.
+     pub guard: bool,
+     /// The exact move is open: it is the panel's main tool.
+-    pub move: bool,
++    pub move_open: bool,
+     /// The instruction preview is open: it appears only while a
+     /// preview is pending, and its steps must be visible then.
+     pub sequence: bool,
+@@ -120,7 +120,7 @@ impl Default for FoldDefaults {
+             presets: true,
+             selection: true,
+             guard: false,
+-            move: true,
++            move_open: true,
+             sequence: true,
+             preview: true,
+             proof: false,
+@@ -138,7 +138,7 @@ impl FoldDefaults {
+             SectionId::Presets => self.presets,
+             SectionId::Selection => self.selection,
+             SectionId::Guard => self.guard,
+-            SectionId::Move => self.move,
++            SectionId::Move => self.move_open,
+             SectionId::Sequence => self.sequence,
+             SectionId::Preview => self.preview,
+             SectionId::Proof => self.proof,
+diff --git a/apps/tracedraw/src/ui/assistant_docker.rs b/apps/tracedraw/src/ui/assistant_docker.rs
+index f8d09a4..58e8fe4 100644
+--- a/apps/tracedraw/src/ui/assistant_docker.rs
++++ b/apps/tracedraw/src/ui/assistant_docker.rs
+@@ -49,7 +49,7 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
+         SectionId::Instruction,
+         &badges,
+         true,
+-        |ui| instruction_section(app, ui),
++        |app, ui| instruction_section(app, ui),
+     );
+     ui.add_space(10.0);
+     section(
+@@ -58,7 +58,7 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
+         SectionId::Presets,
+         &badges,
+         true,
+-        |ui| preset_section(app, ui),
++        |app, ui| preset_section(app, ui),
+     );
+     ui.add_space(10.0);
+     section(
+@@ -67,14 +67,16 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
+         SectionId::Selection,
+         &badges,
+         true,
+-        |ui| selection_card(app, ui),
++        |app, ui| selection_card(app, ui),
+     );
+     ui.add_space(10.0);
+-    section(app, ui, SectionId::Guard, &badges, true, |ui| {
++    section(app, ui, SectionId::Guard, &badges, true, |app, ui| {
+         guard_section(app, ui)
+     });
+     ui.add_space(10.0);
+-    section(app, ui, SectionId::Move, &badges, true, |ui| move_form(app, ui));
++    section(app, ui, SectionId::Move, &badges, true, |app, ui| {
++        move_form(app, ui)
++    });
+     ui.add_space(10.0);
+     section(
+         app,
+@@ -82,17 +84,17 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
+         SectionId::Sequence,
+         &badges,
+         app.assistant_sequence.is_some(),
+-        |ui| sequence_section(app, ui),
++        |app, ui| sequence_section(app, ui),
+     );
+-    section(app, ui, SectionId::Preview, &badges, true, |ui| {
++    section(app, ui, SectionId::Preview, &badges, true, |app, ui| {
+         preview_section(app, ui)
+     });
+     ui.add_space(10.0);
+-    section(app, ui, SectionId::History, &badges, true, |ui| {
++    section(app, ui, SectionId::History, &badges, true, |app, ui| {
+         history::show(app, ui);
+     });
+     ui.add_space(10.0);
+-    section(app, ui, SectionId::Proof, &badges, true, |ui| {
++    section(app, ui, SectionId::Proof, &badges, true, |app, ui| {
+         proof_section(app, ui)
+     });
+     ui.add_space(10.0);
+@@ -103,7 +105,7 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
+         &badges,
+         true,
+         false,
+-        |ui| connections_card(app, ui),
++        |app, ui| connections_card(app, ui),
+     );
+ }
+ 
+@@ -218,12 +220,12 @@ fn badge_chip(ui: &mut Ui, badge: &Badge, room: f32) {
+     let font = egui::FontId::proportional(11.5);
+     let measured = ui
+         .painter()
+-        .layout_no_wrap(badge.text.clone(), font, ink)
++        .layout_no_wrap(badge.text.clone(), font.clone(), ink)
+         .size()
+         .x;
+     let room = (room - BADGE_CHROME).max(12.0);
+     let shown = if measured > room {
+-        shorten(&badge.text, room, font, ui)
++        shorten(&badge.text, room, &font, ui)
+     } else {
+         badge.text.clone()
+     };
+@@ -249,11 +251,11 @@ fn badge_chip(ui: &mut Ui, badge: &Badge, room: f32) {
+ /// The text of a badge or a title, cut short to fit the room it has.
+ ///
+ /// The cut keeps an ellipsis, so the reader knows the text continues.
+-fn shorten(text: &str, room: f32, font: egui::FontId, ui: &Ui) -> String {
++fn shorten(text: &str, room: f32, font: &egui::FontId, ui: &Ui) -> String {
+     let mark = "\u{2026}";
+     let mark_width = ui
+         .painter()
+-        .layout_no_wrap(mark.to_string(), font, Tokens::text())
++        .layout_no_wrap(mark.to_string(), font.clone(), Tokens::text())
+         .size()
+         .x;
+     if mark_width > room {
+@@ -265,7 +267,7 @@ fn shorten(text: &str, room: f32, font: egui::FontId, ui: &Ui) -> String {
+         let candidate: String = cut.iter().collect::<String>() + mark;
+         let width = ui
+             .painter()
+-            .layout_no_wrap(candidate.clone(), font, Tokens::text())
++            .layout_no_wrap(candidate.clone(), font.clone(), Tokens::text())
+             .size()
+             .x;
+         if width <= room {
+@@ -289,7 +291,7 @@ fn collapsible_header(ui: &mut Ui, title: &str, badge: &Badge, open: bool) {
+     let width = ui.available_width();
+     let title_width = ui
+         .painter()
+-        .layout_no_wrap(title.to_string(), title_font, Tokens::text())
++        .layout_no_wrap(title.to_string(), title_font.clone(), Tokens::text())
+         .size()
+         .x;
+     let badge_width = ui
+@@ -315,7 +317,7 @@ fn collapsible_header(ui: &mut Ui, title: &str, badge: &Badge, open: bool) {
+         // The title is drawn into a box of its own width and cut to
+         // fit, so the badge and the chevron keep their room.
+         let title_text = if title_width > title_room {
+-            shorten(title, title_room, title_font, ui)
++            shorten(title, title_room, &title_font, ui)
+         } else {
+             title.to_string()
+         };
+@@ -354,7 +356,7 @@ fn section(
+     id: SectionId,
+     badges: &BadgeState,
+     visible: bool,
+-    add: impl FnOnce(&mut Ui),
++    add: impl FnOnce(&mut App, &mut Ui),
+ ) {
+     section_in(app, ui, id, badges, visible, true, add)
+ }
+@@ -371,7 +373,7 @@ fn section_in(
+     badges: &BadgeState,
+     visible: bool,
+     in_card: bool,
+-    add: impl FnOnce(&mut Ui),
++    add: impl FnOnce(&mut App, &mut Ui),
+ ) {
+     if !visible {
+         return;
+@@ -395,7 +397,7 @@ fn section_in(
+         }
+         if open && in_card {
+             ui.add_space(8.0);
+-            add(ui);
++            add(app, ui);
+         }
+     });
+     if toggled {
+@@ -403,7 +405,7 @@ fn section_in(
+         return;
+     }
+     if open && !in_card {
+-        add(ui);
++        add(app, ui);
+     }
+ }
+ 
+-- 
+2.50.1 (Apple Git-155)
+
