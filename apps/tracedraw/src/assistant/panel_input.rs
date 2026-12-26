@@ -956,6 +956,8 @@ pub struct PanelState {
     pub preset_filter: Option<String>,
     /// The latest preset notice shown under the preset list.
     pub preset_notice: Option<crate::assistant::presets::PresetNotice>,
+    /// The preset being renamed, while its new name is typed (E11).
+    pub preset_renaming: Option<String>,
     next_plan_id: u64,
 }
 
