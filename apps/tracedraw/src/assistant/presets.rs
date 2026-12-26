@@ -149,6 +149,7 @@ pub enum PresetNotice {
     Deleted { name: String },
     Imported { added: usize, replaced: usize },
     Exported,
+    Renamed { name: String },
     Error(PresetError),
     ReadFailed,
     WriteFailed,
@@ -170,6 +171,7 @@ impl PresetNotice {
                 )
             }
             PresetNotice::Exported => tr("preset.notice_exported"),
+            PresetNotice::Renamed { name } => trf("preset.notice_renamed", &[("name", name)]),
             PresetNotice::Error(error) => tr(error.key()),
             PresetNotice::ReadFailed => tr("preset.err_read_failed"),
             PresetNotice::WriteFailed => tr("preset.err_write_failed"),
@@ -281,6 +283,42 @@ pub fn remove_custom(presets: &mut Vec<Preset>, name: &str) -> Option<String> {
         .iter()
         .position(|preset| preset.name.trim() == wanted)?;
     Some(presets.remove(index).name)
+}
+
+/// Give the saved preset named `from` the name `to`.
+///
+/// The new name is checked like a new preset's name. A name another
+/// preset already has is refused, so renaming never quietly replaces a
+/// different preset.
+pub fn rename_custom(
+    presets: &mut Vec<Preset>,
+    from: &str,
+    to: &str,
+) -> Result<PresetNotice, PresetError> {
+    let wanted = from.trim();
+    let index = presets
+        .iter()
+        .position(|preset| preset.name.trim() == wanted)
+        .ok_or(PresetError::NameEmpty)?;
+    let name = to.trim().to_string();
+    if name.is_empty() {
+        return Err(PresetError::NameEmpty);
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(PresetError::NameTooLong);
+    }
+    if name.chars().any(|c| c.is_control()) {
+        return Err(PresetError::NameInvalid);
+    }
+    if presets
+        .iter()
+        .enumerate()
+        .any(|(i, preset)| i != index && preset.name.trim() == name)
+    {
+        return Err(PresetError::DuplicateName);
+    }
+    presets[index].name = name.clone();
+    Ok(PresetNotice::Renamed { name })
 }
 
 /// Serialize the user's presets as a versioned JSON file. Every preset
@@ -598,6 +636,67 @@ mod tests {
         assert_eq!(presets.len(), 1);
         assert_eq!(remove_custom(&mut presets, "One"), None);
         assert_eq!(presets[0].name, "Two");
+    }
+
+    #[test]
+    fn renaming_a_preset_gives_it_the_new_name() {
+        let mut presets = vec![
+            sample("One", "Move", "上移 3 毫米"),
+            sample("Two", "Move", "下移 3 毫米"),
+        ];
+        let notice = rename_custom(&mut presets, " One ", "Renamed").expect("rename");
+        assert_eq!(notice, PresetNotice::Renamed { name: "Renamed".into() });
+        assert_eq!(presets[0].name, "Renamed");
+        assert_eq!(presets[0].category, "Move", "the rest is kept");
+        assert_eq!(presets[0].instruction, "上移 3 毫米", "the rest is kept");
+        assert_eq!(presets.len(), 2, "no preset is added");
+    }
+
+    #[test]
+    fn renaming_onto_a_name_that_is_taken_is_refused() {
+        let mut presets = vec![
+            sample("One", "Move", "上移 3 毫米"),
+            sample("Two", "Move", "下移 3 毫米"),
+        ];
+        assert_eq!(
+            rename_custom(&mut presets, "One", "Two"),
+            Err(PresetError::DuplicateName)
+        );
+        assert_eq!(presets[0].name, "One", "the preset is untouched");
+        assert_eq!(presets[1].name, "Two", "the other is untouched");
+    }
+
+    #[test]
+    fn renaming_to_an_empty_or_too_long_name_is_refused() {
+        let mut presets = vec![sample("One", "Move", "上移 3 毫米")];
+        assert_eq!(
+            rename_custom(&mut presets, "One", "  "),
+            Err(PresetError::NameEmpty)
+        );
+        let long = "x".repeat(MAX_NAME_CHARS + 1);
+        assert_eq!(
+            rename_custom(&mut presets, "One", &long),
+            Err(PresetError::NameTooLong)
+        );
+        assert_eq!(presets[0].name, "One", "the preset is untouched");
+    }
+
+    #[test]
+    fn renaming_a_preset_that_is_not_there_is_refused() {
+        let mut presets = vec![sample("One", "Move", "上移 3 毫米")];
+        assert_eq!(
+            rename_custom(&mut presets, "Missing", "Other"),
+            Err(PresetError::NameEmpty)
+        );
+        assert_eq!(presets[0].name, "One", "the preset is untouched");
+    }
+
+    #[test]
+    fn renaming_a_preset_to_its_own_name_is_allowed() {
+        let mut presets = vec![sample("One", "Move", "上移 3 毫米")];
+        let notice = rename_custom(&mut presets, "One", "One");
+        assert!(notice.is_ok(), "{notice:?}");
+        assert_eq!(presets[0].name, "One");
     }
 
     #[test]

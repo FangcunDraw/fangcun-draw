@@ -107,6 +107,7 @@ impl CandidatePool {
     pub fn new() -> CandidatePool {
         CandidatePool {
             candidates: Vec::new(),
+            selected: 0,
         }
     }
 
@@ -467,7 +468,7 @@ fn redact_word(word: &str) -> String {
         }
     }
     // A long run of base64 text is the picture itself: it is not shown.
-    if word.len() >= 40 && word.chars().all(|c| c.is_ascii_alphanumeric() || "+/=" == c) {
+    if word.len() >= 40 && word.chars().all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c)) {
         return "***".to_string();
     }
     word.to_string()
@@ -659,8 +660,7 @@ mod tests {
 
     #[test]
     fn a_link_answer_fills_the_pool_after_the_link_is_fetched() {
-        let fetcher = FakeFetcher::new(vec![reply(200, Some("image/png"), None, picture(8, 6))
-            .expect("a reply")]);
+        let fetcher = FakeFetcher::new(vec![reply(200, Some("image/png"), None, picture(8, 6))]);
         let mut pool = CandidatePool::new();
         let kept = ingest_into_pool(
             &fetcher,
@@ -679,8 +679,7 @@ mod tests {
 
     #[test]
     fn a_refused_redirect_leaves_the_pool_as_it_was() {
-        let fetcher = FakeFetcher::new(vec![redirect("http://images.example.com/a.png")
-            .expect("a reply")]);
+        let fetcher = FakeFetcher::new(vec![redirect("http://images.example.com/a.png")]);
         let mut pool = CandidatePool::new();
         let result = ingest_into_pool(
             &fetcher,
@@ -696,8 +695,7 @@ mod tests {
 
     #[test]
     fn a_refused_redirect_keeps_the_candidates_the_pool_already_had() {
-        let fetcher = FakeFetcher::new(vec![redirect("https://127.0.0.1/a.png")
-            .expect("a reply")]);
+        let fetcher = FakeFetcher::new(vec![redirect("https://127.0.0.1/a.png")]);
         let mut pool = CandidatePool::new();
         pool.push(Candidate {
             bytes: picture(2, 2),
@@ -720,8 +718,7 @@ mod tests {
 
     #[test]
     fn a_private_address_is_refused_before_any_request_is_made() {
-        let fetcher = FakeFetcher::new(vec![reply(200, Some("image/png"), None, picture(4, 4))
-            .expect("a reply")]);
+        let fetcher = FakeFetcher::new(vec![reply(200, Some("image/png"), None, picture(4, 4))]);
         let mut pool = CandidatePool::new();
         let result = ingest_into_pool(
             &fetcher,
@@ -736,8 +733,7 @@ mod tests {
 
     #[test]
     fn a_refused_answer_says_why_without_the_link() {
-        let fetcher = FakeFetcher::new(vec![redirect("http://images.example.com/a.png")
-            .expect("a reply")]);
+        let fetcher = FakeFetcher::new(vec![redirect("http://images.example.com/a.png")]);
         let mut pool = CandidatePool::new();
         let answer = answer_pictures(
             &fetcher,
@@ -1006,8 +1002,7 @@ mod tests {
     #[test]
     fn a_link_answer_put_into_the_drawing_is_taken_out_by_one_undo() {
         let mut app = crate::app::App::headless();
-        let fetcher = FakeFetcher::new(vec![reply(200, Some("image/png"), None, picture(8, 6))
-            .expect("a reply")]);
+        let fetcher = FakeFetcher::new(vec![reply(200, Some("image/png"), None, picture(8, 6))]);
         let mut pool = CandidatePool::new();
         let kept = ingest_into_pool(
             &fetcher,
@@ -1029,8 +1024,7 @@ mod tests {
     #[test]
     fn a_refused_link_leaves_the_drawing_as_it_was() {
         let mut app = crate::app::App::headless();
-        let fetcher = FakeFetcher::new(vec![redirect("http://images.example.com/a.png")
-            .expect("a reply")]);
+        let fetcher = FakeFetcher::new(vec![redirect("http://images.example.com/a.png")]);
         let mut pool = CandidatePool::new();
         let result = ingest_into_pool(
             &fetcher,

@@ -644,6 +644,7 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     let mut pending_builtin: Option<Builtin> = None;
     let mut pending_custom: Option<Preset> = None;
     let mut pending_delete: Option<String> = None;
+    let mut pending_rename: Option<String> = None;
     let filter = app.assistant_panel.preset_filter.clone();
     for builtin in BUILTINS {
         if !presets::builtin_matches(&builtin, filter.as_deref()) {
@@ -705,6 +706,14 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
             {
                 pending_delete = Some(preset.name.clone());
             }
+            let rename_key = "preset.rename";
+            if ui
+                .add(Ib::with_text(rename_key, tr(rename_key)).small())
+                .on_hover_text(tr("preset.rename_hint"))
+                .clicked()
+            {
+                pending_rename = Some(preset.name.clone());
+            }
         });
     }
 
@@ -743,21 +752,63 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
             app.save_settings();
         }
     }
+    if let Some(name) = pending_rename {
+        // The name goes into the field, so the user can change it and
+        // press Save. The preset it belongs to is remembered, so Save
+        // renames it instead of adding another one.
+        app.assistant_panel.preset_renaming = Some(name.clone());
+        app.assistant_panel.preset_name = name;
+        // The list shows all categories, so the preset stays visible
+        // while it is being renamed.
+        app.assistant_panel.preset_filter = None;
+        app.assistant_panel.preset_notice = None;
+    }
     if save_clicked {
         let name = app.assistant_panel.preset_name.clone();
         let category = app.assistant_panel.preset_category.clone();
         let instruction = app.assistant_panel.input.clone();
-        match presets::save_custom(
-            &mut app.settings.assistant_presets,
-            &name,
-            &category,
-            &instruction,
-        ) {
-            Ok(notice) => {
-                app.assistant_panel.preset_notice = Some(notice);
-                app.save_settings();
+        match app.assistant_panel.preset_renaming.clone() {
+            // A preset that is being renamed keeps its instruction and
+            // category; only the name changes.
+            Some(from) => {
+                let renamed = presets::rename_custom(
+                    &mut app.settings.assistant_presets,
+                    &from,
+                    &name,
+                );
+                app.assistant_panel.preset_renaming = None;
+                match renamed {
+                    Ok(notice) => {
+                        app.assistant_panel.preset_notice = Some(notice);
+                        app.assistant_panel.preset_name.clear();
+                        app.assistant_panel.preset_category.clear();
+                        app.save_settings();
+                    }
+                    Err(error) => {
+                        app.assistant_panel.preset_notice =
+                            Some(PresetNotice::Error(error))
+                    }
+                }
             }
-            Err(error) => app.assistant_panel.preset_notice = Some(PresetNotice::Error(error)),
+            None => match presets::save_custom(
+                &mut app.settings.assistant_presets,
+                &name,
+                &category,
+                &instruction,
+            ) {
+                Ok(notice) => {
+                    app.assistant_panel.preset_notice = Some(notice);
+                    // The name and the category are of the preset just
+                    // saved, so the fields are empty for the next one and
+                    // the saved name does not stay on screen.
+                    app.assistant_panel.preset_name.clear();
+                    app.assistant_panel.preset_category.clear();
+                    app.save_settings();
+                }
+                Err(error) => {
+                    app.assistant_panel.preset_notice = Some(PresetNotice::Error(error))
+                }
+            },
         }
     }
     if import_clicked {
@@ -2828,6 +2879,220 @@ mod render_tests {
         assert!(
             (b.y0 - 10.0).abs() < 0.01 && (b.y1 - 30.0).abs() < 0.01,
             "{b:?}"
+        );
+    }
+
+    /// The buttons of the panel with their text and their rectangle.
+    fn buttons(
+        ctx: &egui::Context,
+        app: &mut App,
+        width: f32,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Rect)> {
+        ctx.enable_accesskit();
+        // One settling frame, so the accessibility tree has every node
+        // placed before the frame with the events.
+        let settle = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 2000.0),
+            )),
+            ..Default::default()
+        };
+        let mut settle_out = ctx.run_ui(settle, |ui| assistant(app, ui));
+        settle_out.textures_delta.clear();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 2000.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| assistant(app, ui));
+        out.textures_delta.clear();
+        out.platform_output
+            .accesskit_update
+            .map(|update| {
+                update
+                    .nodes
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        if node.role() != egui::accesskit::Role::Button {
+                            return None;
+                        }
+                        let bounds = node.bounds()?;
+                        Some((
+                            node.label().unwrap_or_default().to_string(),
+                            egui::Rect::from_min_max(
+                                egui::Pos2::new(bounds.x0 as f32, bounds.y0 as f32),
+                                egui::Pos2::new(bounds.x1 as f32, bounds.y1 as f32),
+                            ),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Press the button with the given text in the panel, and report
+    /// whether there was one.
+    fn press_button(app: &mut App, width: f32, label: &str) -> bool {
+        let ctx = crate::theme::ui_context();
+        let found = buttons(&ctx, app, width, Vec::new())
+            .into_iter()
+            .find(|(text, _)| text == label);
+        let Some((_, rect)) = found else {
+            return false;
+        };
+        let at = rect.center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        buttons(&ctx, app, width, vec![egui::Event::PointerMoved(at)]);
+        buttons(&ctx, app, width, vec![press(true)]);
+        buttons(&ctx, app, width, vec![press(false)]);
+        true
+    }
+
+    /// E11: the fields of the name and the category are of the preset
+    /// just saved, so they are empty for the next one.
+    ///
+    /// The save button of the panel is pressed, so the panel's own way
+    /// of saving is the one under test.
+    #[test]
+    fn saving_a_preset_empties_the_name_and_the_category() {
+        let mut app = App::headless();
+        app.assistant_panel.input = "右移 5 毫米".into();
+        app.assistant_panel.preset_name = "Shift".into();
+        app.assistant_panel.preset_category = "Move".into();
+        assert!(
+            press_button(&mut app, 320.0, &tr("preset.save")),
+            "the save button is in the panel"
+        );
+        assert!(
+            app.settings.assistant_presets.iter().any(|p| p.name == "Shift"),
+            "the preset is saved"
+        );
+        assert!(
+            app.assistant_panel.preset_name.is_empty(),
+            "the name field is empty: {:?}",
+            app.assistant_panel.preset_name
+        );
+        assert!(
+            app.assistant_panel.preset_category.is_empty(),
+            "the category field is empty: {:?}",
+            app.assistant_panel.preset_category
+        );
+
+        // A preset that cannot be saved leaves the fields as they were.
+        // An empty name is refused, so nothing is saved.
+        let mut app = App::headless();
+        app.assistant_panel.input = "右移 5 毫米".into();
+        app.assistant_panel.preset_name = String::new();
+        app.assistant_panel.preset_category = "Move".into();
+        assert!(
+            press_button(&mut app, 320.0, &tr("preset.save")),
+            "the save button is in the panel"
+        );
+        assert!(
+            app.settings.assistant_presets.is_empty(),
+            "nothing is saved"
+        );
+        assert_eq!(
+            app.assistant_panel.preset_category, "Move",
+            "the category is kept"
+        );
+        assert!(
+            app.assistant_panel.preset_notice.is_some(),
+            "the panel says why"
+        );
+    }
+
+    /// E11: a saved preset can be renamed. The rename button puts the
+    /// name into the name field, and Save then renames the preset
+    /// instead of adding another one.
+    #[test]
+    fn renaming_a_preset_changes_its_name_and_keeps_the_rest() {
+        use crate::assistant::presets::Preset;
+
+        let mut app = App::headless();
+        app.settings.assistant_presets.push(Preset {
+            name: "Shift".into(),
+            category: "Move".into(),
+            instruction: "右移 5 毫米".into(),
+        });
+        assert!(
+            press_button(&mut app, 320.0, &tr("preset.rename")),
+            "the rename button is in the panel"
+        );
+        assert_eq!(
+            app.assistant_panel.preset_name, "Shift",
+            "the name is in the field"
+        );
+        assert_eq!(
+            app.assistant_panel.preset_renaming.as_deref(),
+            Some("Shift"),
+            "the preset to rename is remembered"
+        );
+
+        // The user changes the name and saves.
+        app.assistant_panel.preset_name = "Move".into();
+        assert!(
+            press_button(&mut app, 320.0, &tr("preset.save")),
+            "the save button is in the panel"
+        );
+        assert_eq!(app.settings.assistant_presets.len(), 1, "no preset is added");
+        assert_eq!(app.settings.assistant_presets[0].name, "Move", "the new name");
+        assert_eq!(
+            app.settings.assistant_presets[0].category, "Move",
+            "the category is kept"
+        );
+        assert_eq!(
+            app.settings.assistant_presets[0].instruction, "右移 5 毫米",
+            "the instruction is kept"
+        );
+        assert!(
+            app.assistant_panel.preset_renaming.is_none(),
+            "the rename is over"
+        );
+        assert!(
+            app.assistant_panel.preset_name.is_empty(),
+            "the name field is empty: {:?}",
+            app.assistant_panel.preset_name
+        );
+
+        // A name another preset already has is refused, and both presets
+        // stay as they were.
+        let mut app = App::headless();
+        app.settings.assistant_presets.push(Preset {
+            name: "One".into(),
+            category: String::new(),
+            instruction: "上移 3 毫米".into(),
+        });
+        app.settings.assistant_presets.push(Preset {
+            name: "Two".into(),
+            category: String::new(),
+            instruction: "下移 3 毫米".into(),
+        });
+        assert!(
+            press_button(&mut app, 320.0, &tr("preset.rename")),
+            "the rename button is in the panel"
+        );
+        app.assistant_panel.preset_name = "Two".into();
+        assert!(
+            press_button(&mut app, 320.0, &tr("preset.save")),
+            "the save button is in the panel"
+        );
+        assert_eq!(app.settings.assistant_presets.len(), 2, "no preset is added");
+        assert_eq!(app.settings.assistant_presets[0].name, "One", "kept");
+        assert_eq!(app.settings.assistant_presets[1].name, "Two", "kept");
+        assert!(
+            app.assistant_panel.preset_notice.is_some(),
+            "the panel says why"
         );
     }
 }
