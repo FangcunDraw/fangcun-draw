@@ -858,13 +858,32 @@ fn source(app: &mut App, ui: &mut Ui, mode: Mode) {
     });
 }
 
-/// Preview the pictures of the last Generate. Only the action buttons edit
-/// the drawing, so comparing candidates does not create undo steps.
+/// The gallery of the results of the last Generate (#179): the grid of
+/// the pictures, the picture shown large, the comparison with another
+/// picture, making it again with the same settings and throwing a
+/// picture away. Only the action buttons edit the drawing, so
+/// comparing candidates does not create undo steps.
 fn results(app: &mut App, ui: &mut Ui) {
     if app.ai_image.results.is_empty() {
         return;
     }
+    // The gallery keeps the parameters the pictures were made with and
+    // the comparison; the panel only reads them and gives the
+    // commands.
+    let count = app.ai_image.results.len();
+    {
+        let mut g = crate::ai_gallery::gallery_mut();
+        g.sync(app);
+    }
+    let shown = crate::ai_gallery::gallery().select(app.ai_image.result_index, count);
+    app.ai_image.result_index = shown;
+    // What the user asked for in this frame, acted on below the panel
+    // (the panel itself is drawn from the state).
     let mut chosen = None;
+    let mut discarded = None;
+    let mut compare_with = None;
+    let mut step = 0;
+    let mut enlarge = false;
     egui::CollapsingHeader::new(RichText::new(tr("aigen.results")).strong())
         .id_salt("aigen_results")
         .default_open(true)
@@ -876,6 +895,8 @@ fn results(app: &mut App, ui: &mut Ui) {
                         .size(11.0),
                 );
             }
+            // The pictures of the last Generate, as a grid.
+            let compare = crate::ai_gallery::gallery().compare;
             ui.horizontal_wrapped(|ui| {
                 let n = app.ai_image.results.len();
                 let side = if n == 1 {
@@ -893,7 +914,7 @@ fn results(app: &mut App, ui: &mut Ui) {
                         if resp.clicked() {
                             chosen = Some(i);
                         }
-                        if i == app.ai_image.result_index {
+                        if i == shown {
                             ui.painter().rect_stroke(
                                 resp.rect,
                                 2.0,
@@ -901,9 +922,57 @@ fn results(app: &mut App, ui: &mut Ui) {
                                 egui::StrokeKind::Inside,
                             );
                         }
+                        // The picture compared with is marked too.
+                        if compare == Some(i) {
+                            ui.painter().rect_stroke(
+                                resp.rect,
+                                1.0,
+                                egui::Stroke::new(1.0, Tokens::ACCENT),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        // The cross in the corner throws the picture
+                        // away: it leaves the list in memory, and the
+                        // file it came from on the disk stays. The
+                        // cross lies inside the picture, so it never
+                        // covers the next one.
+                        let side = resp.rect.height().min(13.0).max(8.0);
+                        let cross = egui::Rect::from_min_size(
+                            egui::Pos2::new(
+                                resp.rect.max.x - side - 2.0,
+                                resp.rect.min.y + 1.0,
+                            ),
+                            egui::vec2(side, side),
+                        );
+                        let resp = ui
+                            .interact(
+                                cross,
+                                egui::Id::new(("aigen_discard", i)),
+                                Sense::click(),
+                            )
+                            .widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Button,
+                                    true,
+                                    tr("aigen.discard"),
+                                )
+                            });
+                        if resp.clicked() {
+                            discarded = Some(i);
+                        }
+                        ui.painter().text(
+                            cross.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "\u{2715}",
+                            egui::FontId::proportional(10.0),
+                            ui.visuals().text_color(),
+                        );
                     }
                 }
             });
+            // The picture shown large, with the picture it is compared
+            // with beside it.
+            detail(app, ui, shown, &mut compare_with, &mut step, &mut enlarge);
             ui.label(
                 RichText::new(tr("aigen.candidate_note"))
                     .color(Tokens::text_dim())
@@ -912,10 +981,26 @@ fn results(app: &mut App, ui: &mut Ui) {
         });
     if let Some(i) = chosen {
         app.ai_image.result_index = i;
+        crate::ai_gallery::gallery_mut().shown_changed(i);
+    }
+    if step != 0 {
+        let next = crate::ai_gallery::gallery().step(shown, step, count);
+        app.ai_image.result_index = next;
+    }
+    if let Some(other) = compare_with {
+        crate::ai_gallery::gallery_mut().set_compare(other, shown, count);
+    }
+    if let Some(i) = discarded {
+        // The picture leaves the list in memory; the file it came from
+        // on the disk is left alone.
+        crate::ai_gallery::throw_away(app, i);
+    }
+    if enlarge {
+        crate::ai_gallery::gallery_mut().enlarged = true;
     }
     if app.ai_image.result_index < app.ai_image.results.len() {
         let can_replace = app.ai_source_bitmap().is_some() && !app.ai_image.busy();
-        let (insert, replace) = ui.horizontal_wrapped(|ui| {
+        let (insert, replace, make_again) = ui.horizontal_wrapped(|ui| {
             let insert = ui
                 .add_enabled_ui(!app.ai_image.busy(), |ui| ui.ibutton("aigen.place_again"))
                 .inner
@@ -925,8 +1010,21 @@ fn results(app: &mut App, ui: &mut Ui) {
                 .inner
                 .rich_tip(tr("aigen.candidate_note"))
                 .clicked();
-            (insert, replace)
+            let make_again = ui
+                .add_enabled_ui(!app.ai_image.busy(), |ui| ui.ibutton("aigen.make_again"))
+                .inner
+                .rich_tip(tr("aigen.make_again_note"))
+                .clicked();
+            (insert, replace, make_again)
         }).inner;
+        if make_again {
+            // Making the picture again fills the panel only: nothing is
+            // sent and nothing is billed until the user presses
+            // Generate.
+            let params = crate::ai_gallery::gallery().batch.clone();
+            crate::ai_gallery::fill_panel(app, &params);
+            crate::ai_gallery::gallery_mut().set_note("aigen.again_filled");
+        }
         if insert || replace {
             if let Some(img) = app.ai_image.results.get(app.ai_image.result_index).cloned() {
                 if insert {
@@ -936,6 +1034,174 @@ fn results(app: &mut App, ui: &mut Ui) {
                 }
             }
         }
+    }
+    // What just happened, under the pictures. The note shows once and
+    // then goes.
+    let note = crate::ai_gallery::gallery_mut().take_note();
+    if let Some(key) = note {
+        ui.label(
+            RichText::new(tr(key))
+                .color(Tokens::text_dim())
+                .size(11.0),
+        );
+    }
+    // The enlarged picture, in a window of its own.
+    enlarged_window(app, ui.ctx());
+}
+
+/// The picture shown large, with the picture it is compared with
+/// beside it, and the buttons that compare, enlarge and step through
+/// the pictures.
+fn detail(
+    app: &App,
+    ui: &mut Ui,
+    shown: usize,
+    compare_with: &mut Option<usize>,
+    step: &mut i32,
+    enlarge: &mut bool,
+) {
+    let count = app.ai_image.results.len();
+    let compare = crate::ai_gallery::gallery().compare;
+    ui.horizontal_wrapped(|ui| {
+        if let Some(r) = app.ai_image.results.get(shown) {
+            if let Some(tex) = texture(ui.ctx(), &r.png) {
+                let s = tex.size_vec2();
+                let side = ui.available_width().min(240.0);
+                let scale = side / s.x.max(s.y);
+                ui.add(egui::Image::new((tex.id(), s * scale)));
+            }
+        }
+        // The picture compared with, beside the one shown.
+        if let Some(other) = compare {
+            if let Some(r) = app.ai_image.results.get(other) {
+                if let Some(tex) = texture(ui.ctx(), &r.png) {
+                    let s = tex.size_vec2();
+                    let side = ui.available_width().min(180.0);
+                    let scale = side / s.x.max(s.y);
+                    ui.add(egui::Image::new((tex.id(), s * scale)));
+                }
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        let (before, after) = crate::ai_gallery::neighbours(shown, count);
+        if before.is_some()
+            && ui
+                .small_button("\u{25C0}")
+                .rich_tip(tr("aigen.gallery_previous"))
+                .clicked()
+        {
+            *step = -1;
+        }
+        if after.is_some()
+            && ui
+                .small_button("\u{25B6}")
+                .rich_tip(tr("aigen.gallery_next"))
+                .clicked()
+        {
+            *step = 1;
+        }
+        // The picture to compare with: the next one that is not the one
+        // shown.
+        if count > 1
+            && ui
+                .ibutton("aigen.gallery_compare")
+                .rich_tip(tr("aigen.gallery_compare_note"))
+                .clicked()
+        {
+            *compare_with = Some((shown + 1) % count);
+        }
+        if ui
+            .ibutton("aigen.gallery_enlarge")
+            .rich_tip(tr("aigen.gallery_enlarge_note"))
+            .clicked()
+        {
+            *enlarge = true;
+        }
+    });
+}
+
+/// The picture enlarged in a window of its own, as large as the screen
+/// allows. The window is a view: nothing in it changes the drawing.
+fn enlarged_window(app: &mut App, ctx: &egui::Context) {
+    let open = crate::ai_gallery::gallery().enlarged;
+    if !open {
+        return;
+    }
+    let count = app.ai_image.results.len();
+    let shown = app.ai_image.result_index;
+    if count == 0 || shown >= count {
+        crate::ai_gallery::gallery_mut().enlarged = false;
+        return;
+    }
+    let id = egui::Id::new("aigen_enlarged");
+    let mut open = true;
+    let screen = ctx.content_rect();
+    let max = Vec2::new(
+        (screen.width() - 80.0).max(320.0),
+        (screen.height() - 160.0).max(240.0),
+    );
+    let mut zoom = crate::ai_gallery::gallery().zoom;
+    let mut step = 0;
+    egui::Window::new(tr("aigen.gallery_enlarge"))
+        .id(id.with("window"))
+        .open(&mut open)
+        .resizable(true)
+        .default_size(Vec2::new(max.x.min(1000.0), max.y.min(760.0)))
+        .show(ctx, |ui| {
+            let room = ui.available_size().max(Vec2::new(320.0, 240.0));
+            // The picture grows with the zoom, and the window scrolls
+            // when it is bigger than the room.
+            egui::ScrollArea::both()
+                .id_salt("aigen_enlarged_picture")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if let Some(r) = app.ai_image.results.get(shown) {
+                        if let Some(tex) = texture(ctx, &r.png) {
+                            let s = tex.size_vec2();
+                            let scale = zoom * room.x.min(room.y) / s.x.max(s.y);
+                            let size = s * scale;
+                            let (_, at) = ui.allocate_space(size);
+                            ui.painter().image(
+                                tex.id(),
+                                at,
+                                egui::Rect::from_min_size(egui::Pos2::ZERO, s),
+                                egui::Color32::WHITE,
+                            );
+                        }
+                    }
+                });
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .small_button("\u{25C0}")
+                    .rich_tip(tr("aigen.gallery_previous"))
+                    .clicked()
+                {
+                    step = -1;
+                }
+                if ui
+                    .small_button("\u{25B6}")
+                    .rich_tip(tr("aigen.gallery_next"))
+                    .clicked()
+                {
+                    step = 1;
+                }
+                let mut z = zoom;
+                if ui
+                    .add(egui::Slider::new(&mut z, 0.25..=4.0).suffix("x"))
+                    .changed()
+                {
+                    zoom = z;
+                }
+            });
+        });
+    crate::ai_gallery::gallery_mut().set_zoom(zoom);
+    if step != 0 {
+        let next = crate::ai_gallery::gallery().step(shown, step, count);
+        app.ai_image.result_index = next;
+    }
+    if !open {
+        crate::ai_gallery::gallery_mut().enlarged = false;
     }
 }
 
@@ -1827,6 +2093,128 @@ mod tests {
             let mut wrong: Vec<String> = Vec::new();
             for w in [240.0, 280.0, 320.0] {
                 for h in [900.0, 320.0] {
+                    let mut over = (0.0f32, 0.0f32, String::new());
+                    for _ in 0..3 {
+                        over = overflow(&ctx, &mut app, w, h);
+                    }
+                    if over.0 > 0.5 || over.1 > 0.5 {
+                        wrong.push(format!(
+                            "{w}x{h}: {:.0} too wide ({}), {:.0} too high",
+                            over.0.max(0.0),
+                            over.2,
+                            over.1.max(0.0)
+                        ));
+                    }
+                }
+            }
+            assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        });
+    }
+
+    /// A picture of the gallery: a small PNG of its own colour.
+    fn gallery_picture(seed: u8) -> crate::ai_image::GenImage {
+        let img = image::RgbaImage::from_pixel(
+            8,
+            8,
+            image::Rgba([seed, seed.wrapping_add(40), 120, 255]),
+        );
+        let png = crate::bitmap_fx::encode(&img).expect("the picture encodes");
+        crate::ai_image::GenImage {
+            png,
+            width: 8,
+            height: 8,
+        }
+    }
+
+    /// #179: the gallery shows the results as a grid, the picture shown
+    /// can be compared with another one, enlarged, made again with the
+    /// settings it was made with and thrown away. Throwing a picture
+    /// away leaves the drawing alone and the file on the disk alone.
+    #[test]
+    fn the_gallery_shows_compares_enlarges_again_and_throws_away() {
+        crate::i18n::with_thread_language("en", || {
+            let ctx = crate::theme::ui_context();
+            let mut app = ready_app();
+            // The gallery is shared by the session: it starts fresh.
+            crate::ai_gallery::reset();
+            app.ai_image.results = vec![gallery_picture(10), gallery_picture(90)];
+            // The words the pictures were made with.
+            app.ai_image.prompt = "a fox in the snow".into();
+            let shapes_before = app.doc().shapes.len();
+            // The grid, the picture shown and the buttons are there.
+            let tree = widgets(&ctx, &mut app, 360.0, 900.0, Vec::new());
+            let has_button = |tree: &[(egui::accesskit::Role, String, egui::Rect)], label: &str| {
+                tree.iter().any(|(role, text, _)| {
+                    *role == egui::accesskit::Role::Button && text == label
+                })
+            };
+            assert!(has_button(&tree, &tr("aigen.gallery_compare")));
+            assert!(has_button(&tree, &tr("aigen.gallery_enlarge")));
+            assert!(has_button(&tree, &tr("aigen.make_again")));
+            assert!(has_button(&tree, &tr("aigen.discard")));
+            // Comparing: the picture beside the one shown is the other
+            // one, and no request goes out.
+            assert!(click_label(
+                &ctx,
+                &mut app,
+                360.0,
+                900.0,
+                &tr("aigen.gallery_compare")
+            ));
+            assert_eq!(crate::ai_gallery::gallery().compare, Some(1));
+            assert!(app.ai_image.sent.is_empty());
+            // Enlarging: the window opens.
+            assert!(click_label(
+                &ctx,
+                &mut app,
+                360.0,
+                900.0,
+                &tr("aigen.gallery_enlarge")
+            ));
+            assert!(crate::ai_gallery::gallery().enlarged);
+            // Making the picture again: the panel takes the settings of
+            // the pictures, and nothing is sent and nothing is billed
+            // until the user presses Generate.
+            app.ai_image.prompt = "changed".into();
+            assert!(click_label(
+                &ctx,
+                &mut app,
+                360.0,
+                900.0,
+                &tr("aigen.make_again")
+            ));
+            assert!(app.ai_image.sent.is_empty());
+            assert!(!app.ai_image.busy());
+            // The panel holds the words the pictures were made with.
+            assert_eq!(app.ai_image.prompt, "a fox in the snow");
+            // Throwing a picture away: it leaves the list, the drawing
+            // is untouched and no undo step is made.
+            let undo_before = app.doc().shapes.len();
+            assert!(click_label(
+                &ctx,
+                &mut app,
+                360.0,
+                900.0,
+                &tr("aigen.discard")
+            ));
+            assert_eq!(app.ai_image.results.len(), 1);
+            assert_eq!(app.doc().shapes.len(), undo_before);
+            assert_eq!(shapes_before, app.doc().shapes.len());
+        });
+    }
+
+    /// #179: the gallery fits a narrow panel, in every language, with
+    /// pictures to show, compare and enlarge.
+    #[test]
+    fn the_gallery_fits_narrow_panels() {
+        crate::i18n::with_thread_language("en", || {
+            let ctx = crate::theme::ui_context();
+            let mut app = ready_app();
+            crate::ai_gallery::reset();
+            app.ai_image.results = vec![gallery_picture(10), gallery_picture(90)];
+            let mut wrong: Vec<String> = Vec::new();
+            for w in [240.0, 320.0, 400.0] {
+                for h in [900.0, 400.0] {
                     let mut over = (0.0f32, 0.0f32, String::new());
                     for _ in 0..3 {
                         over = overflow(&ctx, &mut app, w, h);

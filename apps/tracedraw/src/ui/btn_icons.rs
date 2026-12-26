@@ -314,6 +314,11 @@ fn exact(key: &str) -> Option<Src> {
         // The picture property bar.
         "toolbar.edit_bitmap" => Src::Pic(Pic::EditBitmap),
         "toolbar.replace_bitmap" | "aigen.place_again" => Src::B(B::Picture),
+        // The gallery of the AI results (#179).
+        "aigen.gallery_enlarge" => Src::Pic(Pic::ZoomPage),
+        "aigen.gallery_compare" => Src::B(B::Parallel),
+        "aigen.make_again" => Src::B(B::Refresh),
+        "aigen.discard" => Src::B(B::Cross),
         "toolbar.crop_bitmap" => Src::Pic(Pic::CropBitmap),
         "toolbar.trace_bitmap" | "menu.bitmaps.quick_trace" => {
             Src::Pic(Pic::QuickTrace)
