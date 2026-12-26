@@ -944,19 +944,18 @@ fn results(app: &mut App, ui: &mut Ui) {
                             ),
                             egui::vec2(side, side),
                         );
-                        let resp = ui
-                            .interact(
-                                cross,
-                                egui::Id::new(("aigen_discard", i)),
-                                Sense::click(),
+                        let resp = ui.interact(
+                            cross,
+                            egui::Id::new(("aigen_discard", i)),
+                            Sense::click(),
+                        );
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                true,
+                                tr("aigen.discard"),
                             )
-                            .widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::WidgetType::Button,
-                                    true,
-                                    tr("aigen.discard"),
-                                )
-                            });
+                        });
                         if resp.clicked() {
                             discarded = Some(i);
                         }
@@ -2140,7 +2139,7 @@ mod tests {
             app.ai_image.results = vec![gallery_picture(10), gallery_picture(90)];
             // The words the pictures were made with.
             app.ai_image.prompt = "a fox in the snow".into();
-            let shapes_before = app.doc().shapes.len();
+            let shapes_before = app.doc().all_layers().map(|l| l.shapes.len()).sum::<usize>();
             // The grid, the picture shown and the buttons are there.
             let tree = widgets(&ctx, &mut app, 360.0, 900.0, Vec::new());
             let has_button = |tree: &[(egui::accesskit::Role, String, egui::Rect)], label: &str| {
@@ -2189,7 +2188,7 @@ mod tests {
             assert_eq!(app.ai_image.prompt, "a fox in the snow");
             // Throwing a picture away: it leaves the list, the drawing
             // is untouched and no undo step is made.
-            let undo_before = app.doc().shapes.len();
+            let undo_before = app.doc().all_layers().map(|l| l.shapes.len()).sum::<usize>();
             assert!(click_label(
                 &ctx,
                 &mut app,
@@ -2198,8 +2197,8 @@ mod tests {
                 &tr("aigen.discard")
             ));
             assert_eq!(app.ai_image.results.len(), 1);
-            assert_eq!(app.doc().shapes.len(), undo_before);
-            assert_eq!(shapes_before, app.doc().shapes.len());
+            assert_eq!(app.doc().all_layers().map(|l| l.shapes.len()).sum::<usize>(), undo_before);
+            assert_eq!(shapes_before, app.doc().all_layers().map(|l| l.shapes.len()).sum::<usize>());
         });
     }
 
