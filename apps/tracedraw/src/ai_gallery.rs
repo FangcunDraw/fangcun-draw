@@ -344,14 +344,14 @@ pub fn fill_panel(app: &mut App, params: &GenParams) {
 /// returned.
 pub fn throw_away(app: &mut App, index: usize) -> Option<usize> {
     let count = app.ai_image.results.len();
+    if index >= count {
+        return None;
+    }
     let shown = app.ai_image.result_index;
     let after = {
         let mut g = gallery_mut();
         g.discard(index, shown, count)
     };
-    if index >= count {
-        return None;
-    }
     app.ai_image.results.remove(index);
     app.ai_image.result_index = after.unwrap_or(0);
     after
@@ -689,5 +689,15 @@ mod tests {
     fn the_mark_of_a_picture_tells_pictures_apart() {
         assert_eq!(picture_mark(&picture(10)), picture_mark(&picture(10)));
         assert_ne!(picture_mark(&picture(10)), picture_mark(&picture(11)));
+    }
+
+    #[test]
+    fn throwing_away_a_picture_that_is_not_there_changes_nothing() {
+        let mut app = App::headless();
+        app.ai_image.results.push(picture(10));
+        app.ai_image.result_index = 0;
+        assert!(throw_away(&mut app, 5).is_none(), "there is no such picture");
+        assert_eq!(app.ai_image.results.len(), 1, "the picture stays");
+        assert_eq!(app.ai_image.result_index, 0, "the picked one stays");
     }
 }
