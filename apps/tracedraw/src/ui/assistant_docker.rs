@@ -2363,6 +2363,10 @@ mod render_tests {
     #[test]
     fn the_guard_section_explains_an_empty_selection() {
         let mut app = App::headless();
+        // The edit check starts folded: unfold it so the block is drawn.
+        app.assistant_panel
+            .folded_sections
+            .unfold(SectionId::Guard);
         let drawn = texts(&mut app, 320.0);
         assert!(
             drawn
@@ -2376,6 +2380,10 @@ mod render_tests {
     #[test]
     fn the_guard_section_confirms_a_clean_selection() {
         let mut app = App::headless();
+        // The edit check starts folded: unfold it so the block is drawn.
+        app.assistant_panel
+            .folded_sections
+            .unfold(SectionId::Guard);
         let id = app
             .new_shape(ShapeKind::Rect {
                 rect: Rect::new(10.0, 10.0, 40.0, 30.0),
@@ -2394,6 +2402,10 @@ mod render_tests {
     #[test]
     fn the_guard_section_gives_the_lock_reason_for_a_locked_object() {
         let mut app = App::headless();
+        // The edit check starts folded: unfold it so the block is drawn.
+        app.assistant_panel
+            .folded_sections
+            .unfold(SectionId::Guard);
         let id = app
             .new_shape(ShapeKind::Rect {
                 rect: Rect::new(10.0, 10.0, 40.0, 30.0),
@@ -2563,6 +2575,10 @@ mod render_tests {
         use std::path::PathBuf;
 
         let mut app = App::headless();
+        // The proof copy starts folded: unfold it so the block is drawn.
+        app.assistant_panel
+            .folded_sections
+            .unfold(SectionId::Proof);
         let drawn = texts(&mut app, 320.0);
         assert!(
             drawn.iter().any(|t| *t == tr("assistant.proof_section")),
@@ -2615,6 +2631,10 @@ mod render_tests {
         use crate::assistant::proof::{ProofError, ProofOutcome};
 
         let mut app = App::headless();
+        // The proof copy starts folded: unfold it so the block is drawn.
+        app.assistant_panel
+            .folded_sections
+            .unfold(SectionId::Proof);
         let error = ProofError::Exists(std::path::PathBuf::from("C:/out/taken.pdf"));
         let message = error.message();
         app.assistant_proof = Some(ProofOutcome::Failed(error));
@@ -3245,6 +3265,11 @@ mod render_tests {
         }
         let drawn = texts(&mut app, 320.0);
         for section in SectionId::ALL {
+            // The instruction preview only appears while a preview is
+            // pending, folded or not; it is not drawn here.
+            if section == SectionId::Sequence && app.assistant_sequence.is_none() {
+                continue;
+            }
             let title = section.title();
             assert!(
                 drawn.iter().any(|t| *t == title),
