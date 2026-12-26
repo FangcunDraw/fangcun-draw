@@ -41,6 +41,7 @@
 use crate::app::App;
 use crate::i18n::tr;
 use crate::theme::Tokens;
+use crate::ui::btn_icons::Ib;
 use crate::ui::tips::RichTip;
 use egui::{Pos2, Sense, Ui, Vec2};
 
@@ -192,12 +193,12 @@ pub fn reference_row(
 /// the later one was, and None when neither was.
 fn order_buttons(ui: &mut Ui, index: usize, count: usize) -> Option<bool> {
     let mut pressed = None;
+    // The arrows are pictures of the project's own icons, not signs of
+    // the text: the interface font has none of them.
     let earlier = ui
         .add_enabled(
             index > 0,
-            egui::Button::new("\u{25B2}")
-                .min_size(Vec2::new(18.0, 14.0))
-                .sense(Sense::click()),
+            Ib::with_text("aigen.ref_up", "").small(),
         )
         .rich_tip_always(tr("docker.move_up"));
     if earlier.clicked() {
@@ -206,9 +207,7 @@ fn order_buttons(ui: &mut Ui, index: usize, count: usize) -> Option<bool> {
     let later = ui
         .add_enabled(
             index + 1 < count,
-            egui::Button::new("\u{25BC}")
-                .min_size(Vec2::new(18.0, 14.0))
-                .sense(Sense::click()),
+            Ib::with_text("aigen.ref_down", "").small(),
         )
         .rich_tip_always(tr("docker.move_down"));
     if later.clicked() {
