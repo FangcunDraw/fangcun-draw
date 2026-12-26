@@ -98,7 +98,7 @@ pub struct FoldDefaults {
     /// The edit check is folded: it explains itself when it blocks.
     pub guard: bool,
     /// The exact move is open: it is the panel's main tool.
-    pub move: bool,
+    pub move_open: bool,
     /// The instruction preview is open: it appears only while a
     /// preview is pending, and its steps must be visible then.
     pub sequence: bool,
@@ -120,7 +120,7 @@ impl Default for FoldDefaults {
             presets: true,
             selection: true,
             guard: false,
-            move: true,
+            move_open: true,
             sequence: true,
             preview: true,
             proof: false,
@@ -138,7 +138,7 @@ impl FoldDefaults {
             SectionId::Presets => self.presets,
             SectionId::Selection => self.selection,
             SectionId::Guard => self.guard,
-            SectionId::Move => self.move,
+            SectionId::Move => self.move_open,
             SectionId::Sequence => self.sequence,
             SectionId::Preview => self.preview,
             SectionId::Proof => self.proof,
