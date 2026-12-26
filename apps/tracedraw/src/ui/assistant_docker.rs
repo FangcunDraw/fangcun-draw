@@ -2919,8 +2919,6 @@ mod render_tests {
     /// of saving is the one under test.
     #[test]
     fn saving_a_preset_empties_the_name_and_the_category() {
-        use crate::assistant::presets;
-
         let mut app = App::headless();
         app.assistant_panel.input = "右移 5 毫米".into();
         app.assistant_panel.preset_name = "Shift".into();
@@ -2945,25 +2943,26 @@ mod render_tests {
         );
 
         // A preset that cannot be saved leaves the fields as they were.
+        // An empty name is refused, so nothing is saved.
         let mut app = App::headless();
         app.assistant_panel.input = "右移 5 毫米".into();
-        app.assistant_panel.preset_name = "Shift".into();
+        app.assistant_panel.preset_name = String::new();
         app.assistant_panel.preset_category = "Move".into();
-        app.settings
-            .assistant_presets
-            .push(presets::Preset {
-                name: "Shift".into(),
-                category: "Move".into(),
-                instruction: "上移 3 毫米".into(),
-            });
         assert!(
             press_button(&mut app, 320.0, &tr("preset.save")),
             "the save button is in the panel"
         );
-        assert_eq!(app.assistant_panel.preset_name, "Shift", "the name is kept");
+        assert!(
+            app.settings.assistant_presets.is_empty(),
+            "nothing is saved"
+        );
         assert_eq!(
             app.assistant_panel.preset_category, "Move",
             "the category is kept"
+        );
+        assert!(
+            app.assistant_panel.preset_notice.is_some(),
+            "the panel says why"
         );
     }
 }
