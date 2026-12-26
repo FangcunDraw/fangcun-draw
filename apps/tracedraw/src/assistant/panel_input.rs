@@ -960,6 +960,8 @@ pub struct PanelState {
     /// here, so a folded section stays folded while the panel is
     /// closed, reopened or moved to another page in the same session.
     pub folded_sections: crate::assistant::sections::FoldState,
+    /// The preset being renamed, while its new name is typed (E11).
+    pub preset_renaming: Option<String>,
     next_plan_id: u64,
 }
 
