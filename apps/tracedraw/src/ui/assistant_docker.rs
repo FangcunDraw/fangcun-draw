@@ -356,7 +356,7 @@ fn section(
     id: SectionId,
     badges: &BadgeState,
     visible: bool,
-    add: impl FnOnce(&mut App, &mut Ui),
+    add: impl FnMut(&mut App, &mut Ui),
 ) {
     section_in(app, ui, id, badges, visible, true, add)
 }
@@ -373,7 +373,7 @@ fn section_in(
     badges: &BadgeState,
     visible: bool,
     in_card: bool,
-    add: impl FnOnce(&mut App, &mut Ui),
+    add: impl FnMut(&mut App, &mut Ui),
 ) {
     if !visible {
         return;
