@@ -1821,6 +1821,73 @@ impl App {
         }
     }
 
+    /// Put the reference picture at `from` at the place `to`: the order
+    /// of the reference materials is the user's own (#174).
+    ///
+    /// The first picture of the list is the one the service takes as the
+    /// example, so the list and the reference picture the panel shows
+    /// are put back in step with each other. The picture at the new
+    /// first place is copied once, as the panel shows it on its own;
+    /// the pictures themselves are not copied, they only change their
+    /// place in the list.
+    ///
+    /// False when a place is not there, or when both places are the
+    /// same; nothing changes then.
+    ///
+    /// The panel calls this with the two places of a drag (see
+    /// `ui/ai_reference_order_ui.rs`).
+    pub fn ai_move_reference(&mut self, from: usize, to: usize) -> bool {
+        if !crate::ai_reference_order::move_reference(
+            &mut self.ai_image.references,
+            from,
+            to,
+        ) {
+            return false;
+        }
+        self.ai_image.source = self.ai_image.references.first().cloned();
+        true
+    }
+
+    /// Put the reference picture at `index` one place earlier.
+    ///
+    /// False when the picture is the first one already, or when there
+    /// is no picture at that place; nothing changes then.
+    pub fn ai_move_reference_up(&mut self, index: usize) -> bool {
+        if !crate::ai_reference_order::move_reference_up(&mut self.ai_image.references, index) {
+            return false;
+        }
+        self.ai_image.source = self.ai_image.references.first().cloned();
+        true
+    }
+
+    /// Put the reference picture at `index` one place later.
+    ///
+    /// False when the picture is the last one already, or when there is
+    /// no picture at that place; nothing changes then.
+    pub fn ai_move_reference_down(&mut self, index: usize) -> bool {
+        if !crate::ai_reference_order::move_reference_down(&mut self.ai_image.references, index) {
+            return false;
+        }
+        self.ai_image.source = self.ai_image.references.first().cloned();
+        true
+    }
+
+    /// Trade the places of two reference pictures.
+    ///
+    /// False when a place is not there, or when both places are the
+    /// same; nothing changes then.
+    ///
+    /// The panel has no button for this yet: it drags a picture onto
+    /// another one instead, which is a move and not a trade.
+    #[allow(dead_code)]
+    pub fn ai_swap_reference(&mut self, a: usize, b: usize) -> bool {
+        if !crate::ai_reference_order::swap_reference(&mut self.ai_image.references, a, b) {
+            return false;
+        }
+        self.ai_image.source = self.ai_image.references.first().cloned();
+        true
+    }
+
     /// The aspect ratio asked for: the reference picture's when matching.
     fn ai_aspect(&self) -> Aspect {
         match (self.ai_image.aspect, &self.ai_image.source) {
@@ -3672,6 +3739,93 @@ mod tests {
             (app.ai_image.results[0].width, app.ai_image.results[0].height),
             (8, 8)
         );
+    }
+
+    /// The reference pictures of an app, told apart by their width.
+    fn reference_app(n: u32) -> App {
+        let mut app = App::headless();
+        for i in 0..n {
+            app.ai_image.references.push(SourceImage {
+                png: vec![i as u8],
+                width: i + 1,
+                height: 1,
+                shape: None,
+            });
+        }
+        app.ai_image.source = app.ai_image.references.first().cloned();
+        app
+    }
+
+    /// The widths of the reference pictures, to see their order.
+    fn widths(app: &App) -> Vec<u32> {
+        app.ai_image.references.iter().map(|r| r.width).collect()
+    }
+
+    #[test]
+    fn a_reference_picture_moves_to_another_place() {
+        let mut app = reference_app(4);
+        assert!(app.ai_move_reference(0, 2));
+        assert_eq!(widths(&app), vec![2, 3, 1, 4]);
+    }
+
+    #[test]
+    fn the_reference_picture_follows_the_first_of_the_list() {
+        let mut app = reference_app(3);
+        assert!(app.ai_move_reference(0, 2));
+        assert_eq!(widths(&app), vec![2, 3, 1]);
+        // The picture the service takes as the example is the first of
+        // the list, so it is the one that was moved there.
+        assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(2));
+    }
+
+    #[test]
+    fn a_place_that_is_not_there_leaves_the_list_and_the_picture_alone() {
+        let mut app = reference_app(3);
+        assert!(!app.ai_move_reference(0, 5));
+        assert_eq!(widths(&app), vec![1, 2, 3]);
+        assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(1));
+        assert!(!app.ai_move_reference(5, 0));
+        assert_eq!(widths(&app), vec![1, 2, 3]);
+        assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(1));
+    }
+
+    #[test]
+    fn a_reference_picture_goes_one_place_earlier_or_later() {
+        let mut app = reference_app(4);
+        assert!(app.ai_move_reference_up(2));
+        assert_eq!(widths(&app), vec![1, 3, 2, 4]);
+        assert!(app.ai_move_reference_down(0));
+        assert_eq!(widths(&app), vec![3, 1, 2, 4]);
+        // The first picture is the example again.
+        assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(3));
+    }
+
+    #[test]
+    fn the_first_picture_cannot_go_earlier_and_the_last_cannot_go_later() {
+        let mut app = reference_app(3);
+        assert!(!app.ai_move_reference_up(0));
+        assert_eq!(widths(&app), vec![1, 2, 3]);
+        assert!(!app.ai_move_reference_down(2));
+        assert_eq!(widths(&app), vec![1, 2, 3]);
+        assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(1));
+    }
+
+    #[test]
+    fn two_reference_pictures_trade_their_places() {
+        let mut app = reference_app(3);
+        assert!(app.ai_swap_reference(0, 2));
+        assert_eq!(widths(&app), vec![3, 2, 1]);
+        assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(3));
+    }
+
+    #[test]
+    fn an_empty_list_cannot_be_reordered() {
+        let mut app = reference_app(0);
+        assert!(!app.ai_move_reference(0, 0));
+        assert!(!app.ai_move_reference_up(0));
+        assert!(!app.ai_move_reference_down(0));
+        assert!(app.ai_image.references.is_empty());
+        assert!(app.ai_image.source.is_none());
     }
 
     #[test]

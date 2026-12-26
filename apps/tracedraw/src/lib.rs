@@ -21,6 +21,7 @@ mod ai_candidates;
 mod ai_image;
 pub mod ai_image_result;
 mod ai_photo;
+mod ai_reference_order;
 mod ai_retry;
 mod arrowhead_library;
 mod ai_vectorize;
