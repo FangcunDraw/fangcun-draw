@@ -606,6 +606,7 @@ fn exact(key: &str) -> Option<Src> {
         "preset.import" => Src::Action(Action::Import),
         "preset.export" => Src::Action(Action::Export),
         "preset.delete" => Src::B(B::Minus),
+        "preset.rename" => Src::B(B::Pencil),
         "preset.item" => Src::B(B::Pencil),
         "preset.category_all" => Src::B(B::List),
         "preset.category" => Src::B(B::Folder),
