@@ -871,11 +871,8 @@ fn results(app: &mut App, ui: &mut Ui) {
     // the comparison; the panel only reads them and gives the
     // commands.
     let count = app.ai_image.results.len();
-    {
-        let mut g = crate::ai_gallery::gallery_mut();
-        g.sync(app);
-    }
-    let shown = crate::ai_gallery::gallery().select(app.ai_image.result_index, count);
+    crate::ai_gallery::gallery_mut(|g| g.sync(app));
+    let shown = crate::ai_gallery::gallery(|g| g.select(app.ai_image.result_index, count));
     app.ai_image.result_index = shown;
     // What the user asked for in this frame, acted on below the panel
     // (the panel itself is drawn from the state).
@@ -896,7 +893,7 @@ fn results(app: &mut App, ui: &mut Ui) {
                 );
             }
             // The pictures of the last Generate, as a grid.
-            let compare = crate::ai_gallery::gallery().compare;
+            let compare = crate::ai_gallery::gallery(|g| g.compare);
             ui.horizontal_wrapped(|ui| {
                 let n = app.ai_image.results.len();
                 let side = if n == 1 {
@@ -980,14 +977,14 @@ fn results(app: &mut App, ui: &mut Ui) {
         });
     if let Some(i) = chosen {
         app.ai_image.result_index = i;
-        crate::ai_gallery::gallery_mut().shown_changed(i);
+        crate::ai_gallery::gallery_mut(|g| g.shown_changed(i));
     }
     if step != 0 {
-        let next = crate::ai_gallery::gallery().step(shown, step, count);
+        let next = crate::ai_gallery::gallery(|g| g.step(shown, step, count));
         app.ai_image.result_index = next;
     }
     if let Some(other) = compare_with {
-        crate::ai_gallery::gallery_mut().set_compare(other, shown, count);
+        crate::ai_gallery::gallery_mut(|g| g.set_compare(other, shown, count));
     }
     if let Some(i) = discarded {
         // The picture leaves the list in memory; the file it came from
@@ -995,7 +992,7 @@ fn results(app: &mut App, ui: &mut Ui) {
         crate::ai_gallery::throw_away(app, i);
     }
     if enlarge {
-        crate::ai_gallery::gallery_mut().enlarged = true;
+        crate::ai_gallery::gallery_mut(|g| g.enlarged = true);
     }
     if app.ai_image.result_index < app.ai_image.results.len() {
         let can_replace = app.ai_source_bitmap().is_some() && !app.ai_image.busy();
@@ -1020,9 +1017,9 @@ fn results(app: &mut App, ui: &mut Ui) {
             // Making the picture again fills the panel only: nothing is
             // sent and nothing is billed until the user presses
             // Generate.
-            let params = crate::ai_gallery::gallery().batch.clone();
+            let params = crate::ai_gallery::gallery(|g| g.batch.clone());
             crate::ai_gallery::fill_panel(app, &params);
-            crate::ai_gallery::gallery_mut().set_note("aigen.again_filled");
+            crate::ai_gallery::gallery_mut(|g| g.set_note("aigen.again_filled"));
         }
         if insert || replace {
             if let Some(img) = app.ai_image.results.get(app.ai_image.result_index).cloned() {
@@ -1036,7 +1033,7 @@ fn results(app: &mut App, ui: &mut Ui) {
     }
     // What just happened, under the pictures. The note shows once and
     // then goes.
-    let note = crate::ai_gallery::gallery_mut().take_note();
+    let note = crate::ai_gallery::gallery_mut(|g| g.take_note());
     if let Some(key) = note {
         ui.label(
             RichText::new(tr(key))
@@ -1060,7 +1057,7 @@ fn detail(
     enlarge: &mut bool,
 ) {
     let count = app.ai_image.results.len();
-    let compare = crate::ai_gallery::gallery().compare;
+    let compare = crate::ai_gallery::gallery(|g| g.compare);
     ui.horizontal_wrapped(|ui| {
         if let Some(r) = app.ai_image.results.get(shown) {
             if let Some(tex) = texture(ui.ctx(), &r.png) {
@@ -1126,14 +1123,14 @@ fn detail(
 /// The picture enlarged in a window of its own, as large as the screen
 /// allows. The window is a view: nothing in it changes the drawing.
 fn enlarged_window(app: &mut App, ctx: &egui::Context) {
-    let open = crate::ai_gallery::gallery().enlarged;
+    let open = crate::ai_gallery::gallery(|g| g.enlarged);
     if !open {
         return;
     }
     let count = app.ai_image.results.len();
     let shown = app.ai_image.result_index;
     if count == 0 || shown >= count {
-        crate::ai_gallery::gallery_mut().enlarged = false;
+        crate::ai_gallery::gallery_mut(|g| g.enlarged = false);
         return;
     }
     let id = egui::Id::new("aigen_enlarged");
@@ -1143,7 +1140,7 @@ fn enlarged_window(app: &mut App, ctx: &egui::Context) {
         (screen.width() - 80.0).max(320.0),
         (screen.height() - 160.0).max(240.0),
     );
-    let mut zoom = crate::ai_gallery::gallery().zoom;
+    let mut zoom = crate::ai_gallery::gallery(|g| g.zoom);
     let mut step = 0;
     egui::Window::new(tr("aigen.gallery_enlarge"))
         .id(id.with("window"))
@@ -1200,13 +1197,13 @@ fn enlarged_window(app: &mut App, ctx: &egui::Context) {
                 }
             });
         });
-    crate::ai_gallery::gallery_mut().set_zoom(zoom);
+    crate::ai_gallery::gallery_mut(|g| g.set_zoom(zoom));
     if step != 0 {
-        let next = crate::ai_gallery::gallery().step(shown, step, count);
+        let next = crate::ai_gallery::gallery(|g| g.step(shown, step, count));
         app.ai_image.result_index = next;
     }
     if !open {
-        crate::ai_gallery::gallery_mut().enlarged = false;
+        crate::ai_gallery::gallery_mut(|g| g.enlarged = false);
     }
 }
 
@@ -2166,7 +2163,7 @@ mod tests {
                 900.0,
                 &tr("aigen.gallery_compare")
             ));
-            assert_eq!(crate::ai_gallery::gallery().compare, Some(1));
+            assert_eq!(crate::ai_gallery::gallery(|g| g.compare), Some(1));
             assert!(app.ai_image.sent.is_empty());
             // Enlarging: the window opens.
             assert!(click_label(
@@ -2176,7 +2173,7 @@ mod tests {
                 900.0,
                 &tr("aigen.gallery_enlarge")
             ));
-            assert!(crate::ai_gallery::gallery().enlarged);
+            assert!(crate::ai_gallery::gallery(|g| g.enlarged));
             // Making the picture again: the panel takes the settings of
             // the pictures, and nothing is sent and nothing is billed
             // until the user presses Generate.
