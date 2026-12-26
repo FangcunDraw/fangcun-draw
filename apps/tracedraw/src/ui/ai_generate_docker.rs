@@ -1086,7 +1086,10 @@ fn detail(
         let (before, after) = crate::ai_gallery::neighbours(shown, count);
         if before.is_some()
             && ui
-                .small_button("\u{25C0}")
+                .add(crate::ui::btn_icons::Ib::with_text(
+                    "aigen.gallery_previous",
+                    "",
+                ))
                 .rich_tip(tr("aigen.gallery_previous"))
                 .clicked()
         {
@@ -1094,7 +1097,7 @@ fn detail(
         }
         if after.is_some()
             && ui
-                .small_button("\u{25B6}")
+                .add(crate::ui::btn_icons::Ib::with_text("aigen.gallery_next", ""))
                 .rich_tip(tr("aigen.gallery_next"))
                 .clicked()
         {
@@ -1172,14 +1175,17 @@ fn enlarged_window(app: &mut App, ctx: &egui::Context) {
                 });
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .small_button("\u{25C0}")
+                    .add(crate::ui::btn_icons::Ib::with_text(
+                        "aigen.gallery_previous",
+                        "",
+                    ))
                     .rich_tip(tr("aigen.gallery_previous"))
                     .clicked()
                 {
                     step = -1;
                 }
                 if ui
-                    .small_button("\u{25B6}")
+                    .add(crate::ui::btn_icons::Ib::with_text("aigen.gallery_next", ""))
                     .rich_tip(tr("aigen.gallery_next"))
                     .clicked()
                 {
