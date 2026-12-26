@@ -956,11 +956,12 @@ fn results(app: &mut App, ui: &mut Ui) {
                         if resp.clicked() {
                             discarded = Some(i);
                         }
-                        ui.painter().text(
-                            cross.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "\u{2715}",
-                            egui::FontId::proportional(10.0),
+                        // The cross comes from the project's own icons:
+                        // the ✕ sign is not in the bundled fonts.
+                        crate::ui::btn_icons::draw(
+                            ui.painter(),
+                            cross,
+                            "aigen.discard",
                             ui.visuals().text_color(),
                         );
                     }
