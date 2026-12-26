@@ -232,9 +232,11 @@ mod tests {
         let moved = refs.get(0).cloned();
         assert!(move_reference(&mut refs, 0, 1));
         let after = refs.get(1).cloned();
-        assert_eq!(moved, after);
-        assert_eq!(after.map(|p| p.width), Some(1));
-        assert_eq!(after.map(|p| p.png.len()), Some(3));
+        // The picture is compared by reference: `after` is used again
+        // below, and taking it by value would move it.
+        assert_eq!(moved.as_ref(), after.as_ref());
+        assert_eq!(after.as_ref().map(|p| p.width), Some(1));
+        assert_eq!(after.as_ref().map(|p| p.png.len()), Some(3));
     }
 
     #[test]
