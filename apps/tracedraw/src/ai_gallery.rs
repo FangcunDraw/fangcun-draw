@@ -11,7 +11,7 @@
 //! step. Making a picture again only fills the panel: nothing is sent
 //! and nothing is billed until the user presses Generate.
 
-use std::cell::{Ref, RefCell, RefMut};
+use std::cell::RefCell;
 
 use crate::ai_image::{
     Aspect, GenImage, ImageGenMode, ImageProvider, ImageResolution, Mode, SourceImage,
@@ -348,10 +348,7 @@ pub fn throw_away(app: &mut App, index: usize) -> Option<usize> {
         return None;
     }
     let shown = app.ai_image.result_index;
-    let after = {
-        let mut g = gallery_mut();
-        g.discard(index, shown, count)
-    };
+    let after = gallery_mut(|g| g.discard(index, shown, count));
     app.ai_image.results.remove(index);
     app.ai_image.result_index = after.unwrap_or(0);
     after
@@ -362,9 +359,12 @@ thread_local! {
     static GALLERY: RefCell<Gallery> = RefCell::new(Gallery::default());
 }
 
-/// The gallery of this session.
-pub fn gallery() -> Ref<'static, Gallery> {
-    GALLERY.with(|g| Ref::map(g.borrow(), |g| g))
+/// Read the gallery of this session.
+///
+/// The borrow lives inside the call: a `Ref` cannot leave the
+/// thread-local's `with` closure, so the work runs there.
+pub fn gallery<T>(read: impl FnOnce(&Gallery) -> T) -> T {
+    GALLERY.with(|g| read(&g.borrow()))
 }
 
 /// Put the gallery back as it was at the start: the tests use it.
@@ -373,9 +373,9 @@ pub fn reset() {
     GALLERY.with(|g| *g.borrow_mut() = Gallery::default());
 }
 
-/// The gallery of this session, to change it.
-pub fn gallery_mut() -> RefMut<'static, Gallery> {
-    GALLERY.with(|g| RefMut::map(g.borrow_mut(), |g| g))
+/// Change the gallery of this session.
+pub fn gallery_mut<T>(edit: impl FnOnce(&mut Gallery) -> T) -> T {
+    GALLERY.with(|g| edit(&mut g.borrow_mut()))
 }
 
 #[cfg(test)]
