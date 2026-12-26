@@ -313,7 +313,7 @@ fn exact(key: &str) -> Option<Src> {
         "pins.fit" => Src::Pic(Pic::ZoomAll),
         // The picture property bar.
         "toolbar.edit_bitmap" => Src::Pic(Pic::EditBitmap),
-        "toolbar.replace_bitmap" | "aigen.place_again" => Src::B(B::Picture),
+        "toolbar.replace_bitmap" | "aigen.place_again" | "aigen.cand_place" => Src::B(B::Picture),
         // The gallery of the AI results (#179).
         "aigen.gallery_enlarge" => Src::Pic(Pic::ZoomPage),
         "aigen.gallery_compare" => Src::B(B::Parallel),
