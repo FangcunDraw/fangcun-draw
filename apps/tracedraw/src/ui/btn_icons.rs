@@ -313,7 +313,7 @@ fn exact(key: &str) -> Option<Src> {
         "pins.fit" => Src::Pic(Pic::ZoomAll),
         // The picture property bar.
         "toolbar.edit_bitmap" => Src::Pic(Pic::EditBitmap),
-        "toolbar.replace_bitmap" | "aigen.place_again" => Src::B(B::Picture),
+        "toolbar.replace_bitmap" | "aigen.place_again" | "aigen.cand_place" => Src::B(B::Picture),
         "toolbar.crop_bitmap" => Src::Pic(Pic::CropBitmap),
         "toolbar.trace_bitmap" | "menu.bitmaps.quick_trace" => {
             Src::Pic(Pic::QuickTrace)
@@ -606,9 +606,13 @@ fn exact(key: &str) -> Option<Src> {
         "preset.import" => Src::Action(Action::Import),
         "preset.export" => Src::Action(Action::Export),
         "preset.delete" => Src::B(B::Minus),
+        "preset.rename" => Src::B(B::Pencil),
         "preset.item" => Src::B(B::Pencil),
         "preset.category_all" => Src::B(B::List),
         "preset.category" => Src::B(B::Folder),
+        // The buttons that put a reference picture one place up or down.
+        "aigen.ref_up" => Src::B(B::ArrowUp),
+        "aigen.ref_down" => Src::B(B::ArrowDown),
         "preset.builtin_move_up_3_mm" => Src::B(B::ArrowUp),
         "preset.builtin_move_down_3_mm" => Src::B(B::ArrowDown),
         "preset.builtin_font_up_20" => Src::B(B::Grow),
