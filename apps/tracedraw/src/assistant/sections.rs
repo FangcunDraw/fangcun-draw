@@ -634,6 +634,23 @@ mod tests {
     }
 
     #[test]
+    fn a_folded_section_still_shows_its_badge() {
+        // The badge is in the title, so a folded section still says how
+        // many objects are blocked or how many are selected. That is the
+        // point of folding a section: it takes less room, but the
+        // state stays in sight.
+        let mut state = state();
+        state.blocked = 2;
+        let mut folds = FoldState::default();
+        folds.fold(SectionId::Selection);
+        assert!(folds.is_folded(SectionId::Selection), "the section is folded");
+        let badge = badge_for(SectionId::Selection, &state);
+        assert_eq!(badge.text, "3", "the badge still counts the selection");
+        let badge = badge_for(SectionId::Guard, &state);
+        assert_eq!(badge.text, "2", "the badge still counts the blockers");
+    }
+
+    #[test]
     fn the_badge_of_a_section_follows_the_state_it_reads() {
         let mut state = state();
         state.selected = 7;
