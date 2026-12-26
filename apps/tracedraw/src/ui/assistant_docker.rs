@@ -356,7 +356,7 @@ fn section(
     id: SectionId,
     badges: &BadgeState,
     visible: bool,
-    mut add: impl FnMut(&mut App, &mut Ui),
+    add: impl FnMut(&mut App, &mut Ui),
 ) {
     section_in(app, ui, id, badges, visible, true, add)
 }
