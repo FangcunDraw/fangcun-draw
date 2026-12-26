@@ -138,16 +138,23 @@ impl Gallery {
             self.order = Some(panel_params(app));
         }
         if marks != self.marks {
+            let was_empty = self.marks.is_empty();
             self.marks = marks;
             self.compare = None;
             if !empty {
-                // New pictures: they carry the parameters of the order
-                // that asked for them. An order started elsewhere (a
-                // menu) takes the parameters of the panel as it is.
-                self.batch = match self.order.take() {
-                    Some(params) => params,
-                    None => panel_params(app),
-                };
+                if let Some(params) = self.order.take() {
+                    // An order was waiting: its pictures carry its
+                    // parameters.
+                    self.batch = params;
+                } else if was_empty {
+                    // The first pictures of a list that was empty
+                    // before, from an order the gallery did not see
+                    // start (a menu): they take the parameters of the
+                    // panel as it is.
+                    self.batch = panel_params(app);
+                }
+                // Otherwise more pictures of the list that is there:
+                // they keep the parameters they were made with.
             }
         }
         if !busy {
@@ -561,9 +568,10 @@ mod tests {
         assert_eq!(g.discard(2, 0, 3), Some(0));
         assert_eq!(g.compare, None);
         // A picture before the one compared with goes: the comparison
-        // follows.
+        // follows, and the picture shown is the same one at its new
+        // place.
         g.compare = Some(2);
-        assert_eq!(g.discard(0, 1, 3), Some(1));
+        assert_eq!(g.discard(0, 1, 3), Some(0));
         assert_eq!(g.compare, Some(1));
     }
 
