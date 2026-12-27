@@ -72,23 +72,33 @@ pub fn duration_text(elapsed_secs: u64) -> String {
     duration_secs_text(elapsed_secs as f64)
 }
 
-/// "took" text for a fractional duration in seconds: whole
-/// milliseconds under a second, one-decimal seconds under a minute,
-/// whole minutes under an hour, whole hours past that.
-pub fn duration_secs_text(elapsed_secs_f: f64) -> String {
+/// The bare compact duration inside a sentence: "127ms", "1.2s", "12m",
+/// "2h". Panels that already say what the time is for ("Read in {time}")
+/// put this into their own key instead of [`duration_secs_text`]'s
+/// "Took …" sentence.
+pub fn duration_compact(elapsed_secs_f: f64) -> String {
     let secs = if elapsed_secs_f.is_finite() && elapsed_secs_f > 0. {
         elapsed_secs_f
     } else {
         0.
     };
-    let n = match bucket_duration(secs) {
+    match bucket_duration(secs) {
         TimeBucket::Duration(d) if d < 1. => format!("{:.0}ms", d * 1000.),
         TimeBucket::Duration(d) => format!("{d:.1}s"),
         TimeBucket::Minutes(m) => format!("{m}m"),
         TimeBucket::Hours(h) => format!("{h}h"),
         _ => format!("{secs:.1}s"),
-    };
-    trf("ui.time_duration", &[("n", &n)])
+    }
+}
+
+/// "took" text for a fractional duration in seconds: whole
+/// milliseconds under a second, one-decimal seconds under a minute,
+/// whole minutes under an hour, whole hours past that.
+pub fn duration_secs_text(elapsed_secs_f: f64) -> String {
+    trf(
+        "ui.time_duration",
+        &[("n", &duration_compact(elapsed_secs_f))],
+    )
 }
 
 #[cfg(test)]
@@ -158,6 +168,28 @@ mod tests {
             assert_eq!(duration_text(2), "Took 2.0s");
             assert_eq!(duration_text(90), "Took 1m");
             assert_eq!(duration_secs_text(0.127), "Took 127ms");
+        });
+    }
+
+    #[test]
+    fn compact_durations_carry_no_sentence_and_match_the_took_text() {
+        crate::i18n::with_thread_language("en", || {
+            for secs in [0., 0.012, 1.25, 59.9, 60., 3_599.9, 7_200.] {
+                let compact = duration_compact(secs);
+                assert!(!compact.contains("Took"), "{secs}: {compact}");
+                assert!(!compact.contains("ui.time"), "{secs}: {compact}");
+                assert_eq!(
+                    duration_secs_text(secs),
+                    format!("Took {compact}"),
+                    "{secs}"
+                );
+            }
+            assert_eq!(duration_compact(0.), "0ms");
+            assert_eq!(duration_compact(0.127), "127ms");
+            assert_eq!(duration_compact(1.25), "1.2s");
+            assert_eq!(duration_compact(750.), "12m");
+            assert_eq!(duration_compact(7_200.), "2h");
+            assert_eq!(duration_compact(f64::NAN), "0ms");
         });
     }
 
