@@ -31,6 +31,7 @@ use tracedraw_core::{
 };
 
 mod batch;
+mod filter;
 
 /// Height of a row.
 const ROW_H: f32 = 22.0;
@@ -55,6 +56,8 @@ struct Actions {
     /// The search text (lower case) while objects not matching it are
     /// left out of the rows drawn now (#4258); empty: all are listed.
     object_filter: String,
+    needle: String,
+    hits: Option<std::sync::Arc<filter::Hits>>,
     layer_plugin: Option<(LayerId, String, usize)>,
     /// Edit Across Layers turned on or off (#3276).
     across: Option<bool>,
@@ -734,28 +737,9 @@ fn square(rect: Rect, x: f32, size: f32) -> Rect {
 /// The layer search text kept between frames (see [`layer_search`]).
 const LAYER_FILTER: &str = "objects_layer_filter";
 
-/// The search field at the top of the panel, over the tree: the layers whose names hold the text
-/// (any case) stay listed, the others are hidden while it is not empty.
+/// Combined name and category search, with a single reset.
 pub(crate) fn layer_search(ui: &mut Ui) {
-    let id = egui::Id::new(LAYER_FILTER);
-    let mut text = ui.data_mut(|d| d.get_temp::<String>(id).unwrap_or_default());
-    ui.horizontal(|ui| {
-        let width = (ui.available_width() - 24.0).max(40.0);
-        ui.add(
-            egui::TextEdit::singleline(&mut text)
-                .hint_text(tr("docker.search_layers"))
-                .desired_width(width),
-        )
-        .rich_tip(tr("docker.search_layers"));
-        if ui
-            .add_enabled(!text.is_empty(), egui::Button::new("×"))
-            .rich_tip(tr("docker.clear"))
-            .clicked()
-        {
-            text.clear();
-        }
-    });
-    ui.data_mut(|d| d.insert_temp(id, text));
+    filter::show(ui);
 }
 
 /// The search text in lower case, empty when no search is on.
@@ -971,10 +955,22 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 0.0;
         let all = app.settings.objects_all_pages;
         let needle = layer_needle(ui);
+        let hits = filter::hits(app, ui, &needle);
+        let filtering = !needle.is_empty() || hits.is_some();
+        let matches = |layer: &Layer| {
+            !layer.guides && hits.as_ref().map_or_else(
+                || layer_hit(layer, &needle),
+                |h| h.layers.contains(&layer.id),
+            )
+        };
+        act.needle = needle.clone();
+        act.hits = hits.clone();
+        let mut any_page = false;
         for page in doc.pages.iter().filter(|p| {
             (all || p.id == app.page)
-                && (needle.is_empty() || p.layers.iter().any(|l| layer_hit(l, &needle)))
+                && (!filtering || p.layers.iter().any(matches))
         }) {
+            any_page = true;
             let current = page.id == app.page;
             let page_open = !app.objects_closed_pages.contains(&page.id);
             let (toggle, resp) = node_row(
@@ -1046,7 +1042,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
                     .iter()
                     .enumerate()
                     .rev()
-                    .filter(|(_, l)| !l.guides && layer_hit(l, &needle))
+                    .filter(|(_, l)| matches(l))
                 {
                     let place = Place {
                         index: i,
@@ -1058,16 +1054,21 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
                     layer_rows(app, ui, layer, place, active, &mut act);
                 }
                 // The page's own guidelines (#1928).
-                if needle.is_empty() {
+                if !filtering {
                     let objects = page.layers.iter().find(|l| l.guides);
                     guides_row(app, ui, &page.guides, objects, Some(page.id), &mut act);
                 }
             }
         }
         act.row_page = None;
-        let master_hit = doc.master.iter().any(|l| layer_hit(l, &needle));
+        let master_hit = doc.master.iter().any(|l| l.page_range.is_none() && matches(l));
+        let ranges_hit = doc.master.iter().any(|l| l.page_range.is_some() && matches(l));
+        if filtering && !any_page && !master_hit && !ranges_hit {
+            ui.add_space(8.0);
+            ui.label(tr("docker.filter_empty"));
+        }
         let master_open = !app.objects_master_closed;
-        if needle.is_empty() || master_hit {
+        if !filtering || master_hit {
             act.toggle_master = node_row(
                 ui,
                 "objects_master",
@@ -1079,14 +1080,14 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
             )
             .0;
         }
-        if master_open && (needle.is_empty() || master_hit) {
+        if master_open && (!filtering || master_hit) {
             let count = doc.master.len();
             for (i, layer) in doc
                 .master
                 .iter()
                 .enumerate()
                 .rev()
-                .filter(|(_, l)| l.page_range.is_none() && !l.guides && layer_hit(l, &needle))
+                .filter(|(_, l)| l.page_range.is_none() && matches(l))
             {
                 let place = Place {
                     index: i,
@@ -1097,67 +1098,69 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
                 };
                 layer_rows(app, ui, layer, place, active, &mut act);
             }
-            if needle.is_empty() {
+            if !filtering {
                 let objects = doc.master.iter().find(|l| l.guides);
                 guides_row(app, ui, &doc.master_guides, objects, None, &mut act);
                 grid_row(app, ui, &mut act);
             }
         }
-        let ranges_open = !app.objects_ranges_closed;
-        let (toggle, response) = node_row(
-            ui,
-            "objects_ranges",
-            &tr("docker.range_pages"),
-            ranges_open,
-            true,
-            true,
-            "docker.range_pages_desc",
-        );
-        act.toggle_ranges = toggle;
-        response.context_menu(|ui| {
-            if ui.ibutton("docker.new_range_layer").clicked() {
-                act.new_range = true;
-                ui.close();
-            }
-        });
-        if ranges_open {
-            if !doc.master.iter().any(|layer| layer.page_range.is_some()) {
-                ui.horizontal(|ui| {
-                    ui.add_space(INDENT + 20.0);
-                    if ui
-                        .small_button(tr("docker.new_range_layer"))
-                        .rich_tip(crate::ui::tips::pair(
-                            "docker.new_range_layer",
-                            "docker.page_range_desc",
-                        ))
-                        .clicked()
-                    {
-                        act.new_range = true;
-                    }
-                });
-            }
-            let count = doc.master.len();
-            for (i, layer) in doc
-                .master
-                .iter()
-                .enumerate()
-                .rev()
-                .filter(|(_, l)| l.page_range.is_some() && layer_hit(l, &needle))
-            {
-                layer_rows(
-                    app,
-                    ui,
-                    layer,
-                    Place {
-                        index: i,
-                        count,
-                        master: true,
-                        shown: doc.layer_shows_on(layer, index),
-                        page: None,
-                    },
-                    active,
-                    &mut act,
-                );
+        if !filtering || ranges_hit {
+            let ranges_open = !app.objects_ranges_closed;
+            let (toggle, response) = node_row(
+                ui,
+                "objects_ranges",
+                &tr("docker.range_pages"),
+                ranges_open,
+                true,
+                true,
+                "docker.range_pages_desc",
+            );
+            act.toggle_ranges = toggle;
+            response.context_menu(|ui| {
+                if ui.ibutton("docker.new_range_layer").clicked() {
+                    act.new_range = true;
+                    ui.close();
+                }
+            });
+            if ranges_open {
+                if !doc.master.iter().any(|layer| layer.page_range.is_some()) {
+                    ui.horizontal(|ui| {
+                        ui.add_space(INDENT + 20.0);
+                        if ui
+                            .small_button(tr("docker.new_range_layer"))
+                            .rich_tip(crate::ui::tips::pair(
+                                "docker.new_range_layer",
+                                "docker.page_range_desc",
+                            ))
+                            .clicked()
+                        {
+                            act.new_range = true;
+                        }
+                    });
+                }
+                let count = doc.master.len();
+                for (i, layer) in doc
+                    .master
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|(_, l)| l.page_range.is_some() && matches(l))
+                {
+                    layer_rows(
+                        app,
+                        ui,
+                        layer,
+                        Place {
+                            index: i,
+                            count,
+                            master: true,
+                            shown: doc.layer_shows_on(layer, index),
+                            page: None,
+                        },
+                        active,
+                        &mut act,
+                    );
+                }
             }
         }
     }
@@ -1307,7 +1310,9 @@ fn layer_rows(
     } else {
         egui::FontId::proportional(13.0)
     };
-    let color = if at.shown {
+    let color = if !act.needle.is_empty() && layer_name_hit(layer, &act.needle) {
+        crate::theme::link_color()
+    } else if at.shown {
         Tokens::text()
     } else {
         Tokens::text_dim()
@@ -1796,14 +1801,17 @@ fn layer_rows(
         let (away, here) = spread_borrowed(app, at.page, layer.id);
         // A search that the layer's own name does not answer lists only
         // the objects that do, and the groups holding them (#4258).
-        let needle = layer_needle(ui);
-        act.object_filter = if needle.is_empty() || layer_name_hit(layer, &needle) {
+        let needle = &act.needle;
+        act.object_filter = if act.hits.is_some() || needle.is_empty() || layer_name_hit(layer, needle) {
             String::new()
         } else {
-            needle
+            needle.clone()
         };
         for s in here.iter().filter_map(|id| app.doc().find_shape(*id)) {
-            if act.object_filter.is_empty() || shape_hit(s, &act.object_filter) {
+            if act.hits.as_ref().map_or_else(
+                || act.object_filter.is_empty() || shape_hit(s, &act.object_filter),
+                |h| h.shows(s.id),
+            ) {
                 object_rows(app, ui, s, LAYER_OBJECT_DEPTH, act);
             }
         }
@@ -1828,7 +1836,10 @@ fn layer_rows(
             if contents.contains(&s.id) || away.contains(&s.id) {
                 continue;
             }
-            if !act.object_filter.is_empty() && !shape_hit(s, &act.object_filter) {
+            if act.hits.as_ref().map_or_else(
+                || !act.object_filter.is_empty() && !shape_hit(s, &act.object_filter),
+                |h| !h.shows(s.id),
+            ) {
                 continue;
             }
             if let Some(k) = skip.as_mut() {
@@ -1840,11 +1851,12 @@ fn layer_rows(
             }
             object_rows(app, ui, s, LAYER_OBJECT_DEPTH, act);
             if Some(s.id) == frame {
+                let hits = act.hits.clone();
                 for c in app
                     .page_layers()
                     .iter()
                     .flat_map(|l| l.shapes.iter().rev())
-                    .filter(|c| contents.contains(&c.id))
+                    .filter(|c| contents.contains(&c.id) && hits.as_ref().is_none_or(|h| h.shows(c.id)))
                 {
                     object_rows(app, ui, c, LAYER_OBJECT_DEPTH + 1, act);
                 }
@@ -2791,7 +2803,9 @@ fn object_rows(app: &App, ui: &mut Ui, s: &Shape, depth: usize, act: &mut Action
     } else {
         filter.clone()
     };
-    let expanded = app.objects_open_groups.contains(&s.id) || !inner.is_empty();
+    let expanded = app.objects_open_groups.contains(&s.id)
+        || !inner.is_empty()
+        || act.hits.as_ref().is_some_and(|h| h.ancestors.contains(&s.id));
     // Rows scrolled out of sight are only laid out: nothing is drawn or
     // asked of them, so a long list costs little.
     if let (Some(resp), true) = (resp, visible) {
@@ -2801,7 +2815,10 @@ fn object_rows(app: &App, ui: &mut Ui, s: &Shape, depth: usize, act: &mut Action
     }
     if let (Some(children), true) = (children, expanded) {
         for c in children.iter().rev() {
-            if inner.is_empty() || shape_hit(c, &inner) {
+            if act.hits.as_ref().map_or_else(
+                || inner.is_empty() || shape_hit(c, &inner),
+                |h| h.shows(c.id),
+            ) {
                 act.object_filter = inner.clone();
                 object_rows(app, ui, c, depth + 1, act);
             }
@@ -2855,6 +2872,10 @@ fn object_row(
     );
     x += size + 7.0;
     let label = object_label(s);
+    let matched = act.hits.as_ref().map_or_else(
+        || !act.needle.is_empty() && label.to_lowercase().contains(&act.needle),
+        |h| h.direct.contains(&s.id),
+    );
     let desc = if s.locked && depth == LAYER_OBJECT_DEPTH {
         "docker.batch_unlock_desc"
     } else {
@@ -2884,7 +2905,7 @@ fn object_row(
             egui::Align2::LEFT_CENTER,
             &label,
             egui::FontId::proportional(13.0),
-            color,
+            if matched { crate::theme::link_color() } else { color },
         );
     }
     // Its own eye and padlock at the right end of the row, so an object

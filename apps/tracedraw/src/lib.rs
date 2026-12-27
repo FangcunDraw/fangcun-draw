@@ -178,6 +178,8 @@ mod help_scene_list;
 mod help_scenes;
 #[cfg(test)]
 mod help_shots;
+#[cfg(test)]
+mod batch_shot;
 mod hunspell;
 mod i18n;
 mod image_dpi;

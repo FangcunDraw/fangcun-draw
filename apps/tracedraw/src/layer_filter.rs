@@ -70,7 +70,7 @@ impl Family {
 }
 
 /// One toggle of the type filter bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LayerFilterKind {
     /// Keep text objects.
     Text,
@@ -168,6 +168,27 @@ impl LayerFilter {
     /// Whether nothing is filtered: no search, no toggle and no flatten.
     pub fn is_default(&self) -> bool {
         self.search.trim().is_empty() && self.kinds.is_empty() && !self.flatten
+    }
+
+    /// Shared by bounded summaries and the docker's full interactive tree.
+    pub(crate) fn accepts(&self, family: Family, locked: bool, hidden: bool) -> bool {
+        use LayerFilterKind::*;
+        let mut any_family = false;
+        let mut matches_family = false;
+        for kind in &self.kinds {
+            match kind {
+                Text | Shape | Image => {
+                    any_family = true;
+                    matches_family |= kind.family() == Some(family);
+                }
+                Locked if !locked => return false,
+                Unlocked if locked => return false,
+                Hidden if !hidden => return false,
+                Visible if hidden => return false,
+                _ => {}
+            }
+        }
+        !any_family || matches_family
     }
 
     /// This filter with `search` set.
@@ -309,18 +330,6 @@ pub fn filter_document(
         return Err(LayerFilterError::QueryTooLong);
     }
 
-    // The family toggles are OR-combined; the state toggles are ANDed.
-    let mut wanted_families: Vec<Family> = Vec::new();
-    for tag in &filter.kinds {
-        if let Some(fam) = tag.family() {
-            wanted_families.push(fam);
-        }
-    }
-    let want_locked = filter.kinds.contains(&LayerFilterKind::Locked);
-    let want_unlocked = filter.kinds.contains(&LayerFilterKind::Unlocked);
-    let want_hidden = filter.kinds.contains(&LayerFilterKind::Hidden);
-    let want_visible = filter.kinds.contains(&LayerFilterKind::Visible);
-
     let mut entries: Vec<MatchedShape> = Vec::new();
     let mut total: usize = 0;
     let mut truncated = false;
@@ -332,12 +341,7 @@ pub fn filter_document(
                 page_index,
                 layer_index,
                 query,
-                &wanted_families,
-                want_locked,
-                want_unlocked,
-                want_hidden,
-                want_visible,
-                filter.flatten,
+                filter,
                 &mut entries,
                 &mut total,
                 &mut truncated,
@@ -363,12 +367,7 @@ fn walk_layer(
     page_index: usize,
     layer_index: usize,
     query: &str,
-    wanted_families: &[Family],
-    want_locked: bool,
-    want_unlocked: bool,
-    want_hidden: bool,
-    want_visible: bool,
-    flatten: bool,
+    filter: &LayerFilter,
     entries: &mut Vec<MatchedShape>,
     total: &mut usize,
     truncated: &mut bool,
@@ -386,20 +385,14 @@ fn walk_layer(
         let name_ok = query.is_empty()
             || ascii_ci_contains(shape.name.as_deref().unwrap_or(""), query)
             || ascii_ci_contains(&layer.name, query);
-        let family_ok = wanted_families.is_empty() || wanted_families.contains(&family);
-        let state_ok = (!want_locked || locked)
-            && (!want_unlocked || !locked)
-            && (!want_hidden || hidden)
-            && (!want_visible || !hidden);
-
-        if name_ok && family_ok && state_ok {
+        if name_ok && filter.accepts(family, locked, hidden) {
             *total += 1;
             if depth > MAX_PATH_DEPTH {
                 *truncated = true;
             }
             if entries.len() < MAX_RESULTS {
                 let mut stored_path = path.clone();
-                if flatten {
+                if filter.flatten {
                     stored_path.clear();
                 }
                 let stored_depth = stored_path.len();
@@ -460,7 +453,7 @@ fn ancestor_tag(kind: &ShapeKind) -> &'static str {
 }
 
 /// The family of a shape kind.
-fn family_of(kind: &ShapeKind) -> Family {
+pub(crate) fn family_of(kind: &ShapeKind) -> Family {
     match kind {
         ShapeKind::Text { .. } => Family::Text,
         ShapeKind::Bitmap { .. } => Family::Image,

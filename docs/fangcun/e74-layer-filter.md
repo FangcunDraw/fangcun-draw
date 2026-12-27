@@ -8,18 +8,12 @@
 
 ## 范围与边界
 
-为图层面板的搜索框和类型筛选栏提供规则：按名称筛选图层与对象、把名称搜索与
-类型开关组合、明确报告空结果、清空回到全部、保留层级或说明扁平结果。本模块
-只有逻辑，没有界面渲染，不新增 24 种语言包键，不改动共享入口
-（`ui/theme.rs`、`settings.rs`、`ui/dockers.rs`）。本次 PR 保持 Draft，只新增
-逻辑模块。
+对象面板顶部的筛选按钮可组合对象类型与状态。名称搜索同时生效，点清除按钮可一次恢复全部。保留原有树形结构、拖放、命名与选区操作，匹配项用主题强调色显示。
 
 本模块只读文档：`filter_document` 接收 `&Document`，从不接收 `&mut Document`，
 也不保存任何对象引用；返回结果只含稳定的 id 与有界字符串，宿主据此渲染。
 
-不在本次范围：图层面板的界面绘制、按钮与搜索框本身、高亮与滚动、空状态的
-文案与截图、多语言键、主版（master）图层（第一版只遍历各页面自身的图层，
-主版图层不参与筛选）。
+纯逻辑的摘要接口仅统计普通页面。交互列表也包含主版与范围图层，保留完整列表，不截断为 200 项。
 
 ## 接口
 
@@ -118,44 +112,10 @@
 | `an_empty_document_gives_the_empty_state` | 空文档（无页面、或空页面）不 panic 且为空状态 |
 | `a_headless_app_document_filters_through_the_real_api` | 通过 `App::headless()` 真实建对象并按名/类别筛选 |
 
-## 接入方式
+## 界面与验证
 
-`apps/tracedraw/src/lib.rs` 在 `mod last_style;` 之后加一行：
+`ui/objects_docker/filter.rs` 使用 `LayerFilter::accepts` 与现有本地化名称检索。激活类型筛选后，以文档实例、编辑版本、语言、查询和类别缓存匹配结果。包含匹配对象的组临时展开，清除后保留原折叠记录。筛选没有文档写入和网络请求。
 
-```rust
-mod layer_filter;
-```
+`cargo test -p tracedraw --lib ui_pr334_shots` 在 230 点宽度下检查中英文组合检索、类型无匹配及清除后恢复的对象行。设置 `FANGCUN_SHOTS` 可导出常规与 150% 图。另运行 `cargo test -p tracedraw --lib layer_filter` 和 `cargo test -p tracedraw --lib objects_docker` 检查规则与面板交互。
 
-后续界面 PR（本次不做）在对象/图层停靠面板里：
-
-1. 搜索框把文本写入 `LayerFilter.search`，`filter_document` 返回结果后渲染列表。
-2. 类型筛选栏把每个开关映射到 `LayerFilterKind`，用 `toggle` / `with_kind` 维护
-   `kinds`；「清空」按钮用 `clear()` 取回默认筛选。
-3. 对命中的 `MatchedShape` 做高亮与滚动定位（按 `page`、`layer`、`shape`）。
-4. `is_empty()` 为真时显示空状态提示；`truncated` 为真时提示结果已裁剪。
-5. 24 种语言的文案键与窄面板截图放到后续 PR，届时按 `docs/i18n.md` 增加。
-
-## 本地验证结果与未验证项
-
-本地环境没有 Rust 工具链（无 `cargo`、`rustc`、`clippy`、`rustfmt`），因此：
-
-- 已完成：对照真实源码核对了 `Document` / `Page` / `Layer` / `Shape` / `ShapeKind`
-  的字段与变体、`App::headless()` 与 `App::run` / `new_shape` 的用法、
-  `lib.rs` 的模块注册风格；逐段按编译器视角检查了所有权与借用（显式栈引用、
-  临时变量先绑定再借用）、结构体字面量字段齐全、无重名局部变量、无对用户或
-  文件数据的裸索引；确认非测试代码没有 `unwrap`、`expect`、`panic!`、`todo!`、
-  `unimplemented!`，没有 `std::fs`、时钟或网络调用，没有 em dash。
-- 未验证：真实编译、`cargo test` 运行结果、`cargo clippy --workspace --tests`
-  告警与 wasm32 构建；需云端 CI 运行下列命令确认。
-
-```sh
-cargo test -p tracedraw --lib layer_filter
-cargo clippy --workspace --tests
-cargo build -p tracedraw
-```
-
-## 可回退方法
-
-删除 `apps/tracedraw/src/layer_filter.rs` 与 `docs/fangcun/e74-layer-filter.md`，
-并移除 `apps/tracedraw/src/lib.rs` 中的 `mod layer_filter;` 一行即可。该模块自包含，
-没有其他模块引用，也没有界面或语言包改动，回退不影响其他功能。
+回退请撤销对应合并提交，避免只删除规则模块导致面板引用失效。
