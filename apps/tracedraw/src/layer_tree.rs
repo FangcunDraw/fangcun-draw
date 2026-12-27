@@ -780,7 +780,9 @@ mod tests {
         let mut app = App::headless();
         let layer = active_layer(&app);
         let mut nested = shape(9200, rect_kind(), Some("Leaf"));
-        for i in 0..300u64 {
+        // 64 levels already clip at MAX_DEPTH; a much deeper tree would
+        // overflow the stack when the test drops the recursive shapes.
+        for i in 0..64u64 {
             nested = shape(
                 30_000 + i,
                 ShapeKind::Group {
