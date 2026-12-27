@@ -708,7 +708,8 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
         row.right()
     };
     let left_max = zoom.map_or(right_end, |rect| rect.left() - 4.0).max(text_x);
-    let left = if doc {
+    // Keep the settings link first and leave the page number outside its click target.
+    let left = if doc && !linked {
         let page = trf(
             "status.page_n_of_m",
             &[
