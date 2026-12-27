@@ -56,6 +56,10 @@ jobs:
         run: |
           python3 scripts/ci/test_check_web_workflow.py
           python3 scripts/ci/check_web_workflow.py
+      - name: Shortcut and tooltip discovery
+        run: |
+          python3 scripts/ci/test_check_shortcut_discovery.py
+          python3 scripts/ci/check_shortcut_discovery.py
       # Pinned so the clippy gate matches what contributors run locally;
       # bump it together with the version noted in AGENTS.md.
       - uses: dtolnay/rust-toolchain@1.97.0
