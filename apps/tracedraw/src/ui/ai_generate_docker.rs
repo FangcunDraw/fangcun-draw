@@ -2341,7 +2341,10 @@ mod tests {
                     screen_rect: Some(screen),
                     ..Default::default()
                 };
-                ctx.run_ui(input, |_| enlarged_window(&mut app, &ctx))
+                let mut out = ctx.run_ui(input, |_| enlarged_window(&mut app, &ctx));
+                // No GPU upload in this test. Inspect the mesh and widget bounds below.
+                out.textures_delta.clear();
+                out
             };
             // Let the floating window finish its initial sizing pass.
             for _ in 0..3 {
