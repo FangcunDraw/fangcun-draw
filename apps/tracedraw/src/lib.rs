@@ -322,6 +322,7 @@ mod print_merge;
 mod printer_query;
 mod printers;
 mod properties_sections;
+mod provider_card;
 #[cfg(target_os = "windows")]
 mod win_print;
 mod qr;
