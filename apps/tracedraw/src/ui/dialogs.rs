@@ -6077,27 +6077,23 @@ pub fn export_format_of(path: &std::path::Path) -> Option<usize> {
         .position(|(_, e)| export_extensions(e).contains(&typed.as_str()))
 }
 
-// Only adjust generated suggestions. A path the user chose stays untouched.
-fn suggested_export_name(stem: &str, ext: &str) -> String {
-    if let Some((base, suffix)) = stem.rsplit_once('.') {
-        if !base.is_empty() && !ext.is_empty() && suffix.eq_ignore_ascii_case(ext) {
-            return stem.to_owned();
-        }
-    }
-    format!("{stem}.{ext}")
-}
-
 #[test]
 fn generated_export_names_keep_one_matching_suffix() {
     for (stem, ext, expected) in [
         ("fc122", "png", "fc122.png"),
         ("fc122.png", "png", "fc122.png"),
+        ("海报.v2.PDF.pdf", "pdf", "海报.v2.pdf"),
+        ("印样.ps.PS", "ps", "印样.PS"),
+        ("poster.png.pdf", "pdf", "poster.png.pdf"),
+        (".pdf", "pdf", ".pdf.pdf"),
         ("fc122.pdf", "pdf", "fc122.pdf"),
         ("海报.v2.PDF", "pdf", "海报.v2.PDF"),
         ("poster.png", "pdf", "poster.png.pdf"),
         ("poster.v1.2", "png", "poster.v1.2.png"),
     ] {
-        assert_eq!(suggested_export_name(stem, ext), expected);
+        let name = crate::files::suggested_export_name(stem, ext);
+        assert_eq!(name, expected);
+        assert_eq!(crate::files::suggested_export_name(&name, ext), name);
     }
 }
 
@@ -6132,7 +6128,7 @@ fn export_save_dialog(app: &App, st: &ExportState, stem: Option<&str>) -> crate:
     if let Some(dir) = folder {
         dialog = dialog.set_directory(dir);
     }
-    dialog.set_file_name(suggested_export_name(&stem, ext))
+    dialog.set_file_name(crate::files::suggested_export_name(&stem, ext))
 }
 
 /// The file `path` chosen in an export's Save dialog: its folder is the
@@ -7239,7 +7235,7 @@ pub fn export_dialog_ok(app: &mut App, st: &ExportState) {
         let st2 = st.clone();
         crate::files::Dialog::new()
             .add_filter(label, &patterns)
-            .set_file_name(suggested_export_name(&stem, &ext))
+            .set_file_name(crate::files::suggested_export_name(&stem, &ext))
             .save_file(app, move |app, path| write(app, path, &st2));
         return;
     }
