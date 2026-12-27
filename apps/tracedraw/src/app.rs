@@ -5973,6 +5973,57 @@ impl App {
         self.docker_last = (self.docker_tab, self.show_dockers);
     }
 
+    /// The docker arrangement the program starts with (E161): the
+    /// starting strip in the right column and nothing else — no left or
+    /// second column, no floating windows, no stacks or locks.
+    fn default_docker_setup() -> crate::settings::DockerSetup {
+        crate::settings::DockerSetup {
+            open: DockerTab::default_strip()
+                .iter()
+                .map(|t| t.key().to_string())
+                .collect(),
+            front: DockerTab::AiGenerate.key().to_string(),
+            ..Default::default()
+        }
+    }
+
+    /// E161: put the interface layout back as at the first start, at
+    /// once: the panels in their starting places, the bars back to the
+    /// chosen workspace's own, the saved widths, the saved second and
+    /// left columns, the floating windows and the image mode's saved
+    /// panel arrangement gone. Nothing of the drawing, the tools, the
+    /// services or the workspace choice changes; a status line says it
+    /// is done.
+    pub fn reset_window_layout(&mut self) {
+        // What was saved about the arrangement goes; the next start
+        // reads the defaults again.
+        self.settings.dockers = None;
+        self.settings.pixel_dockers = None;
+        self.settings.panel_widths.clear();
+        // The bars' visibility back to the chosen workspace's own (a
+        // saved bars set was applied over it at the start).
+        let workspace = self.workspace;
+        self.set_workspace(workspace);
+        let main = Self::default_docker_setup();
+        if self.pixel_edit.is_some() {
+            // In the image mode the drawing's panels are put away: the
+            // put-away copy goes back to the first start, and the image
+            // panels show their own first layout now.
+            if let Some(pe) = self.pixel_edit.as_mut() {
+                pe.main_dockers = Some((main, true));
+            }
+            let pixel = crate::ui::pixel_mode::default_dockers();
+            self.set_docker_setup(&pixel);
+            self.show_dockers = true;
+        } else {
+            self.set_docker_setup(&main);
+        }
+        // An empty left column holds no front tab of its own.
+        self.left_tab = DockerTab::Hints;
+        self.raise_docker = None;
+        self.status = crate::i18n::tr("ui.reset_layout_done");
+    }
+
     /// Whether `tab` is locked in front of its column (#3953).
     pub fn docker_locked(&self, tab: DockerTab) -> bool {
         self.locked_dockers.contains(&tab)
@@ -16840,6 +16891,50 @@ mod tests {
         });
         assert_eq!(third.open_dockers, [DockerTab::Objects]);
         assert!(third.show_dockers && third.inner_dockers.tabs.is_empty());
+    }
+
+    /// E161: resetting the window layout puts the panels, the widths
+    /// and the saved arrangements back as at the first start, and says
+    /// so in the status line.
+    #[test]
+    fn resetting_the_window_layout_puts_the_panels_back() {
+        let mut app = App::headless();
+        app.set_docker_setup(&crate::settings::DockerSetup {
+            open: vec!["docker.hints".into(), "docker.objects".into()],
+            front: "docker.hints".into(),
+            left: vec!["docker.layers".into()],
+            left_front: "docker.layers".into(),
+            left_shown: true,
+            inner: vec!["docker.objects".into()],
+            inner_front: "docker.objects".into(),
+            inner_shown: true,
+            floating: vec![crate::settings::FloatingSetup {
+                tab: "docker.color".into(),
+                pos: [40.0, 60.0],
+                size: [300.0, 300.0],
+                own_window: false,
+                desktop: None,
+            }],
+            ..Default::default()
+        });
+        app.settings.panel_widths.insert("toolbox".into(), 84);
+        app.settings.pixel_dockers = Some(crate::settings::DockerSetup::default());
+
+        app.reset_window_layout();
+
+        assert_eq!(app.open_dockers, DockerTab::default_strip());
+        assert_eq!(app.docker_tab, DockerTab::AiGenerate);
+        assert!(app.left_dockers.is_empty() && !app.show_left_dockers);
+        assert_eq!(app.left_tab, DockerTab::Hints);
+        assert!(app.inner_dockers.tabs.is_empty() && !app.inner_dockers.shown);
+        assert!(app.left_inner_dockers.tabs.is_empty());
+        assert!(app.floating_dockers.is_empty());
+        assert!(app.docker_stacks.iter().all(|st| st.below.is_none()));
+        assert!(app.locked_dockers.is_empty());
+        assert!(app.settings.panel_widths.is_empty());
+        assert!(app.settings.dockers.is_none());
+        assert!(app.settings.pixel_dockers.is_none());
+        assert_eq!(app.status, crate::i18n::tr("ui.reset_layout_done"));
     }
 
     /// Two texts in other fonts grouped, each chosen on its own inside
