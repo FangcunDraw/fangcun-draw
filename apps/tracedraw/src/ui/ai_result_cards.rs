@@ -219,14 +219,18 @@ fn card(
     hit
 }
 
+/// `order` lists the indices of the pictures in the order they are
+/// drawn (E105): the view the filter and sort bar chose. An index is
+/// still the list's own, so a card acts on its own picture.
 pub(super) fn grid(
     app: &App,
     ui: &mut Ui,
+    order: &[usize],
     shown: usize,
     compare: Option<usize>,
 ) -> Option<(usize, Action)> {
     let available = ui.available_width();
-    let count = app.ai_image.results.len();
+    let count = order.len();
     let width = if count == 1 {
         available.min(240.0)
     } else if available >= 166.0 {
@@ -241,7 +245,10 @@ pub(super) fn grid(
     let mut selected = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(6.0);
-        for (index, result) in app.ai_image.results.iter().enumerate() {
+        for &index in order {
+            let Some(result) = app.ai_image.results.get(index) else {
+                continue;
+            };
             let Some(tex) = texture(ui.ctx(), &result.png) else {
                 continue;
             };
@@ -345,7 +352,7 @@ mod tests {
         let id = card_id(1);
         let frame = |events| {
             let mut result = None;
-            draw(&ctx, 180., events, |ui| result = grid(&app, ui, 0, None));
+            draw(&ctx, 180., events, |ui| result = grid(&app, ui, &[0, 1], 0, None));
             result
         };
         frame(vec![]);
@@ -411,6 +418,89 @@ mod tests {
     }
 
     #[test]
+    fn the_results_filter_changes_the_view_without_touching_the_data() {
+        crate::i18n::with_thread_language("en", || {
+            let mut app = sample();
+            app.ai_image.errors.push("offline".into());
+            let ctx = crate::theme::ui_context();
+            ctx.enable_accesskit();
+            let discard = tr("aigen.discard");
+            let enlarge = tr("aigen.gallery_enlarge");
+            let buttons = |tree: &egui::accesskit::TreeUpdate, label: &str| {
+                tree.nodes
+                    .iter()
+                    .filter(|(_, node)| {
+                        node.role() == egui::accesskit::Role::Button
+                            && node.label() == Some(label)
+                    })
+                    .count()
+            };
+            let mut frame = |app: &mut App, events: Vec<Event>| {
+                draw(&ctx, 340., events, |ui| super::super::results(app, ui))
+            };
+            // Every attempt: two cards with their tools and the failed line.
+            let out = frame(&mut app, vec![]);
+            let tree = out
+                .platform_output
+                .accesskit_update
+                .expect("accessible results");
+            assert_eq!(buttons(&tree, &discard), 3);
+            assert_eq!(buttons(&tree, &enlarge), 2);
+            // Only the pictures made: the failed line is hidden, the
+            // data stays.
+            app.ai_image.result_filter = crate::ai_image::ResultFilter::Ok;
+            let out = frame(&mut app, vec![]);
+            let tree = out
+                .platform_output
+                .accesskit_update
+                .expect("accessible results");
+            assert_eq!(buttons(&tree, &discard), 2);
+            assert_eq!(buttons(&tree, &enlarge), 2);
+            assert_eq!(app.ai_image.errors.len(), 1);
+            // Only the failed ones: no card tools, and throwing the line
+            // away touches nothing but the line.
+            app.ai_image.result_filter = crate::ai_image::ResultFilter::Failed;
+            let out = frame(&mut app, vec![]);
+            let tree = out
+                .platform_output
+                .accesskit_update
+                .expect("accessible results");
+            assert_eq!(buttons(&tree, &discard), 1);
+            assert_eq!(buttons(&tree, &enlarge), 0);
+            let bounds = tree
+                .nodes
+                .iter()
+                .find_map(|(_, node)| {
+                    (node.role() == egui::accesskit::Role::Button
+                        && node.label() == Some(discard.as_str()))
+                    .then(|| node.bounds())
+                    .flatten()
+                })
+                .expect("discard button");
+            let pos = Pos2::new(
+                ((bounds.x0 + bounds.x1) / 2.0) as f32,
+                ((bounds.y0 + bounds.y1) / 2.0) as f32,
+            );
+            frame(&mut app, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(
+                    &mut app,
+                    vec![Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    }],
+                );
+            }
+            assert!(app.ai_image.errors.is_empty());
+            assert_eq!(app.ai_image.results.len(), 2);
+            assert!(app.ai_image.sent.is_empty());
+            crate::ai_gallery::reset();
+        });
+    }
+
+    #[test]
     fn disabled_tools_do_not_select_the_compared_picture_while_busy() {
         let mut app = sample();
         let pictures = std::mem::take(&mut app.ai_image.results);
@@ -466,7 +556,7 @@ mod tests {
                 let render = |events| {
                     let mut bounds = Rect::NOTHING;
                     let out = draw(&ctx, width, events, |ui| {
-                        grid(&app, ui, 0, Some(1));
+                        grid(&app, ui, &[0, 1], 0, Some(1));
                         bounds = ui.min_rect();
                     });
                     (

@@ -5,9 +5,9 @@
 
 use crate::ui::btn_icons::IconUi;
 use crate::ai_image::{
-    Aspect, ImageGenMode, ImageProvider, ImageResolution, ImageStatus, Mode, VectorEngine, IDEAS,
-    MAX_COUNT, MAX_PROMPT, MAX_REFERENCES, PALETTES, QUICK_PRESETS, REMIX_IDEAS, STYLES,
-    VECTOR_STYLES,
+    Aspect, ImageGenMode, ImageProvider, ImageResolution, ImageStatus, Mode, ResultFilter,
+    ResultSort, VectorEngine, IDEAS, MAX_COUNT, MAX_PROMPT, MAX_REFERENCES, PALETTES,
+    QUICK_PRESETS, REMIX_IDEAS, STYLES, VECTOR_STYLES,
 };
 use crate::app::App;
 use crate::i18n::{tr, trf};
@@ -954,11 +954,109 @@ fn source(app: &mut App, ui: &mut Ui, mode: Mode) {
 #[path = "ai_result_cards.rs"]
 mod result_cards;
 
-/// The gallery of the results of the last Generate (#179): the grid of
-/// the pictures, the picture shown large, the comparison with another
-/// picture, making it again with the same settings and throwing a
-/// picture away. Only the action buttons edit the drawing, so
-/// comparing candidates does not create undo steps.
+/// The filter and sort bar at the top of the results (E105): chips for
+/// every attempt, only the pictures made and only the failed ones, and
+/// the order the cards are drawn in. Both change the view only: the
+/// list of results and the failed entries stay as they are, and a card
+/// acts on its own picture whichever way it is sorted.
+fn results_filter_bar(app: &mut App, ui: &mut Ui) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for filter in ResultFilter::ALL {
+            let selected = app.ai_image.result_filter == filter;
+            let chip = result_chip(ui, filter.key(), selected);
+            if chip.clicked() && !selected {
+                app.ai_image.result_filter = filter;
+            }
+        }
+        ui.separator();
+        for sort in ResultSort::ALL {
+            let selected = app.ai_image.result_sort == sort;
+            let chip = result_chip(ui, sort.key(), selected);
+            if chip.clicked() && !selected {
+                app.ai_image.result_sort = sort;
+            }
+        }
+    });
+}
+
+/// One chip of the filter and sort bar: a small rounded button, drawn
+/// strong while it is the active choice, and reported to screen readers
+/// as a selectable label.
+fn result_chip(ui: &mut Ui, key: &str, selected: bool) -> egui::Response {
+    let name = tr(key);
+    let mut text = RichText::new(name.clone()).size(12.0);
+    if selected {
+        text = text.strong();
+    }
+    ui.add(egui::Button::new(text).small().corner_radius(9.0))
+        .widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                true,
+                selected,
+                &name,
+            )
+        })
+}
+
+/// The indices of the pictures in the order they are drawn (E105):
+/// newest first, as the list keeps them, or largest first. Only the
+/// order changes; the indices stay the list's own, so the filter and
+/// the sort never touch the data.
+fn result_order(app: &App) -> Vec<usize> {
+    let results = &app.ai_image.results;
+    let mut order: Vec<usize> = (0..results.len()).collect();
+    if app.ai_image.result_sort == ResultSort::Largest {
+        let area = |i: usize| -> u64 {
+            results
+                .get(i)
+                .map(|r| u64::from(r.width) * u64::from(r.height))
+                .unwrap_or(0)
+        };
+        // Stable: pictures of the same size keep their newest-first order.
+        order.sort_by(|&a, &b| area(b).cmp(&area(a)));
+    }
+    order
+}
+
+/// The failed attempts of the run, each with a throw-away button (E105).
+/// They are words about what went wrong: throwing one away removes the
+/// line only, never a picture or an order. True when any row was shown.
+fn failed_rows(app: &mut App, ui: &mut Ui) -> bool {
+    if app.ai_image.errors.is_empty() {
+        return false;
+    }
+    let mut drop = None;
+    for (i, error) in app.ai_image.errors.iter().enumerate() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("! {error}"))
+                    .color(ERROR)
+                    .size(11.0),
+            );
+            if ui
+                .ibutton("aigen.discard")
+                .rich_tip(tr("aigen.discard_note"))
+                .clicked()
+            {
+                drop = Some(i);
+            }
+        });
+    }
+    if let Some(i) = drop {
+        app.ai_image.errors.remove(i);
+    }
+    true
+}
+
+/// The gallery of the results of the last Generate (#179): the filter
+/// and sort bar, the grid of the pictures, the picture shown large, the
+/// comparison with another picture, making it again with the same
+/// settings and throwing a picture away. Only the action buttons edit
+/// the drawing, so comparing candidates does not create undo steps. The
+/// bar filters the view (every attempt, pictures made, failed ones) and
+/// orders it; what it hides stays in the data.
 fn results(app: &mut App, ui: &mut Ui) {
     use result_cards::Action;
     if app.ai_image.results.is_empty() {
@@ -968,6 +1066,7 @@ fn results(app: &mut App, ui: &mut Ui) {
     // the comparison; the panel only reads them and gives the
     // commands.
     let count = app.ai_image.results.len();
+    let filter = app.ai_image.result_filter;
     crate::ai_gallery::gallery_mut(|g| g.sync(app));
     let shown = crate::ai_gallery::gallery(|g| g.select(app.ai_image.result_index, count));
     app.ai_image.result_index = shown;
@@ -981,6 +1080,7 @@ fn results(app: &mut App, ui: &mut Ui) {
         .id_salt("aigen_results")
         .default_open(true)
         .show(ui, |ui| {
+            results_filter_bar(app, ui);
             if app.settings.ai.mock {
                 ui.label(
                     RichText::new(tr("aigen.mock_tip"))
@@ -988,11 +1088,23 @@ fn results(app: &mut App, ui: &mut Ui) {
                         .size(11.0),
                 );
             }
-            let compare = crate::ai_gallery::gallery(|g| g.compare);
-            card = result_cards::grid(app, ui, shown, compare);
-            // The picture shown large, with the picture it is compared
-            // with beside it.
-            detail(app, ui, shown, &mut compare_with, &mut step, &mut enlarge);
+            let order = result_order(app);
+            if filter.shows_pictures() {
+                let compare = crate::ai_gallery::gallery(|g| g.compare);
+                card = result_cards::grid(app, ui, &order, shown, compare);
+                // The picture shown large, with the picture it is
+                // compared with beside it.
+                detail(app, ui, shown, &mut compare_with, &mut step, &mut enlarge);
+            }
+            if filter.shows_failed() && !failed_rows(app, ui) && !filter.shows_pictures() {
+                // The view has nothing in it: a short note instead of an
+                // empty section.
+                ui.label(
+                    RichText::new(tr("aigen.results_none"))
+                        .color(Tokens::text_dim())
+                        .size(11.0),
+                );
+            }
             ui.label(
                 RichText::new(tr("aigen.candidate_note"))
                     .color(Tokens::text_dim())
@@ -1021,7 +1133,7 @@ fn results(app: &mut App, ui: &mut Ui) {
     if enlarge || tool == Some(Action::Enlarge) {
         crate::ai_gallery::gallery_mut(|g| g.enlarged = true);
     }
-    if app.ai_image.result_index < app.ai_image.results.len() {
+    if filter.shows_pictures() && app.ai_image.result_index < app.ai_image.results.len() {
         let can_replace = app.ai_source_bitmap().is_some() && !app.ai_image.busy();
         // Keep each button in the wrapping row. A nested enabled UI starts
         // at the remaining width and cannot move its first item to a new line.
