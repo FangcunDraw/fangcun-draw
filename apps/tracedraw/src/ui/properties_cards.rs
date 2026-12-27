@@ -303,10 +303,7 @@ fn reset(app: &mut App, group: SectionId) -> Result<(), String> {
     for s in selected.iter() {
         let shape = s.id;
         match group {
-            Appearance if s.opacity != 1. => commands.push(Command::SetOpacity {
-                shapes: vec![shape],
-                opacity: 1.,
-            }),
+            Appearance => reset_uniform_opacity(s, &mut commands),
             Corners => {
                 if let ShapeKind::Rect { rect, .. } = &s.kind {
                     commands.push(Command::SetShapeKind {
@@ -386,6 +383,27 @@ fn reset(app: &mut App, group: SectionId) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Match the first active transparency shown by object_opacity_row. A uniform
+/// mask can carry a blend mode or target, so replace only the mask in place.
+fn reset_uniform_opacity(s: &Shape, commands: &mut Vec<Command>) {
+    let current = crate::mixed::ShapeTransparency::of(s);
+    if current.kind != 1 || current.amount == 0. {
+        return;
+    }
+    if let Some(index) = s.effects.iter().position(|fx| matches!(fx, Effect::Transparency { .. })) {
+        let mut effects = s.effects.clone();
+        if let Some(Effect::Transparency { mask, .. }) = effects.get_mut(index) {
+            *mask = crate::mixed::uniform_mask(0.);
+            commands.push(Command::SetEffects { shape: s.id, effects });
+        }
+    } else {
+        commands.push(Command::SetOpacity {
+            shapes: vec![s.id],
+            opacity: 1.,
+        });
+    }
 }
 
 fn clear_effects(s: &Shape, commands: &mut Vec<Command>) {
@@ -480,6 +498,66 @@ mod tests {
         let before = app.engine.undo_len();
         assert!(reset(&mut app, SectionId::Fill).is_err());
         assert_eq!(app.engine.undo_len(), before);
+    }
+
+    #[test]
+    fn properties_cards_reset_only_uniform_opacity_in_one_undo() {
+        use crate::mixed::{uniform_mask, ShapeTransparency, TransparencyField};
+        use tracedraw_core::live::MergeMode;
+        let mut app = App::headless();
+        let blended = rectangle(&mut app);
+        // The same patch used by the Appearance slider on a blended object.
+        let mut settings = crate::ui::toolbar::transparency_state(&app).0;
+        settings.merge = MergeMode::Multiply;
+        app.patch_transparency(&settings, &[TransparencyField::Merge]);
+        settings.amount = 35.;
+        settings.target = 2;
+        app.patch_transparency(&settings, &[TransparencyField::Amount, TransparencyField::Target]);
+        let original = app.doc().find_shape(blended).unwrap().clone();
+        assert_eq!(original.opacity, 1.);
+        assert_eq!(ShapeTransparency::of(&original).amount, 35.);
+
+        let targeted = rectangle(&mut app);
+        let uniform = |amount| Effect::Transparency {
+            mask: uniform_mask(amount),
+            merge: MergeMode::Normal,
+            target: 0,
+        };
+        let stack = |amount| vec![
+            (Effect::Feather { radius: 2. }, true),
+            (uniform(49.), false),
+            (uniform(amount), true),
+            (Effect::FillOpacity { opacity: 0.4 }, true),
+        ];
+        let (effects, parked) = Shape::split_stack(stack(25.));
+        app.run(Command::SetEffectStack { shape: targeted, effects, parked });
+        let gradient = rectangle(&mut app);
+        app.run(Command::SetEffects {
+            shape: gradient,
+            effects: vec![Effect::Transparency {
+                mask: Fill::linear(Color::WHITE, Color::BLACK, 30.),
+                merge: MergeMode::Multiply,
+                target: 1,
+            }],
+        });
+        let plain = rectangle(&mut app);
+        let ids = [blended, targeted, gradient, plain];
+        app.select(ids.to_vec());
+        let before = ids.map(|id| app.doc().find_shape(id).unwrap().clone());
+        let steps = app.engine.undo_len();
+        reset(&mut app, SectionId::Appearance).unwrap();
+        assert_eq!(app.engine.undo_len(), steps + 1);
+        let changed = ShapeTransparency::of(app.doc().find_shape(blended).unwrap());
+        assert_eq!((changed.amount, changed.merge, changed.target), (0., MergeMode::Multiply, 2));
+        assert_eq!(app.doc().find_shape(targeted).unwrap().effect_stack(), stack(0.));
+        assert_eq!(app.doc().find_shape(gradient), Some(&before[2]));
+        assert_eq!(app.doc().find_shape(plain).unwrap().opacity, 1.);
+        reset(&mut app, SectionId::Appearance).unwrap();
+        assert_eq!(app.engine.undo_len(), steps + 1);
+        app.undo();
+        for (id, old) in ids.into_iter().zip(before.iter()) {
+            assert_eq!(app.doc().find_shape(id), Some(old));
+        }
     }
 
     #[test]
