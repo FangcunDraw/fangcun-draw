@@ -527,23 +527,24 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
             if std_button(ui, icons::Action::Open, &tip("toolbar.open"), true, false).clicked() {
                 app.open_dialog();
             }
-            // Recent drawings behind the Open arrow.
-            let recent = app.settings.recent_files.clone();
+            // Recent drawings behind the Open arrow: the pinned ones
+            // first, then the rest from the most recent (#486).
+            let recent = app.settings.recent_sorted();
             let arrow = std_arrow(ui, "open_recent", !recent.is_empty());
             egui::Popup::menu(&arrow)
                 .id(egui::Id::new(("open_recent_menu", bar)))
                 .show(|ui| {
-                    for path in &recent {
-                        let name = path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_default();
+                    for r in &recent {
+                        // A path too long for the row keeps its start
+                        // and its file name, the middle folders give
+                        // way to an ellipsis (#486).
+                        let label = crate::files::elide_middle(&r.path.display().to_string(), 48);
                         if ui
-                            .button(name)
-                            .rich_tip(path.display().to_string())
+                            .button(label)
+                            .rich_tip(r.path.display().to_string())
                             .clicked()
                         {
-                            app.open_path(path.clone());
+                            app.open_path(r.path.clone());
                             ui.close();
                         }
                     }

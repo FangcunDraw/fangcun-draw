@@ -388,6 +388,12 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "crate::assistant::sessions::Store::is_default")]
     pub(crate) assistant_sessions: crate::assistant::sessions::Store,
     pub recent_files: Vec<PathBuf>,
+    /// The documents pinned to the top of the recent list (#486). A
+    /// machine-local list like `recent_files`; empty in the settings
+    /// file until something is pinned, so older settings files read as
+    /// they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_pinned: Vec<PathBuf>,
     /// Options > General: how many documents the recent list keeps, 1 to
     /// `RECENT_DOCUMENTS_MAX` (#4608); the Welcome Screen shows them all,
     /// File > Open Recent the first 10.
@@ -3818,6 +3824,7 @@ impl Default for Settings {
             image_prompt_presets: Default::default(),
             assistant_sessions: Default::default(),
             recent_files: Vec::new(),
+            recent_pinned: Vec::new(),
             recent_documents: default_recent_documents(),
             recent_as_tiles: false,
             workspace: "default".into(),
@@ -4309,6 +4316,7 @@ impl Settings {
             image_prompt_presets: self.image_prompt_presets.clone(),
             assistant_sessions: self.assistant_sessions.clone(),
             recent_files: self.recent_files.clone(),
+            recent_pinned: self.recent_pinned.clone(),
             last_dir: self.last_dir.clone(),
             pattern_folder: self.pattern_folder.clone(),
             last_export_dir: self.last_export_dir.clone(),
@@ -4678,21 +4686,104 @@ impl Settings {
     }
 
     /// Move or insert `path` at the front of the recent list, as long as
-    /// Options > General sets (10 by default, #4608).
+    /// Options > General sets (10 by default, #4608). The Web build
+    /// records nothing: uploads and downloads have no path to reopen.
     pub fn touch_recent(&mut self, path: &std::path::Path) {
-        // Browser uploads and downloads have no path to reopen.
         if crate::files::WEB {
             return;
         }
+        self.record_open(path);
+    }
+
+    /// Record that `path` was opened: one entry only, moved to the front
+    /// as the most recent (#486). Opening a listed document again moves
+    /// it instead of adding a second entry, and pinned documents survive
+    /// the kept count of [`Settings::recent_documents_kept`].
+    pub fn record_open(&mut self, path: &std::path::Path) {
         self.recent_files.retain(|p| !same_document(p, path));
         self.recent_files.insert(0, path.to_path_buf());
-        self.recent_files.truncate(self.recent_documents_kept());
+        self.truncate_recent();
+    }
+
+    /// Cut the recent list to the kept count; pinned entries stay even
+    /// past it (#486).
+    fn truncate_recent(&mut self) {
+        let kept = self.recent_documents_kept();
+        if self.recent_files.len() <= kept {
+            return;
+        }
+        let files = std::mem::take(&mut self.recent_files);
+        let mut kept_files = Vec::with_capacity(kept);
+        for (i, p) in files.into_iter().enumerate() {
+            if i < kept || self.is_pinned(&p) {
+                kept_files.push(p);
+            }
+        }
+        self.recent_files = kept_files;
+    }
+
+    /// Pin or unpin the recent document at `index` (#486). A pinned
+    /// document shows at the top of the list and survives the kept
+    /// count; an unknown index changes nothing.
+    pub fn pin(&mut self, index: usize, on: bool) {
+        let Some(path) = self.recent_files.get(index).cloned() else {
+            return;
+        };
+        let listed = self.is_pinned(&path);
+        if on && !listed {
+            self.recent_pinned.insert(0, path);
+        } else if !on {
+            self.recent_pinned.retain(|q| {
+                q != &path && path_key(q, cfg!(windows)) != path_key(&path, cfg!(windows))
+            });
+        }
+    }
+
+    /// Whether the recent document `path` is pinned to the top (#486).
+    /// Same spellings of one file answer the same (see
+    /// [`Settings::touch_recent`]).
+    pub fn is_pinned(&self, path: &std::path::Path) -> bool {
+        self.recent_pinned
+            .iter()
+            .any(|q| q == path || path_key(q, cfg!(windows)) == path_key(path, cfg!(windows)))
+    }
+
+    /// The recent documents in display order: the pinned ones first,
+    /// then the rest from the most recent (#486).
+    pub fn recent_sorted(&self) -> Vec<RecentFile> {
+        let mut pinned = Vec::new();
+        let mut rest = Vec::new();
+        for p in &self.recent_files {
+            if self.is_pinned(p) {
+                pinned.push(RecentFile {
+                    path: p.clone(),
+                    pinned: true,
+                });
+            } else {
+                rest.push(RecentFile {
+                    path: p.clone(),
+                    pinned: false,
+                });
+            }
+        }
+        pinned.append(&mut rest);
+        pinned
     }
 
     /// How many documents the recent list keeps (#4608).
     pub fn recent_documents_kept(&self) -> usize {
         self.recent_documents.clamp(1, RECENT_DOCUMENTS_MAX)
     }
+}
+
+/// One entry of the recent documents list as the interface shows it:
+/// the path and whether the user pinned it to the top (#486).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentFile {
+    /// The document's path, as the list holds it.
+    pub path: PathBuf,
+    /// Pinned documents show first and survive the kept count.
+    pub pinned: bool,
 }
 
 /// Whether two paths name the same document: the system's file manager
@@ -5541,6 +5632,88 @@ mod tests {
         assert_eq!(s.recent_files[0], PathBuf::from("/f119.tdraw"));
         let old: Settings = serde_json::from_str("{}").expect("settings");
         assert_eq!(old.recent_documents, 10);
+    }
+
+    /// Pinning puts a document at the top of the list and survives
+    /// saving and reading (#486); older settings files without the key
+    /// read as they are.
+    #[test]
+    fn pinning_sorts_the_recent_list_and_persists() {
+        let mut s = Settings::default();
+        for i in 0..4 {
+            s.touch_recent(std::path::Path::new(&format!("/r{i}.tdraw")));
+        }
+        // The list is [r3, r2, r1, r0]; r1 sits at index 2.
+        s.pin(2, true);
+        assert!(s.is_pinned(std::path::Path::new("/r1.tdraw")));
+        let sorted = s.recent_sorted();
+        assert_eq!(sorted[0].path, PathBuf::from("/r1.tdraw"));
+        assert!(sorted[0].pinned);
+        assert_eq!(
+            sorted[1..]
+                .iter()
+                .map(|r| r.path.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                PathBuf::from("/r3.tdraw"),
+                PathBuf::from("/r2.tdraw"),
+                PathBuf::from("/r0.tdraw"),
+            ]
+        );
+        assert!(sorted[1..].iter().all(|r| !r.pinned), "only r1 is pinned");
+        let text = serde_json::to_string(&s).expect("settings");
+        let back: Settings = serde_json::from_str(&text).expect("settings");
+        assert_eq!(back.recent_pinned, vec![PathBuf::from("/r1.tdraw")]);
+        // Older settings files have no pinned key at all.
+        let old: Settings =
+            serde_json::from_str(r#"{"recent_files": ["/a.tdraw"]}"#).expect("settings");
+        assert!(old.recent_pinned.is_empty());
+        assert!(!old.is_pinned(std::path::Path::new("/a.tdraw")));
+        // Unpinning puts the document back into the recency order.
+        s.pin(2, false);
+        assert!(!s.is_pinned(std::path::Path::new("/r1.tdraw")));
+        assert!(s.recent_pinned.is_empty());
+        assert_eq!(s.recent_sorted()[0].path, PathBuf::from("/r3.tdraw"));
+        // An unknown index changes nothing.
+        s.pin(99, true);
+        assert!(s.recent_pinned.is_empty());
+    }
+
+    /// Opening a listed document again moves it to the front instead of
+    /// adding a second entry, and a pinned one stays pinned (#486).
+    #[test]
+    fn record_open_dedups_and_keeps_the_pin() {
+        let mut s = Settings::default();
+        s.touch_recent(std::path::Path::new("/a.tdraw"));
+        s.touch_recent(std::path::Path::new("/b.tdraw"));
+        s.pin(0, true); // b is the newest, at index 0.
+        s.record_open(std::path::Path::new("/b.tdraw"));
+        assert_eq!(s.recent_files.len(), 2, "no second entry");
+        assert_eq!(s.recent_files[0], PathBuf::from("/b.tdraw"));
+        assert!(s.is_pinned(std::path::Path::new("/b.tdraw")));
+        s.record_open(std::path::Path::new("/a.tdraw"));
+        assert_eq!(s.recent_files.len(), 2);
+        assert_eq!(s.recent_files[0], PathBuf::from("/a.tdraw"));
+    }
+
+    /// A pinned document stays on the list even past the kept count
+    /// (#486).
+    #[test]
+    fn a_pinned_document_survives_the_kept_count() {
+        let mut s = Settings::default();
+        s.recent_documents = 3;
+        for i in 0..5 {
+            s.touch_recent(std::path::Path::new(&format!("/f{i}.tdraw")));
+        }
+        // [f4, f3, f2]; f2 is the oldest survivor, at index 2.
+        s.pin(2, true);
+        assert!(s.is_pinned(std::path::Path::new("/f2.tdraw")));
+        s.touch_recent(std::path::Path::new("/f5.tdraw"));
+        assert_eq!(s.recent_files.len(), 4, "three kept plus the pinned one");
+        let sorted = s.recent_sorted();
+        assert_eq!(sorted[0].path, PathBuf::from("/f2.tdraw"), "pinned first");
+        assert!(sorted[0].pinned);
+        assert_eq!(sorted[1].path, PathBuf::from("/f5.tdraw"));
     }
 
     /// A settings file of an older version keeps its language, whatever

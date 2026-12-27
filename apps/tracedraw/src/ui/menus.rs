@@ -4184,7 +4184,9 @@ fn file_menu(app: &mut App, ui: &mut Ui) {
             app.open_image_in_editor_dialog();
         }
     });
-    let recent = app.settings.recent_files.clone();
+    // The pinned documents first, then the rest from the most recent
+    // (#486); the menu shows the first ten.
+    let recent = app.settings.recent_sorted();
     sub(ui, "menu.file.open_recent", |ui| {
         if recent.is_empty() {
             ui.add_enabled(
@@ -4192,24 +4194,24 @@ fn file_menu(app: &mut App, ui: &mut Ui) {
                 egui::Button::new(tr("menu.file.no_recent")).frame(false),
             );
         }
-        for p in recent.iter().take(10) {
-            let name = p
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            if menu_row(ui, &name, "", true, Mark::None)
+        for r in recent.iter().take(10) {
+            // A path too long for the row keeps its start and its file
+            // name, with the middle folders as an ellipsis (#486).
+            let label = crate::files::elide_middle(&r.path.display().to_string(), 48);
+            if menu_row(ui, &label, "", true, Mark::None)
                 .0
-                .rich_tip(p.display().to_string())
+                .rich_tip(r.path.display().to_string())
                 .clicked()
             {
                 ui.close();
-                app.open_path(p.clone());
+                app.open_path(r.path.clone());
             }
         }
         if !recent.is_empty() {
             sep(ui);
             if item(ui, "menu.file.clear_recent", "", true) {
                 app.settings.recent_files.clear();
+                app.settings.recent_pinned.clear();
                 crate::thumbnails::clear();
                 app.recent_thumbs.clear();
                 app.settings.save();

@@ -3,6 +3,7 @@
 
 use crate::app::{App, WelcomeTab};
 use crate::i18n::{tr, trf};
+use crate::settings::RecentFile;
 use crate::theme::Tokens;
 use crate::ui::btn_icons::IconUi;
 use crate::ui::icons;
@@ -643,16 +644,10 @@ fn start_buttons(app: &mut App, ui: &mut Ui) {
 /// on its own except on a `phone`, whose whole page scrolls.
 fn recent_documents(app: &mut App, ui: &mut Ui, phone: bool) {
     ui.strong(tr("welcome.recent_documents"));
-    // As many as Options > General keeps (#4608); a lower number set
-    // there leaves out the oldest until the list is next written.
-    let kept = app.settings.recent_documents_kept();
-    let recent: Vec<_> = app
-        .settings
-        .recent_files
-        .iter()
-        .take(kept)
-        .cloned()
-        .collect();
+    // The pinned documents first, then the rest from the most recent
+    // (#486); the list is as long as Options > General keeps, plus the
+    // pinned ones it holds on to.
+    let recent: Vec<RecentFile> = app.settings.recent_sorted();
     if recent.is_empty() {
         ui.label(egui::RichText::new(tr("welcome.no_recent")).color(Tokens::text_dim()));
     }
@@ -678,8 +673,8 @@ fn recent_documents(app: &mut App, ui: &mut Ui, phone: bool) {
         let mut tiles = |ui: &mut Ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                for p in &recent {
-                    actions.push((recent_tile(app, ui, p), p));
+                for r in &recent {
+                    actions.push((recent_tile(app, ui, r), r.clone()));
                 }
             });
         };
@@ -694,8 +689,8 @@ fn recent_documents(app: &mut App, ui: &mut Ui, phone: bool) {
                 .show(ui, tiles);
         }
     } else if phone {
-        for p in &recent {
-            actions.push((recent_row(app, ui, p, &look), p));
+        for r in &recent {
+            actions.push((recent_row(app, ui, r, &look), r.clone()));
         }
     } else {
         if table {
@@ -708,25 +703,32 @@ fn recent_documents(app: &mut App, ui: &mut Ui, phone: bool) {
             .max_height(height)
             .auto_shrink([!table, true])
             .show(ui, |ui| {
-                for p in &recent {
-                    actions.push((recent_row(app, ui, p, &look), p));
+                for r in &recent {
+                    actions.push((recent_row(app, ui, r, &look), r.clone()));
                 }
             });
     }
-    for (action, p) in actions {
+    for (action, r) in actions {
         match action {
             RecentAction::None => {}
             RecentAction::Open => {
-                app.open_path(p.clone());
+                app.open_path(r.path.clone());
                 app.show_welcome = false;
             }
-            RecentAction::Remove => app.remove_recent(p),
+            RecentAction::Remove => app.remove_recent(&r.path),
+            RecentAction::Pin => {
+                if let Some(i) = app.settings.recent_files.iter().position(|p| p == &r.path) {
+                    app.settings.pin(i, !r.pinned);
+                    app.settings.save();
+                }
+            }
         }
     }
     if !app.settings.recent_files.is_empty()
         && ui.small_button(tr("menu.file.clear_recent")).clicked()
     {
         app.settings.recent_files.clear();
+        app.settings.recent_pinned.clear();
         app.settings.save();
         crate::thumbnails::clear();
         app.recent_thumbs.clear();
@@ -738,6 +740,8 @@ fn recent_documents(app: &mut App, ui: &mut Ui, phone: bool) {
 enum RecentAction {
     None,
     Open,
+    /// Pin it to the top of the list, or take the pin back (#486).
+    Pin,
     /// Take it off the list (the x on the row, or the row's right-click
     /// menu), #1152.
     Remove,
@@ -751,6 +755,11 @@ pub(crate) fn recent_row_id(path: &std::path::Path) -> egui::Id {
 /// The id of the x that takes `path` off the recent documents list.
 pub(crate) fn remove_recent_id(path: &std::path::Path) -> egui::Id {
     egui::Id::new(("welcome_recent_remove", path))
+}
+
+/// The id of the pin toggle of `path` on the recent documents list.
+pub(crate) fn pin_recent_id(path: &std::path::Path) -> egui::Id {
+    egui::Id::new(("welcome_recent_pin", path))
 }
 
 /// The room left of the start buttons and right of the recent documents
@@ -834,10 +843,11 @@ fn table_header(ui: &mut Ui) {
 /// file is greyed out. While the pointer is on the row an x at its right
 /// takes it off the list, as does Remove from List in its right-click
 /// menu (#1152).
-fn recent_row(app: &mut App, ui: &mut Ui, path: &std::path::Path, look: &RowLook) -> RecentAction {
+fn recent_row(app: &mut App, ui: &mut Ui, r: &RecentFile, look: &RowLook) -> RecentAction {
     const ROW: egui::Vec2 = RECENT_ROW;
     const THUMB: egui::Vec2 = RECENT_THUMB;
     const X: f32 = RECENT_X;
+    let path = &r.path;
     // Asked of the disk on a worker thread: a drawing on a share that does
     // not answer never holds the window (#1388).
     let exists = crate::file_presence::exists(path, Some(ui.ctx()));
@@ -860,36 +870,44 @@ fn recent_row(app: &mut App, ui: &mut Ui, path: &std::path::Path, look: &RowLook
         painter.rect_filled(rect, 2.0, Tokens::tool_hover());
     }
     let frame = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), THUMB);
-    painter.rect_filled(frame, 0.0, egui::Color32::WHITE);
+    // A drawing with no thumbnail (not made yet, or not for this build)
+    // shows no empty shell: its name starts where the picture would be.
     if let Some(t) = &thumb {
+        painter.rect_filled(frame, 0.0, egui::Color32::WHITE);
         let size = t.size_vec2();
         let scale = (THUMB.x / size.x.max(1.0)).min(THUMB.y / size.y.max(1.0));
-        let r = egui::Rect::from_center_size(frame.center(), size * scale);
+        let r2 = egui::Rect::from_center_size(frame.center(), size * scale);
         painter.image(
             t.id(),
-            r,
+            r2,
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
+        painter.rect_stroke(
+            frame,
+            0.0,
+            egui::Stroke::new(1.0, Tokens::border()),
+            egui::StrokeKind::Inside,
+        );
     }
-    painter.rect_stroke(
-        frame,
-        0.0,
-        egui::Stroke::new(1.0, Tokens::border()),
-        egui::StrokeKind::Inside,
-    );
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
     // A document the Android picker returned has a URI, not a folder.
-    // Without the `\\?\` prefix of a canonical Windows path (#3812).
+    // Without the `\\?\` prefix of a canonical Windows path (#3812). The
+    // folders of a long path give way in the middle (#486).
     let folder = path
         .parent()
         .filter(|_| !crate::files::is_document_path(path))
         .map(|d| crate::files::plain_path(d).display().to_string())
+        .map(|d| crate::files::elide_middle(&d, 48))
         .unwrap_or_default();
-    let text_x = frame.right() + 10.0;
+    let text_x = if thumb.is_some() {
+        frame.right() + 10.0
+    } else {
+        rect.left() + 10.0
+    };
     let color = if exists {
         Tokens::text()
     } else {
@@ -957,7 +975,11 @@ fn recent_row(app: &mut App, ui: &mut Ui, path: &std::path::Path, look: &RowLook
         egui::pos2(rect.right() - X / 2.0 - 4.0, rect.center().y),
         egui::vec2(X, X),
     );
-    recent_actions(app, ui, path, resp, on_row.then_some(xr), exists)
+    let pr = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - X / 2.0 - 4.0 - X, rect.center().y),
+        egui::vec2(X, X),
+    );
+    recent_actions(app, ui, r, resp, on_row.then_some(xr), Some(pr), exists)
 }
 
 /// What the pointer asks of a recent document's row or tile: the x at
@@ -966,12 +988,44 @@ fn recent_row(app: &mut App, ui: &mut Ui, path: &std::path::Path, look: &RowLook
 fn recent_actions(
     app: &mut App,
     ui: &mut Ui,
-    path: &std::path::Path,
+    r: &RecentFile,
     resp: egui::Response,
     remove: Option<egui::Rect>,
+    pin: Option<egui::Rect>,
     exists: bool,
 ) -> RecentAction {
+    let path = &r.path;
     let mut action = RecentAction::None;
+    // The pin shows on every row: filled and lit on a pinned one, dim
+    // otherwise (#486). Added after the row, it takes the click before
+    // the row does, like the x next to it.
+    if let Some(pr) = pin {
+        let pinr = ui
+            .interact(pr, pin_recent_id(path), egui::Sense::click())
+            .rich_tip(crate::ui::tips::keyed(if r.pinned {
+                "ui.recent_unpin"
+            } else {
+                "ui.recent_pin"
+            }));
+        let p = ui.painter();
+        if r.pinned || pinr.hovered() {
+            p.rect_filled(pr, 3.0, Tokens::tool_hover());
+        }
+        p.text(
+            pr.center(),
+            egui::Align2::CENTER_CENTER,
+            "\u{1F4CC}",
+            egui::FontId::proportional(11.0),
+            if r.pinned {
+                Tokens::text()
+            } else {
+                Tokens::text_dim()
+            },
+        );
+        if pinr.clicked() {
+            action = RecentAction::Pin;
+        }
+    }
     // The x shows only while the pointer is on the row; added after the
     // row, it takes the click before the row does.
     if let Some(xr) = remove {
@@ -1005,6 +1059,20 @@ fn recent_actions(
     .show(|ui| {
         let _menu =
             crate::ui::context_menus::Scope::new(&app.settings.context_menus, "recent_file");
+        let pin_key = if r.pinned {
+            "ui.recent_unpin"
+        } else {
+            "ui.recent_pin"
+        };
+        if crate::ui::context_menus::show_item(ui, pin_key)
+            && ui
+                .ibutton(pin_key)
+                .rich_tip(crate::ui::tips::keyed(pin_key))
+                .clicked()
+        {
+            action = RecentAction::Pin;
+            ui.close();
+        }
         if crate::ui::context_menus::show_item(ui, "welcome.remove_recent")
             && ui
                 .ibutton("welcome.remove_recent")
@@ -1026,7 +1094,8 @@ fn recent_actions(
 /// page when it has none) over its name; a missing file is greyed out.
 /// The x at the top right and the right-click menu take it off the list
 /// as on a row.
-fn recent_tile(app: &mut App, ui: &mut Ui, path: &std::path::Path) -> RecentAction {
+fn recent_tile(app: &mut App, ui: &mut Ui, r: &RecentFile) -> RecentAction {
+    let path = &r.path;
     let exists = crate::file_presence::exists(path, Some(ui.ctx()));
     let thumb = if exists {
         app.recent_thumbnail(ui.ctx(), path)
@@ -1041,24 +1110,25 @@ fn recent_tile(app: &mut App, ui: &mut Ui, path: &std::path::Path) -> RecentActi
         painter.rect_filled(rect, 2.0, Tokens::tool_hover());
     }
     let frame = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), TILE_THUMB);
-    painter.rect_filled(frame, 0.0, egui::Color32::WHITE);
+    // No thumbnail, no empty shell: only the name below shows (#486).
     if let Some(t) = &thumb {
+        painter.rect_filled(frame, 0.0, egui::Color32::WHITE);
         let size = t.size_vec2();
         let scale = (TILE_THUMB.x / size.x.max(1.0)).min(TILE_THUMB.y / size.y.max(1.0));
-        let r = egui::Rect::from_center_size(frame.center(), size * scale);
+        let r2 = egui::Rect::from_center_size(frame.center(), size * scale);
         painter.image(
             t.id(),
-            r,
+            r2,
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
+        painter.rect_stroke(
+            frame,
+            0.0,
+            egui::Stroke::new(1.0, Tokens::border()),
+            egui::StrokeKind::Inside,
+        );
     }
-    painter.rect_stroke(
-        frame,
-        0.0,
-        egui::Stroke::new(1.0, Tokens::border()),
-        egui::StrokeKind::Inside,
-    );
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -1083,7 +1153,11 @@ fn recent_tile(app: &mut App, ui: &mut Ui, path: &std::path::Path) -> RecentActi
         egui::pos2(frame.right() - RECENT_X - 2.0, frame.top() + 2.0),
         egui::vec2(RECENT_X, RECENT_X),
     );
-    recent_actions(app, ui, path, resp, on_tile.then_some(xr), exists)
+    let pr = egui::Rect::from_min_size(
+        egui::pos2(frame.right() - 2.0 * RECENT_X - 4.0, frame.top() + 2.0),
+        egui::vec2(RECENT_X, RECENT_X),
+    );
+    recent_actions(app, ui, r, resp, on_tile.then_some(xr), Some(pr), exists)
 }
 
 fn workspace(app: &mut App, ui: &mut Ui) {
@@ -1853,5 +1927,88 @@ mod hidden_recent_popup_tests {
         );
         right_click(&mut app, &ctx, position);
         assert!(egui::Popup::is_any_open(&ctx), "a fresh click opens it");
+    }
+
+    /// The pinned document sorts to the top of the welcome list, every
+    /// row carries a pin, and clicking a row's pin pins it (#486).
+    #[test]
+    fn pinned_recent_documents_sort_first_and_the_row_pin_toggles() {
+        if crate::files::WEB {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("td-recent-pin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let alpha = dir.join("alpha.tdraw");
+        let beta = dir.join("beta.tdraw");
+        std::fs::write(&alpha, b"x").expect("write");
+        std::fs::write(&beta, b"xx").expect("write");
+        let mut app = App::headless();
+        app.show_welcome = true;
+        app.welcome_tab = WelcomeTab::GetStarted;
+        // beta is the more recent one; pinning it puts it first.
+        app.settings.recent_files = vec![beta.clone(), alpha.clone()];
+        app.settings.pin(0, true);
+        let ctx = crate::theme::ui_context();
+        frame(&mut app, &ctx, Vec::new());
+        let alpha_y = ctx
+            .read_response(recent_row_id(&alpha))
+            .expect("alpha row")
+            .rect
+            .top();
+        let beta_y = ctx
+            .read_response(recent_row_id(&beta))
+            .expect("beta row")
+            .rect
+            .top();
+        assert!(beta_y < alpha_y, "the pinned document sorts first");
+        // The pin of the unpinned row toggles it, and toggles it back.
+        let pin_at = |ctx: &egui::Context, path: &std::path::Path| {
+            ctx.read_response(pin_recent_id(path))
+                .expect("pin button")
+                .rect
+                .center()
+        };
+        let pos = pin_at(&ctx, &alpha);
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        frame(&mut app, &ctx, Vec::new());
+        assert!(app.settings.is_pinned(&alpha), "the row pin pinned it");
+        assert_eq!(app.settings.recent_pinned.len(), 2);
+        assert!(
+            app.settings
+                .recent_sorted()
+                .first()
+                .is_some_and(|r| r.path == beta),
+            "the newer pinned document still shows first"
+        );
+        let pos = pin_at(&ctx, &alpha);
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        frame(&mut app, &ctx, Vec::new());
+        assert!(!app.settings.is_pinned(&alpha), "the row pin unpinned it");
+        assert_eq!(app.settings.recent_pinned, vec![beta.clone()]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
