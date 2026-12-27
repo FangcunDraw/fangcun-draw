@@ -4313,9 +4313,15 @@ const WEB_KEY: &str = "tracedraw.settings";
 impl Settings {
     /// The preferences as TraceDraw comes, keeping what is history rather
     /// than choice: the recent drawings, the last folder, the bookmarked
-    /// folders and the window's size.
+    /// folders and the window's size. The shop's own records (material
+    /// prices, archived quotes, the order counter and the production
+    /// register with its payments) are records too, never a preference.
     pub fn reset_keeping_history(&self) -> Settings {
         Settings {
+            fc_materials: self.fc_materials.clone(),
+            fc_history: self.fc_history.clone(),
+            fc_next_order: self.fc_next_order,
+            fc_jobs: self.fc_jobs.clone(),
             saved_palettes: self.saved_palettes.clone(),
             assistant_presets: self.assistant_presets.clone(),
             image_prompt_presets: self.image_prompt_presets.clone(),
@@ -5652,6 +5658,16 @@ mod tests {
         );
         assert!(r.shortcuts.is_empty() && r.shown_bars.is_none());
         assert_eq!((r.ui_size, r.language.as_str()), (0.0, ""));
+    }
+
+    #[test]
+    fn shop_records_survive_a_reset_of_preferences() {
+        let mut s = Settings::default();
+        s.fc_next_order = 7;
+        s.ui_size = 1.5;
+        let r = s.reset_keeping_history();
+        assert_eq!(r.fc_next_order, 7);
+        assert_eq!(r.ui_size, 0.0);
     }
 
     #[test]
