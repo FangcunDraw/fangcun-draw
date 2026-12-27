@@ -1840,14 +1840,14 @@ fn fill_look_row(app: &App, ui: &mut Ui, look: &mut FillLook) -> bool {
 /// its editor and a cross; Add Fill puts a copy of the fill on top. It
 /// shows only while the object has a fill (`has_fill`): the first fill
 /// comes from the kinds above it, not from this button (#487).
-/// The object's opacity beside its fill and its outline colour (#1818):
+/// The object's opacity beside its fill, outline colour and appearance (#1818):
 /// one slider, 100 % solid, for the whole object, fill and outline
 /// together (an object has one transparency, so the two cannot differ).
 /// It is the Transparency section's uniform transparency the other way
 /// round, and a change makes it uniform for the whole object. With
 /// another kind of transparency (a fountain, a pattern, a texture), or
 /// kinds that differ across the selection, it is shown off: the
-/// Transparency section changes those. `salt` keeps the two apart.
+/// Transparency section changes those. `salt` keeps the sliders apart.
 fn object_opacity_row(app: &mut App, ui: &mut Ui, salt: &str) {
     use crate::mixed::TransparencyField as F;
     let (mut set, current, mixed, has_selection) = crate::ui::toolbar::transparency_state(app);
@@ -1861,13 +1861,18 @@ fn object_opacity_row(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.add_space(4.0);
     // One tip over the slider, its box and the box's arrows.
     let tip = crate::ui::tips::keyed("docker.object_opacity");
+    let label = if salt == "appearance" {
+        "toolbar.opacity"
+    } else {
+        "docker.object_opacity"
+    };
     let resp = ui
         .push_id(("object_opacity", salt), |ui| {
             crate::ui::tips::tip_over(ui, tip, |ui| {
                 ui.add_enabled(
                     has_selection && plain,
                     crate::ui::Slider::new(&mut opacity, 0.0..=100.0)
-                        .text(tr("docker.object_opacity"))
+                        .text(tr(label))
                         .suffix(" %")
                         .mixed(amount_mixed),
                 )

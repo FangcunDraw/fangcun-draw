@@ -1,6 +1,6 @@
 //! Grouped Properties shares the editors with Classic. Only the transient
 //! filter and the selection-scoped reset actions live here.
-use super::{tr, App, Command, DockerTab, IconUi, RichTip, ShapeKind, Tokens, Ui};
+use super::{tr, App, Command, DockerTab, RichTip, ShapeKind, Tokens, Ui};
 use crate::assistant::guard::{self, GuardPolicy};
 use crate::properties_sections::{PropertyId, PropertySectionModel, SectionId, MAX_QUERY_CHARS};
 use tracedraw_core::{live::Effect, DefaultKind, Shape};
@@ -99,12 +99,14 @@ pub(super) fn search(ui: &mut Ui) -> Search {
         .unwrap_or_default();
     ui.horizontal(|ui| {
         let width = (ui.available_width() - 44.).max(16.);
-        let field = ui.add(
-            egui::TextEdit::singleline(&mut query)
-                .char_limit(MAX_QUERY_CHARS)
-                .hint_text(tr("docker.find_properties"))
-                .desired_width(width),
-        );
+        let field = ui
+            .add(
+                egui::TextEdit::singleline(&mut query)
+                    .char_limit(MAX_QUERY_CHARS)
+                    .hint_text(tr("docker.find_properties"))
+                    .desired_width(width),
+            )
+            .rich_tip(tr("docker.find_properties"));
         query.retain(|c| !c.is_control());
         if ui
             .add_enabled(!query.is_empty(), egui::Button::new("×"))
@@ -184,13 +186,17 @@ pub(super) fn body(ui: &mut Ui, id: &str, classic: bool, add: impl FnOnce(&mut U
 pub(super) fn transform(app: &mut App, ui: &mut Ui) {
     use crate::app::TransformTab;
     ui.horizontal_wrapped(|ui| {
-        for (tab, key) in [
-            (TransformTab::Position, "docker.position"),
-            (TransformTab::Size, "docker.size"),
-            (TransformTab::Rotate, "docker.rotation"),
-            (TransformTab::Skew, "docker.skew"),
+        for (tab, key, icon) in [
+            (TransformTab::Position, "docker.position", "menu.object.tf_position"),
+            (TransformTab::Size, "docker.size", "menu.object.tf_size"),
+            (TransformTab::Rotate, "docker.rotation", "menu.object.tf_rotate"),
+            (TransformTab::Skew, "docker.skew", "menu.object.tf_skew"),
         ] {
-            if ui.ibutton(key).rich_tip(tr(key)).clicked() {
+            if ui
+                .add(crate::ui::btn_icons::Ib::with_text(icon, tr(key)))
+                .rich_tip(tr(key))
+                .clicked()
+            {
                 crate::ui::transform_docker::open(app, tab, false);
             }
         }
@@ -200,7 +206,10 @@ pub(super) fn transform(app: &mut App, ui: &mut Ui) {
 pub(super) fn appearance(app: &mut App, ui: &mut Ui) {
     super::object_opacity_row(app, ui, "appearance");
     if ui
-        .ibutton("docker.colour")
+        .add(crate::ui::btn_icons::Ib::with_text(
+            "recolor.map_palette",
+            tr("docker.colour"),
+        ))
         .rich_tip(tr("docker.colour"))
         .clicked()
     {
