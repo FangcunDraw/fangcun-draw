@@ -41,8 +41,8 @@
 //! cut to its bound at a character boundary, and the errors carry fixed English
 //! messages.
 
-// The panel wires this in a later pull request; the pure model and its tests
-// stand on their own now.
+// The live panel uses the borrowed status helpers. Keep the standalone
+// snapshot API for callers without a running capability panel.
 #![allow(dead_code)]
 
 use crate::assistant::capability_check::{Capability, CapabilityChecks, Failure, Outcome};
@@ -86,6 +86,18 @@ pub enum OverviewState {
 }
 
 impl OverviewState {
+    pub(crate) fn from_channels(status: [ChannelStatus; MAX_CHANNELS]) -> Self {
+        if status.iter().all(|s| s.online()) {
+            Self::AllAvailable
+        } else if status.contains(&ChannelStatus::Online) {
+            Self::PartiallyAvailable
+        } else if status.contains(&ChannelStatus::Offline) {
+            Self::Offline
+        } else {
+            Self::NotConfigured
+        }
+    }
+
     /// The state as a stable snake_case code, for the interface table and for
     /// tests.
     pub fn code(self) -> &'static str {
@@ -327,7 +339,7 @@ impl OfflineReason {
 
     /// The reason built from a real check failure. The detail is the failure's
     /// own stable interface key, so no message or key is duplicated or echoed.
-    fn from_failure(failure: &Failure) -> OfflineReason {
+    pub(crate) fn from_failure(failure: &Failure) -> OfflineReason {
         OfflineReason::new(kind_from_failure(failure), failure.key())
     }
 
@@ -484,22 +496,7 @@ impl Overview {
 
     /// The overall state of the overview.
     pub fn state(&self) -> OverviewState {
-        let cards = self.channel_cards();
-        let online = cards.iter().filter(|card| card.online()).count();
-        if online == cards.len() && !cards.is_empty() {
-            return OverviewState::AllAvailable;
-        }
-        if online > 0 {
-            return OverviewState::PartiallyAvailable;
-        }
-        let any_failed = cards
-            .iter()
-            .any(|card| card.status() == ChannelStatus::Offline);
-        if any_failed {
-            OverviewState::Offline
-        } else {
-            OverviewState::NotConfigured
-        }
+        OverviewState::from_channels(ChannelId::ALL.map(|id| channel_status(&self.checks, id)))
     }
 
     /// How many channels are online.
@@ -660,7 +657,7 @@ fn channel_card(checks: &CapabilityChecks, id: ChannelId) -> ChannelCard {
 }
 
 /// The status of `id`, from its capabilities' outcomes.
-fn channel_status(checks: &CapabilityChecks, id: ChannelId) -> ChannelStatus {
+pub(crate) fn channel_status(checks: &CapabilityChecks, id: ChannelId) -> ChannelStatus {
     let mut any_online = false;
     let mut any_failed = false;
     let mut any_pending = false;

@@ -10,6 +10,11 @@ use crate::assistant::capability_check::{Capability as CheckCapability, Outcome}
 use crate::assistant::provider::{ConfigError, ProviderProtocol};
 use crate::assistant::scale_recommendation::{recommend, Reason};
 use crate::connections::{key_ref_supported, Channel, Connection};
+use crate::connection_overview::PanelArea;
+use connection_status::Jump;
+
+#[path = "connection_status.rs"]
+mod connection_status;
 use crate::i18n::{tr, trf};
 use crate::theme::Tokens;
 use egui::{Color32, Id, Ui};
@@ -206,7 +211,7 @@ fn collapsible_card(
     title_key: &str,
     badge: Option<(String, Color32)>,
     default_open: bool,
-    add_body: impl FnOnce(&mut Ui),
+    add_body: impl FnOnce(&mut Ui, bool),
 ) {
     let id = ui.make_persistent_id(salt);
     let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -223,7 +228,7 @@ fn collapsible_card(
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
                 paint_chevron(ui.painter(), rect, openness, accent_ink());
-                if with_badge {
+                if with_badge && ui.available_width() >= 180.0 {
                     section_icon(ui);
                 }
                 ui.label(
@@ -253,7 +258,7 @@ fn collapsible_card(
     if response.clicked() {
         state.toggle(ui);
     }
-    let _ = state.show_body_unindented(ui, add_body);
+    let _ = state.show_body_unindented(ui, |ui| add_body(ui, openness >= 1.0));
 }
 
 /// The collapsible connection manager at the bottom of the assistant
@@ -262,7 +267,18 @@ pub fn section(app: &mut App, ui: &mut Ui) {
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(6.0);
-    let ready = overview(app, ui);
+    let (ready, jump) = overview(app, ui);
+    let id = ui.make_persistent_id("connections_section");
+    let target_id = id.with("repair");
+    if let Some(target) = jump {
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ui.ctx(), id, false,
+        );
+        state.set_open(true);
+        state.store(ui.ctx());
+        ui.data_mut(|data| data.insert_temp(target_id, target));
+        ui.ctx().request_repaint();
+    }
     ui.add_space(8.0);
     let total = Channel::ALL.len();
     let ink = if ready == total {
@@ -276,17 +292,30 @@ pub fn section(app: &mut App, ui: &mut Ui) {
         "conn.title",
         Some((format!("{ready}/{total}"), ink)),
         false,
-        |ui| body(app, ui),
+        |ui, fully_open| {
+            // Scrolling before the opening animation ends would stop short.
+            let jump = if fully_open {
+                ui.data_mut(|data| data.remove_temp::<Jump>(target_id))
+            } else {
+                None
+            };
+            body_at(app, ui, jump);
+        },
     );
+    // Edits in the expanded body must cancel a pending step before it runs.
+    connection_status::advance(app, ui);
 }
 
-fn overview(app: &mut App, ui: &mut Ui) -> usize {
+fn overview(app: &mut App, ui: &mut Ui) -> (usize, Option<Jump>) {
     let offline = !app.ai_features_on();
     let panel = &mut app.assistant_capabilities;
     let ready = Channel::ALL.map(|channel| {
         let conn = app.settings.connections.channel(channel);
         (channel, panel.sync_configuration(channel, conn, false))
     });
+    if offline {
+        panel.stop_checks();
+    }
     // Collect a manual check even after the user folds the manager.
     if panel.poll() {
         ui.ctx().request_repaint();
@@ -295,59 +324,12 @@ fn overview(app: &mut App, ui: &mut Ui) -> usize {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
-    let mut ready_count = 0;
+    let ready_count = ready.iter().filter(|(_, valid)| *valid).count();
+    let mut jump = None;
     card().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            section_icon(ui);
-            ui.label(
-                egui::RichText::new(tr("conn.overview"))
-                    .strong()
-                    .size(13.0)
-                    .color(Tokens::text()),
-            );
-            if offline {
-                ui.label(
-                    egui::RichText::new(tr("conn.overview_off"))
-                        .size(11.0)
-                        .strong()
-                        .color(error_ink()),
-                );
-            }
-        });
-        ui.add_space(6.0);
-        tile().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            for (channel, valid) in ready {
-                if valid {
-                    ready_count += 1;
-                }
-                let name = match channel {
-                    Channel::Text => "conn.overview_text",
-                    Channel::Image => "conn.cap_image",
-                };
-                let state = if valid {
-                    "conn.overview_ready"
-                } else {
-                    "conn.overview_setup"
-                };
-                let ink = if valid {
-                    ok_ink()
-                } else {
-                    Tokens::text_dim()
-                };
-                ui.horizontal_wrapped(|ui| {
-                    status_dot(ui, ink);
-                    ui.label(egui::RichText::new(tr(name)).size(12.0));
-                    ui.label(
-                        egui::RichText::new(tr(state))
-                            .size(11.0)
-                            .strong()
-                            .color(ink),
-                    );
-                });
-            }
-        });
+        jump = connection_status::show(app, ui, ready);
+        let panel = &app.assistant_capabilities;
         ui.add_space(6.0);
         ui.label(
             egui::RichText::new(tr("conn.overview_registry"))
@@ -396,11 +378,19 @@ fn overview(app: &mut App, ui: &mut Ui) -> usize {
             }
         });
     });
-    ready_count
+    (ready_count, jump)
 }
 
 /// The two connection groups; drawn on their own by the render tests.
+#[cfg(test)]
 pub(crate) fn body(app: &mut App, ui: &mut Ui) {
+    body_at(app, ui, None);
+}
+
+fn body_at(app: &mut App, ui: &mut Ui, jump: Option<Jump>) {
+    if jump == Some(Jump::Enable) {
+        ui.scroll_to_cursor(Some(egui::Align::TOP));
+    }
     ui.add_space(6.0);
     card().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -427,7 +417,7 @@ pub(crate) fn body(app: &mut App, ui: &mut Ui) {
     for (index, channel) in Channel::ALL.into_iter().enumerate() {
         ui.add_space(8.0);
         let input = if index == 0 { &mut keys.0 } else { &mut keys.1 };
-        let key_changed = group(app, ui, channel, input);
+        let key_changed = group(app, ui, channel, input, jump);
         if key_changed || previous.channel(channel) != app.settings.connections.channel(channel) {
             app.assistant_capabilities.sync_configuration(
                 channel,
@@ -439,6 +429,9 @@ pub(crate) fn body(app: &mut App, ui: &mut Ui) {
     }
     ui.add_space(8.0);
     crate::assistant::upscale_budget::panel::section(app, ui, || selected_resolution(app), |key| examples().0.get(key).map(|e| (e.input, e.version, e.scale, e.max_pixels)));
+    if jump == Some(Jump::Checks) {
+        ui.scroll_to_cursor(Some(egui::Align::TOP));
+    }
     capability_checks(app, ui, &keys);
     ui.add_space(8.0);
     collapsible_card(
@@ -447,7 +440,7 @@ pub(crate) fn body(app: &mut App, ui: &mut Ui) {
         "dialog.preview",
         None,
         true,
-        |ui| capability_preview(app, ui),
+        |ui, _| capability_preview(app, ui),
     );
     ui.data_mut(|d| d.insert_temp(Id::new(SESSION_KEYS), keys));
     if previous != app.settings.connections {
@@ -672,7 +665,18 @@ fn protocol_key(protocol: ProviderProtocol) -> &'static str {
 #[path = "connection_secret.rs"]
 mod secret_input;
 
-fn group(app: &mut App, ui: &mut Ui, channel: Channel, key_input: &mut String) -> bool {
+fn group(
+    app: &mut App,
+    ui: &mut Ui,
+    channel: Channel,
+    key_input: &mut String,
+    jump: Option<Jump>,
+) -> bool {
+    let seek = |ui: &mut Ui, area| {
+        if jump == Some(Jump::Field(channel, area)) {
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+        }
+    };
     let mut key_changed = false;
     let conn = app.settings.connections.channel_mut(channel);
     let supported = key_ref_supported(&conn.key_ref);
@@ -711,9 +715,11 @@ fn group(app: &mut App, ui: &mut Ui, channel: Channel, key_input: &mut String) -
                 ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(8);
                 ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(8);
                 ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(8);
+                seek(ui, PanelArea::Provider);
                 field(ui, "conn.name", |ui| {
                     ui.add(egui::TextEdit::singleline(&mut conn.name).desired_width(f32::INFINITY));
                 });
+                seek(ui, PanelArea::Url);
                 field(ui, "conn.base_url", |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut conn.base_url)
@@ -752,6 +758,7 @@ fn group(app: &mut App, ui: &mut Ui, channel: Channel, key_input: &mut String) -
                 ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(8);
                 ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(8);
                 ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(8);
+                seek(ui, PanelArea::Model);
                 field(ui, "conn.model", |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut conn.model)
@@ -759,6 +766,7 @@ fn group(app: &mut App, ui: &mut Ui, channel: Channel, key_input: &mut String) -
                             .desired_width(f32::INFINITY),
                     );
                 });
+                seek(ui, PanelArea::Key);
                 field(ui, "conn.key_ref", |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut conn.key_ref)

@@ -1,10 +1,6 @@
-# E69 连接管理器总览面板（Issue #286）
+# E69 连接管理器总览面板（Issue #286，PR #354）
 
-- 日期：2026-12-27
-- 基线：`origin/main` `ef251aa`
-- 分支：`feat/e69-connection-overview`
-- 实现：`apps/tracedraw/src/connection_overview.rs`（纯逻辑，不依赖界面、网络、时钟或线程，wasm32 安全）
-- 规格来源：Issue #286「连接管理器总览面板」与任务书
+在方寸助手中展开连接管理即可查看两条通道的配置状态、可用数量、上次检测结果和时间。点击「一键检测」才会发起连接检查。
 
 ## 范围与边界
 
@@ -18,11 +14,14 @@
 - 纯逻辑：不使用 `std::fs`、`std::env`、`std::process`、`SystemTime::now`、`Instant`、
   网络或线程；非测试代码不使用 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，
   也不对用户或文件数据做裸索引。
-- 最近检查时间由调用方以毫秒传入，模块内从不读取时钟。
-- 本 PR 只新增本模块与注册行，不渲染界面、不加语言包、不改 `ui/connections.rs` 与
-  `ui/theme.rs`。界面渲染、24 种语言键与截图放到后续 PR，本 PR 保持 Draft。
+- `ui/connections.rs` 和 `ui/connection_status.rs` 负责顶部条形指标、通道卡片、检测按钮和修复跳转，沿用示例服务目录和四项能力的最近结果。
+- `assistant/capability_panel.rs` 负责串行执行、取消排队和记录完成时间。已有单项检测和总览共用同一个工作线程槽位。
+- 总览只显示本地化状态和预设失败原因，不输出地址、模型、密钥引用、会话密钥或服务原始返回。界面文案使用 `conn.overview_*` 等语言键。
 
 ## 状态表
+
+界面先检查 AI 开关、配置有效性和能力声明，再按下表汇总。已配置但还没检测时显示「未检测」，AI 关闭时显示关闭原因。条形指标按最近成功的通道计数，底部连接设置标题的徽标按配置有效的通道计数。检测中保留最近结果，并在正在检测的卡片和按钮上显示忙碌状态。
+
 
 `OverviewState` 有四个状态，各带稳定 snake_case `code()`。整体状态由两张频道卡的在线数量推导：
 
@@ -66,7 +65,13 @@
 
 ## 忙碌与一键检查规则
 
-一键检查由 `start_check()` 与 `finish_check(elapsed_ms)` 两个转换驱动，另有 `busy()` 标志和
+点击「一键检测」后，界面把已配置且已声明能力的通道按文本、图像顺序排入队列。每条连接最多检查一次，忙碌时不能再次启动。复用已有连接探测，不生成图片，不自动重试。服务商可能对检测请求收费。图像通道的探测只确认服务响应，不能保证实际生图可用。
+
+队列只保存能力标识。每次启动前重新读取会话密钥或配置中的密钥引用。编辑配置或会话密钥会清除后续队列，并使对应通道的旧结果失效。关闭助手或折叠外层连接分区后取消排队。关闭 AI 还会忽略在途回复，已经发出的请求无法撤回。
+
+工作线程在完成时记录时间，界面显示距最近一次检测经过的秒数或分钟数。单项检测列表中的 `elapsed_ms` 仍为探测耗时。两类数值独立，折叠后再次打开面板不会刷新旧结果的完成时间。
+
+以下为独立快照模型的接口说明。实时界面直接使用 `CapabilityPanel` 的忙碌状态与检测结果，独立模型提供 `start_check()` 与 `finish_check(elapsed_ms)` 两个转换、`busy()` 标志和
 `CheckButton` 的 `CheckState` 状态（`Idle`、`Busy`、`Done`，各带稳定 `code()`）：
 
 - `start_check()`：空闲时置 `busy = true` 并把按钮置为 `Busy`，返回 `true`；已在忙碌时为空操作，
@@ -79,6 +84,9 @@
   同样夹到 `MAX_ELAPSED_MS`。
 
 ## 离线原因与修复入口
+
+总览对每个不可用通道单独显示失败原因。点击「查看设置」后展开设置区域并滚动到对应通道的提供商、地址、模型或密钥字段。未声明能力时跳到能力检测区，AI 关闭时跳到 AI 开关。该动作只定位，不修改配置或发起请求。
+
 
 `offline_reason()` 仅在整体不可用时返回 `Some(OfflineReason)`：未配置时给出 `NotConfigured`，
 离线时按 `Capability::ALL` 顺序取第一个失败能力的 `Failure` 映射；部分可用或全部可用时返回 `None`。
@@ -175,28 +183,15 @@
 | `no_panic_on_empty_checks` | 空检查集、空结果切片不 panic；重复与超量被拒 |
 | `from_outcomes_maps_real_outcomes` | 由真实 `Outcome` 构建：部分可用、图像卡详情为 `conn.cap_err_not_found`、缺失能力为 `Unchecked` |
 
-## 接入计划
+## 界面和调度验证
 
-后续 PR 在连接管理器面板顶部渲染本模型：
+- `cargo test -p tracedraw --lib connection_overview::tests` 验证独立模型。
+- `cargo test -p tracedraw --lib overview_` 覆盖配置和检测分离、折叠状态下隐私保护、手动点击、修复目标、排队顺序、密钥及配置变更、关闭 AI 再开启和关闭助手。模拟通道结果，不需要真实凭据。
+- `cargo test -p tracedraw --lib ui_pr354_shots` 使用英文和简体中文，在 180、260、340 像素宽度下检查未配置、未检测、部分可用、全部可用和离线状态，以及总览内容宽度与敏感信息隔离。
+- 手动复核可在缺少模型的虚构配置上点击「查看设置」，检查设置区域是否展开并显示对应通道的模型字段。关闭 AI 后复核一键检测禁用且跳转指向开关。无需连接真实服务。
 
-1. 在 `ui/connections.rs` 的总览区域调用 `Overview::from_checks`（或先把结果切片交给
-   `from_outcomes`）生成模型，绘制在线/离线摘要、两张频道卡、最近检查时间与一键检查按钮。
-2. 一键检查按钮按下时调用 `start_check()`，检查完成后调用 `finish_check(elapsed_ms)`，
-   用 `check_hint()` 显示结果提示，用 `busy()` / `check_state()` 控制按钮可用性与忙碌外观。
-3. 未配置或离线时展示 `offline_reason()` 的原因文本与 `fix_target()`，点击修复入口时按
-   `PanelArea::code()` 定位并展开对应的面板区域。
-4. 语言键（24 种语言）与界面截图在后续 PR 一并补齐；本 PR 只落地纯逻辑与文档。
-
-## 本地验证说明
-
-本地环境没有 Rust 工具链（无 `cargo`、`rustfmt`、`clippy`、`rustc`），未在本地编译或运行测试。
-已对照真实源码逐项核对 `Capability`、`Outcome`、`CapabilityChecks`、`Failure`（`key()`）、
-`Unsupported`、`ConfigError` 的定义与名称，以及 `lib.rs` 的模块登记位置，并按编译器视角检查了
-所有权、借用、类型与测试断言。真实编译、`cargo test`、`cargo clippy --tests`、`rustfmt` 与 wasm32
-构建以云端 CI 为准。
+本说明列出验证入口。实际执行结果和截图见 PR 验证记录。离线回归不覆盖真实服务商响应、计费或实际生成效果。
 
 ## 可回退方法
 
-删除 `apps/tracedraw/src/connection_overview.rs` 与 `docs/fangcun/e69-connection-overview.md`，
-并移除 `apps/tracedraw/src/lib.rs` 中的 `mod connection_overview;` 一行即可。本模块自包含，
-没有其他模块引用，也没有界面或语言包改动，回退不影响连接检查、结果区或其他功能。
+回退本 PR 的合并提交，恢复原连接总览、单项检查和语言包。没有新增持久化设置或密钥存储，无需迁移用户数据。

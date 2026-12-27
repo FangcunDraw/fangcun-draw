@@ -6602,6 +6602,7 @@ impl App {
     /// its window closes.
     pub fn close_docker(&mut self, tab: DockerTab) {
         if tab == DockerTab::Assistant {
+            self.assistant_capabilities.cancel_queued();
             self.assistant_panel_state.cancel(&mut self.assistant_requests);
         }
         // A panel in a window of its own is opened there again (#3950).
