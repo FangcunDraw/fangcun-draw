@@ -7,7 +7,7 @@
 
 use crate::app::App;
 use crate::i18n::{tr, trf};
-use crate::ui::dialogs::{group, ok_cancel, window};
+use crate::ui::dialogs::{ok_cancel, window};
 use crate::ui::tips::RichTip;
 use egui::{Color32, Context, RichText};
 use std::path::PathBuf;
@@ -440,7 +440,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PdfPagesState, close: &mut 
                 .size(11.0)
                 .color(crate::theme::Tokens::text_dim())
         };
-        group(ui, &tr("ui.import_group_pages"), |ui| {
+        crate::ui::dialogs::group(ui, &tr("ui.import_group_pages"), |ui| {
             ui.label(dim(tr("pdf_pages.range_tip")));
             ui.radio_value(&mut st.all, true, tr("pdf_pages.all"));
             ui.horizontal(|ui| {
@@ -480,7 +480,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PdfPagesState, close: &mut 
                     }
                 });
         });
-        group(ui, &tr("ui.import_group_scale"), |ui| {
+        crate::ui::dialogs::group(ui, &tr("ui.import_group_scale"), |ui| {
             ui.label(dim(tr("pdf_pages.where")));
             ui.radio_value(&mut st.new_pages, true, tr("pdf_pages.new_pages"))
                 .rich_tip(tr("pdf_pages.new_pages_tip"));
