@@ -2625,7 +2625,7 @@ fn print_doc(app: &mut App, st: &PrintState, mut doc: Document) -> Result<String
             };
             crate::files::Dialog::new()
                 .add_filter(filter, &[ext])
-                .set_file_name(format!("{stem}.{ext}"))
+                .set_file_name(crate::files::suggested_export_name(&stem, ext))
                 .save_file(app, move |app, path| {
                     app.status = match crate::files::write(&path, bytes) {
                         Ok(()) => trf("status.exported", &[("path", &path.display().to_string())]),
@@ -2735,7 +2735,7 @@ fn print_plate_files(app: &mut App, st: &PrintState, sheets: &Document) -> Resul
     let stem = app.document_title().trim_end_matches('*').to_string();
     crate::files::Dialog::new()
         .add_filter(filter, &[ext])
-        .set_file_name(format!("{stem}.{ext}"))
+        .set_file_name(crate::files::suggested_export_name(&stem, ext))
         .save_file(app, move |app, path| {
             let mut written = Vec::new();
             for (name, bytes) in files {
@@ -5968,6 +5968,19 @@ mod tests {
             cmyk_pixels(app.doc(), app.doc().pages[1].id, 25.4, true).expect("CMYK page");
         let pixel = ((h - 5) * w + 55) as usize * 4;
         assert!(pixels[pixel..pixel + 4].iter().any(|ink| *ink > 0));
+    }
+
+    #[test]
+    fn suggested_print_names_keep_the_plate_suffix_once() {
+        let dir = std::path::Path::new("proofs");
+        for (title, ext, expected) in [
+            ("海报.v2.PDF", "pdf", "海报.v2 - Cyan.PDF"),
+            ("poster.ps", "ps", "poster - Cyan.ps"),
+            ("poster.png", "pdf", "poster.png - Cyan.pdf"),
+        ] {
+            let chosen = dir.join(crate::files::suggested_export_name(title, ext));
+            assert_eq!(plate_file_path(&chosen, "Cyan"), dir.join(expected));
+        }
     }
 
     /// Separations to files: each plate in a document of its own named
