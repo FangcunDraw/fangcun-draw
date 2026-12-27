@@ -139,6 +139,7 @@ mod name_field;
 pub mod save_as;
 pub mod screen_margins;
 pub mod select_same_docker;
+pub mod selection_bar;
 pub mod shaping_docker;
 pub mod shelf_docker;
 pub mod simple;
@@ -1850,6 +1851,9 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
     crate::fill_tool::node_bar(app, ui);
     app.end_stale_arrow_preview(ui.ctx().cumulative_pass_nr());
     crate::color_points::point_bar(app, ui);
+    // The selection summary bar (E153): over the bottom left of the
+    // drawing while objects are selected.
+    selection_bar::show(app, ui, canvas_rect);
     let listen = response.hovered()
         && matches!(app.dialog, crate::ui::dialogs::Dialog::None)
         && !app.editing_text()
