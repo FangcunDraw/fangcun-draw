@@ -316,6 +316,7 @@ mod plugins;
 mod pmd_open;
 mod preflight;
 mod prefs;
+mod preset_manager;
 mod print_layout;
 mod print_merge;
 #[cfg(all(unix, not(any(target_arch = "wasm32", target_os = "android"))))]
