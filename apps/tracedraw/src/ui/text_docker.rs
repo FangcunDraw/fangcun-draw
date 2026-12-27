@@ -727,7 +727,9 @@ fn fill_row(
         .response
         .rich_tip(format!("{tip}\n{}", tr("docker.text_paint_desc")));
     let mut c = color.unwrap_or(Color::BLACK);
-    if ui.available_size_before_wrap().x < 32.0 {
+    // The colour button takes 40 points. Wrap before starting the
+    // enabled scope, which cannot move its contents back to the row start.
+    if ui.available_size_before_wrap().x < 40.0 {
         ui.end_row();
     }
     ui.add_enabled_ui(uniform, |ui| {

@@ -330,11 +330,18 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
+                        let layer = ui.layer_id();
                         text_docker(app, ui);
                         assert!(
                             ui.min_rect().right() <= width + 1.,
-                            "text panel {width}: {:?}",
-                            ui.min_rect()
+                            "text panel {width}: {:?}, first overflowing control {:?}",
+                            ui.min_rect(),
+                            ui.ctx().viewport(|v| v
+                                .this_pass
+                                .widgets
+                                .get_layer(layer)
+                                .find(|w| w.sense.interactive() && w.rect.right() > width + 1.)
+                                .map(|w| w.rect))
                         );
                     },
                 );
