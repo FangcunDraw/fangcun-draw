@@ -49,6 +49,30 @@ fn std_frame(ui: &Ui, rect: egui::Rect, hovered: bool, pressed: bool) {
     crate::theme::paint_icon_button(ui.painter(), rect, hovered, pressed);
 }
 
+/// The tooltip starts with the action and its shortcut, followed by help.
+fn toolbar_accessible_name(tip: &str) -> &str {
+    tip.lines().find(|line| !line.trim().is_empty()).map_or("", str::trim)
+}
+
+fn describe_toolbar_button(ui: &Ui, response: &egui::Response, tip: &str, enabled: bool) {
+    response.widget_info(|| egui::WidgetInfo::labeled(
+        egui::WidgetType::Button, enabled, toolbar_accessible_name(tip),
+    ));
+    if enabled && response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect.shrink(1.0), 3.0, egui::Stroke::new(1.0, Tokens::text()),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn toolbar_button_name_keeps_the_shortcut_but_omits_the_help_text() {
+    assert_eq!(toolbar_accessible_name("\n  Save (Ctrl+S)\nSave this drawing."), "Save (Ctrl+S)");
+    assert_eq!(toolbar_accessible_name(""), "");
+}
+
 /// The Save button is lit while the drawing has changes to save (or has
 /// never been saved) and pale once it is saved: it
 /// looked the same whether the drawing was saved or not (#2640).
@@ -73,6 +97,7 @@ pub(crate) fn std_button(
         },
     );
     std_frame(ui, rect, enabled && resp.hovered(), pressed);
+    describe_toolbar_button(ui, &resp, tip, enabled);
     let resp = resp.on_hover_ui(|ui| rich_tip(ui, tip));
     icons::draw_action(
         ui.painter(),
@@ -93,6 +118,7 @@ fn std_list_button(ui: &mut Ui, action: icons::Action, tip: &str) -> egui::Respo
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(std_btn() + 11.0, std_btn()), egui::Sense::click());
     std_frame(ui, rect, resp.hovered(), resp.is_pointer_button_down_on());
+    describe_toolbar_button(ui, &resp, tip, true);
     let resp = resp.on_hover_ui(|ui| rich_tip(ui, tip));
     let icon = egui::Rect::from_center_size(
         egui::pos2(rect.left() + std_btn() / 2.0, rect.center().y),
@@ -434,6 +460,7 @@ fn std_pic_button(
         },
     );
     std_frame(ui, rect, enabled && resp.hovered(), false);
+    describe_toolbar_button(ui, &resp, tip, enabled);
     let resp = resp.on_hover_ui(|ui| rich_tip(ui, tip));
     crate::ui::propbar::draw_pic(
         ui.painter(),
