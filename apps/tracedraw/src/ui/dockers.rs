@@ -866,7 +866,7 @@ pub fn floating_dockers(app: &mut App, ctx: &egui::Context) {
             let content = ui.available_rect_before_wrap();
             let mut page = crate::ui::docker_form::page_ui(ui, content, app.settings.panels.density);
             ui.advance_cursor_after_rect(content);
-            docker_page(app, &mut page, tab);
+            visible_page(&mut page, |ui| docker_page(app, ui, tab));
         });
         if let Some(shown) = shown {
             if raise {
@@ -955,7 +955,7 @@ fn own_window(app: &mut App, ctx: &egui::Context, tab: DockerTab) {
                 let content = ui.available_rect_before_wrap();
                 let mut page = crate::ui::docker_form::page_ui(ui, content, app.settings.panels.density);
                 ui.advance_cursor_after_rect(content);
-                docker_page(app, &mut page, tab);
+                visible_page(&mut page, |ui| docker_page(app, ui, tab));
             });
     });
 }
@@ -1507,6 +1507,10 @@ pub fn dockers(app: &mut App, ui: &mut Ui, place: DockerPlace) {
 /// One docker of a column in the room `ui` gives it: its title bar, then
 /// its page.
 fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace, lower: bool) {
+    if !ui.is_visible() || !ui.max_rect().intersect(ui.clip_rect()).is_positive() {
+        ui.advance_cursor_after_rect(ui.max_rect());
+        return;
+    }
     let full = ui.max_rect();
     docker_title(app, ui, front, place);
     let content = egui::Rect::from_min_max(egui::pos2(full.left(), full.top() + TITLE_H), full.max);
@@ -1544,7 +1548,7 @@ fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace,
                 .color(crate::theme::Tokens::text_dim()),
         );
     } else {
-        docker_page(app, &mut page, front);
+        visible_page(&mut page, |ui| docker_page(app, ui, front));
     }
     // How wide the page's widgets came out, for the tests that check
     // that every section keeps to the docker.
@@ -1686,6 +1690,31 @@ fn docker_title(app: &mut App, ui: &mut Ui, tab: DockerTab, place: DockerPlace) 
             app.set_docker_column(place, false, None);
         }
     }
+}
+
+// A title can remain on screen after its body has been clipped away.
+// Do not start page-local work or request repaints for that body.
+fn visible_page(ui: &mut Ui, draw: impl FnOnce(&mut Ui)) {
+    if ui.is_visible() && ui.max_rect().intersect(ui.clip_rect()).is_positive() {
+        draw(ui);
+    }
+}
+
+#[test]
+fn clipped_pages_do_no_work_until_revealed() {
+    let ctx = egui::Context::default();
+    let mut calls = 0;
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        let clip = ui.clip_rect();
+        ui.set_clip_rect(egui::Rect::NOTHING);
+        for _ in 0..100 {
+            visible_page(ui, |_| calls += 1);
+        }
+        assert_eq!(calls, 0);
+        ui.set_clip_rect(clip);
+        visible_page(ui, |_| calls += 1);
+        assert_eq!(calls, 1);
+    });
 }
 
 /// The page of the docker `tab`: its own layout under the title bar.
