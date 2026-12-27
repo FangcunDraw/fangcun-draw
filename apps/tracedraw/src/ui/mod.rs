@@ -429,6 +429,20 @@ pub fn root(app: &mut App, ui: &mut Ui) {
     } else {
         root_frame(app, ui);
     }
+    // The ruler and scrollbar are drawn after the side panels. At the
+    // exact boundary both claim the pointer. As with egui window edges,
+    // give the narrow resize handle priority in its own layer only.
+    let edges = ui.data_mut(|d| {
+        d.remove_temp::<Vec<(egui::Id, egui::Rect)>>(egui::Id::new("column_resize_edges"))
+    });
+    for (id, rect) in edges.unwrap_or_default() {
+        ui.interact_opt(
+            rect,
+            id,
+            Sense::click_and_drag(),
+            egui::InteractOptions { move_to_top: true },
+        );
+    }
     // The drawings in windows of their own (#2904).
     let ctx = ui.ctx().clone();
     detached::show(app, &ctx);
@@ -888,13 +902,19 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
             _ => None,
         };
         if let Some(panel) = panel {
-            let r = panel
-                .exact_size(toolbox::column_width(app))
-                .resizable(false)
-                .frame(frame)
-                .show(ui, |ui| toolbox::toolbox(app, ui, dock))
-                .response
-                .rect;
+            let panel = panel.frame(frame);
+            let r = if app.pixel_edit.is_some() || phone::phone() {
+                panel
+                    .exact_size(toolbox::column_width(app))
+                    .resizable(false)
+                    .show(ui, |ui| toolbox::toolbox(app, ui, dock))
+                    .response
+                    .rect
+            } else {
+                sized_column(app, ui, panel, "toolbox", None, |app, ui| {
+                    toolbox::toolbox(app, ui, dock);
+                })
+            };
             palette_bars::mark_bar(app, dock, r);
         }
     }
@@ -1113,6 +1133,152 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// Reserve the tab strips and palettes that have yet to be drawn.
+/// The edge and inner columns on either side share one canvas allowance.
+fn column_room(app: &App, ui: &Ui, after: Option<crate::app::DockerPlace>) -> egui::Rect {
+    use crate::app::DockerPlace;
+    use crate::settings::BarSlot;
+    use bars::{Dock, PaletteSpot};
+    let mut room = ui.available_rect_before_wrap();
+    let (palette, spot) = app.settings.bars.palette_place();
+    // Keep in step with palette_bars::docked. The toolbox comes before
+    // AfterToolbox, while the dockers already exclude those bars.
+    for (k, bar) in app.settings.palette_bars.iter().take(app.extra_palettes.len()).enumerate() {
+        if !matches!(bar.dock, Dock::Left | Dock::Right) || bar.among_toolbars() {
+            continue;
+        }
+        let slot = bar.slot_or_default();
+        if matches!(slot, BarSlot::Inner | BarSlot::Drawing)
+            || (slot == BarSlot::AfterToolbox && after.is_none())
+        {
+            let width = palette::thickness(app, palette::Row::Extra(k));
+            if bar.dock == Dock::Left {
+                room.min.x += width;
+            } else {
+                room.max.x -= width;
+            }
+        }
+    }
+    let mut pending = after.is_none();
+    for edge in [DockerPlace::Right, DockerPlace::Left] {
+        let left = dockers::strip_at_left(edge);
+        let dock = if left { Dock::Left } else { Dock::Right };
+        for place in [edge, edge.inner()] {
+            let mut reserve = 0.0;
+            if pending && (place == DockerPlace::Right || !app.docker_column(place).0.is_empty()) {
+                reserve += dockers::STRIP_W;
+            }
+            pending |= after == Some(place);
+            if app.settings.palette.show_palette && palette == dock
+                && ((spot == PaletteSpot::Between && place == edge && pending)
+                    || (spot == PaletteSpot::Beside && place == edge))
+            {
+                reserve += palette::thickness(app, palette::Row::Main);
+            }
+            if left {
+                room.min.x += reserve;
+            } else {
+                room.max.x -= reserve;
+            }
+        }
+    }
+    room
+}
+
+/// Keep egui's resize handle, hover highlight and pointer feedback.
+/// The handle belongs to the column. Its requested width belongs to
+/// the front tab, even when it moves to a different column.
+fn sized_column(
+    app: &mut App,
+    ui: &mut Ui,
+    panel: Panel,
+    id: &'static str,
+    place: Option<crate::app::DockerPlace>,
+    draw: impl FnOnce(&mut App, &mut Ui),
+) -> egui::Rect {
+    use crate::app::DockerTab;
+    use crate::panel_width::PanelId;
+    let tab = place.map(|p| app.docker_column(p).1);
+    let kind = match tab {
+        None => PanelId::Toolbox,
+        Some(DockerTab::Objects) => PanelId::Layers,
+        Some(DockerTab::Pages) => PanelId::Pages,
+        Some(DockerTab::Undo) => PanelId::History,
+        Some(DockerTab::Color) => PanelId::Color,
+        Some(DockerTab::Assistant) => PanelId::Assistant,
+        Some(DockerTab::AiGenerate) => PanelId::AiGenerate,
+        _ => PanelId::Properties,
+    };
+    let key = tab.map_or("toolbox", DockerTab::key);
+    // Unmodified workspaces retain their original geometry.
+    let natural = if tab.is_some() { 340.0 } else { toolbox::column_width(app) };
+    let room = column_room(app, ui, place);
+    let bounds = kind.column_bounds(room.width(), natural);
+    let column = egui::Id::new(id);
+    // A narrow desktop window can still be on a large monitor. Keep the
+    // canvas and tab strips in place and open a temporary sheet over it.
+    if let Some(place) = place.filter(|_| *bounds.end() < kind.min_width() as f32) {
+        if !room.is_positive() {
+            return egui::Rect::NOTHING;
+        }
+        let size = egui::vec2(room.width().min(natural), room.height());
+        let x = if dockers::strip_at_left(place) { room.left() } else { room.right() - size.x };
+        return egui::Area::new(column.with("sheet"))
+            .movable(false)
+            .fixed_pos(egui::pos2(x, room.top()))
+            .constrain_to(room)
+            .default_size(size)
+            .fade_in(false)
+            .show(ui.ctx(), |ui| {
+                ui.set_min_size(size);
+                ui.set_max_size(size);
+                ui.set_clip_rect(ui.max_rect().intersect(room));
+                ui.painter().rect_filled(ui.max_rect(), 0.0, Tokens::field());
+                draw(app, ui);
+            })
+            .response
+            .rect;
+    }
+    let handle = column.with("__resize");
+    let edge = ui.read_response(handle);
+    if edge.as_ref().is_some_and(egui::Response::double_clicked) {
+        app.settings.panel_widths.remove(key);
+    }
+    let wanted = app.settings.panel_widths.get(key).copied().map_or(natural, f32::from);
+    let width = wanted.clamp(*bounds.start(), *bounds.end());
+    // egui stores the last width under the column id. On a tab switch,
+    // a reset or a window resize use the tab's width instead.
+    if egui::PanelState::load(ui.ctx(), column)
+        .is_some_and(|s| (s.size().x - width).abs() > 0.5)
+    {
+        ui.data_mut(|data| data.remove::<egui::PanelState>(column));
+    }
+    let rect = panel
+        .default_size(width)
+        .size_range(bounds)
+        .resizable(true)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            draw(app, ui);
+        })
+        .response
+        .rect;
+    if let Some(response) = ui.read_response(handle) {
+        ui.data_mut(|d| {
+            d.get_temp_mut_or_default::<Vec<(egui::Id, egui::Rect)>>(
+                egui::Id::new("column_resize_edges"),
+            ).push((handle, response.rect));
+        });
+        if response.drag_stopped() {
+            app.settings.panel_widths.insert(key.into(), rect.width().round() as u16);
+        }
+        if response.hovered() && !response.dragged() {
+            response.rich_tip(tr("options.panel_width_drag"));
+        }
+    }
+    rect
+}
+
 /// The docker column at `place` (its side's edge at the left when
 /// `at_left`): the tab strip and, while open, the docker in front, a
 /// panel the user can widen or narrow. Returns where it lies.
@@ -1146,22 +1312,20 @@ fn docker_column(
         .rect;
     let (_, _, shown) = app.docker_column(place);
     if shown {
-        // On a phone the docker is a sheet over the whole room beside its
-        // tab strip: a column beside the drawing left neither room
-        // enough (#1301).
-        let sheet = phone::phone();
-        let panel = if sheet {
-            panel(id.1)
+        let panel = panel(id.1).frame(Frame::new().fill(Tokens::field()));
+        let r = if phone::phone() {
+            // On a phone the docker is a sheet, not a column (#1301).
+            panel
                 .exact_size(ui.available_width().max(dockers::STRIP_W))
                 .resizable(false)
+                .show(ui, |ui| dockers::dockers(app, ui, place))
+                .response
+                .rect
         } else {
-            panel(id.1).default_size(340.0).resizable(true)
+            sized_column(app, ui, panel, id.1, Some(place), |app, ui| {
+                dockers::dockers(app, ui, place);
+            })
         };
-        let r = panel
-            .frame(Frame::new().fill(crate::theme::Tokens::field()))
-            .show(ui, |ui| dockers::dockers(app, ui, place))
-            .response
-            .rect;
         rect = rect.union(r);
     }
     rect
@@ -2283,6 +2447,143 @@ mod tests {
         frame_with(ctx, app, vec![button(at, true, b)]);
         frame_with(ctx, app, vec![button(at, false, b)]);
         frame_with(ctx, app, Vec::new());
+    }
+
+    #[test]
+    fn panel_widths_keep_the_next_strip_and_open_a_sheet_on_a_narrow_desktop() {
+        use crate::app::DockerPlace;
+        for width in [390.0, 560.0] {
+            let ctx = crate::theme::ui_context();
+            ctx.set_pixels_per_point(1.5);
+            let mut app = App::headless();
+            app.settings.palette.show_palette = false;
+            app.show_dockers = true;
+            app.docker_tab = DockerTab::Properties;
+            app.left_dockers = vec![DockerTab::Undo];
+            app.show_left_dockers = false;
+            let key = DockerTab::Properties.key();
+            app.settings.panel_widths.insert(key.into(), 430);
+            let mut canvas = 0.0;
+            for _ in 0..3 {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO, egui::vec2(width, 640.0),
+                    )),
+                    ..Default::default()
+                };
+                let monitor = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+                monitor.monitor_size = Some(egui::vec2(1440.0, 900.0));
+                let mut output = ctx.run_ui(input, |ui| {
+                    phone::update(ui.ctx());
+                    for place in [DockerPlace::Right, DockerPlace::Left] {
+                        docker_column(&mut app, ui, place, dockers::strip_at_left(place));
+                    }
+                    canvas = ui.available_width();
+                });
+                output.textures_delta.clear();
+            }
+            assert!(!phone::phone());
+            assert!(canvas >= crate::panel_width::MIN_CANVAS_WIDTH as f32 - 1.0);
+            assert_eq!(app.settings.panel_widths.get(key), Some(&430));
+            let id = egui::Id::new("dockers");
+            if width < 400.0 {
+                let sheet = ctx.memory(|m| m.area_rect(id.with("sheet"))).unwrap();
+                assert!(sheet.width() >= 180.0 && sheet.width() <= canvas + 1.0);
+                assert!(ctx.content_rect().expand(1.0).contains_rect(sheet));
+            } else {
+                let rect = egui::PanelState::load(&ctx, id).unwrap().outer_rect;
+                assert!(rect.width() >= 180.0);
+            }
+        }
+    }
+
+    #[test]
+    fn panel_widths_reserve_extra_palette_columns_only_until_drawn() {
+        use crate::app::DockerPlace;
+        use crate::settings::{BarSlot, DOCUMENT_PALETTE};
+        use crate::ui::bars::Dock;
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.settings.palette.show_palette = false;
+        app.open_palette_bar(DOCUMENT_PALETTE);
+        let k = app.extra_palettes.iter().position(|row| row.document).unwrap();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            for (dock, slot) in [
+                (Dock::Left, BarSlot::Inner),
+                (Dock::Right, BarSlot::Drawing),
+                (Dock::Right, BarSlot::AfterToolbox),
+            ] {
+                app.settings.palette_bars[k].dock = dock;
+                app.settings.palette_bars[k].slot = Some(BarSlot::Outer);
+                let toolbox = super::column_room(&app, ui, None);
+                let column = super::column_room(&app, ui, Some(DockerPlace::Right));
+                app.settings.palette_bars[k].slot = Some(slot);
+                let width = crate::ui::palette::thickness(&app, crate::ui::palette::Row::Extra(k));
+                assert!(width > 0.);
+                assert_eq!(super::column_room(&app, ui, None).width(), toolbox.width() - width);
+                let remaining = if slot == BarSlot::AfterToolbox { 0. } else { width };
+                assert_eq!(
+                    super::column_room(&app, ui, Some(DockerPlace::Right)).width(),
+                    column.width() - remaining,
+                );
+            }
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn ui_pr332_shots() {
+        let ctx = crate::theme::ui_context();
+        App::setup_context(&ctx);
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.show_toolbox = true;
+        app.show_dockers = true;
+        app.docker_tab = DockerTab::Properties;
+        for _ in 0..3 {
+            frame(&ctx, &mut app);
+        }
+        let panel = |id| egui::PanelState::load(&ctx, egui::Id::new(id)).unwrap().outer_rect;
+        let original = panel("toolbox");
+        let start = original.right_center();
+        frame_with(&ctx, &mut app, vec![egui::Event::PointerMoved(start)]);
+        let handle = egui::Id::new("toolbox").with("__resize");
+        assert!(ctx.read_response(handle).unwrap().hovered(), "edge at {start:?}");
+        drag(&ctx, &mut app, start, start + egui::vec2(42.0, 0.0));
+        let wider = panel("toolbox").width();
+        assert!(wider > original.width() + 30.0, "before={original:?}, after={wider}");
+        assert_eq!(app.settings.panel_widths.get("toolbox"), Some(&(wider.round() as u16)));
+        let start = panel("dockers").left_center();
+        frame_with(&ctx, &mut app, vec![egui::Event::PointerMoved(start)]);
+        let handle = egui::Id::new("dockers").with("__resize");
+        assert!(ctx.read_response(handle).unwrap().hovered(), "edge at {start:?}");
+        drag(&ctx, &mut app, start, start - egui::vec2(64.0, 0.0));
+        let key = DockerTab::Properties.key();
+        let remembered = app.settings.panel_widths.get(key).copied().unwrap();
+        assert!(remembered > 380);
+        let saved = serde_json::to_string(&app.settings).unwrap();
+        app.settings = serde_json::from_str(&saved).unwrap();
+        app.docker_tab = DockerTab::Objects;
+        frame(&ctx, &mut app);
+        assert!((panel("dockers").width() - 340.0).abs() <= 1.0);
+        app.docker_tab = DockerTab::Properties;
+        frame(&ctx, &mut app);
+        assert!((panel("dockers").width() - f32::from(remembered)).abs() <= 1.0);
+        let at = panel("dockers").left_center();
+        for _ in 0..2 {
+            click(&ctx, &mut app, at, egui::PointerButton::Primary);
+        }
+        assert!(!app.settings.panel_widths.contains_key(key));
+        assert!(app.settings.panel_widths.contains_key("toolbox"));
+        assert!((panel("dockers").width() - 340.0).abs() <= 1.0);
+        if std::env::var_os("FANGCUN_SHOTS").is_some() {
+            app.docker_tab = DockerTab::Objects;
+            app.settings.panel_widths.insert(DockerTab::Objects.key().into(), 278);
+            crate::batch_shot::render("332", 960., 680., |ui| {
+                app.settings.ui_size = ui.ctx().zoom_factor();
+                root(&mut app, ui);
+            });
+        }
     }
 
     /// Every tip the bars give, for every tool with nothing, each object

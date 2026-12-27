@@ -262,6 +262,7 @@ mod page_drop;
 mod page_names;
 mod painterly_tool;
 mod palette;
+mod panel_width;
 mod palm;
 mod parallel_lines;
 mod pen;
