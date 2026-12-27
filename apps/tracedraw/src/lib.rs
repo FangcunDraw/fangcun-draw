@@ -375,6 +375,7 @@ mod step_repeat;
 mod storage_full;
 mod straighten;
 mod builtin_looks;
+mod style_panel;
 mod style_presets;
 mod styles;
 mod symbol_paste;
