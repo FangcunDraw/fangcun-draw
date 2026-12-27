@@ -563,7 +563,7 @@ fn length(ui: &mut Ui, id: &str, units: Units, decimals: usize, mm: &mut f64) ->
     let v = *mm / unit;
     let got = spin_with_unit(ui, id, v, decimals.min(3), step, units.short());
     match got {
-        Some(n) if (n * unit - *mm).abs() > 1e-12 => {
+        Some(n) if (n * unit).is_finite() && (n * unit - *mm).abs() > 1e-12 => {
             *mm = n * unit;
             true
         }
@@ -575,7 +575,7 @@ fn length(ui: &mut Ui, id: &str, units: Units, decimals: usize, mm: &mut f64) ->
 fn number(ui: &mut Ui, id: &str, value: &mut f64, suffix: &str, step: f64) -> bool {
     let got = spin_with_unit(ui, id, *value, 1, step, suffix.trim());
     match got {
-        Some(n) if (n - *value).abs() > 1e-12 => {
+        Some(n) if n.is_finite() && (n - *value).abs() > 1e-12 => {
             *value = n;
             true
         }
@@ -610,7 +610,10 @@ fn spin_with_unit(
     step: f64,
     unit: &str,
 ) -> Option<f64> {
-    let (cell, _) = ui.allocate_exact_size(Vec2::new(FIELD_W + 34.0, 22.0), Sense::hover());
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let ink = ui.visuals().text_color();
+    let unit_width = ui.painter().layout_no_wrap(unit.to_owned(), font.clone(), ink).size().x;
+    let (cell, _) = ui.allocate_exact_size(Vec2::new(FIELD_W + 6.0 + unit_width, 22.0), Sense::hover());
     let rect = Rect::from_min_size(cell.min, Vec2::new(FIELD_W, 22.0));
     let got =
         crate::ui::chrome::spin_field(ui, id, rect, value, decimals, "", step, -1.0e6..=1.0e6);
@@ -619,8 +622,8 @@ fn spin_with_unit(
         egui::pos2(rect.right() + 6.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         unit,
-        egui::TextStyle::Body.resolve(ui.style()),
-        ui.visuals().text_color(),
+        font,
+        ink,
     );
     got
 }
@@ -787,7 +790,20 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
         // the page buttons above stay usable.
         ui.disable();
     }
-    let units = app.units;
+    let units_id = ui.id().with("transform_input_units");
+    let mut units = ui.data(|d| d.get_temp::<Units>(units_id)).unwrap_or(app.units);
+    crate::ui::keynav::ComboBox::from_id_salt("transform_input_units")
+        .width(FIELD_W)
+        .selected_text(units.label())
+        .show_ui(ui, |ui| {
+            for choice in Units::ALL {
+                if ui.selectable_label(units == choice, choice.label()).clicked() {
+                    units = choice;
+                    ui.data_mut(|d| d.insert_temp(units_id, choice));
+                    ui.close();
+                }
+            }
+        });
     let decimals = app.settings.precision.min(6) as usize;
     app.transform.by_measure = app.settings.size_by_measure;
     let form = &mut app.transform;
@@ -917,6 +933,14 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
                         form.position = [0.0; 2];
                         form.typed_position();
                     }
+                    if ui.add(crate::ui::btn_icons::Ib::with_text("docker.reset", "0, 0"))
+                        .rich_tip(tr("docker.reset"))
+                        .clicked()
+                    {
+                        form.position = [0.0; 2];
+                        form.typed_position();
+                        resync = false;
+                    }
                 }
                 TransformTab::Rotate => {
                     resync |= ui
@@ -1041,6 +1065,13 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
     }
     if clicked {
         apply(app);
+    }
+    if has && app.transform.tab == TransformTab::Position
+        && ui.add(crate::ui::btn_icons::Ib::new("menu.object.center_to_page"))
+            .rich_tip(crate::ui::tips::keyed("menu.object.center_to_page"))
+            .clicked()
+    {
+        app.align_with(crate::ops::Align::CenterPage, crate::ops2::AlignTo::PageCenter);
     }
     if app.transform.tab == TransformTab::Skew {
         ui.add_space(8.0);
