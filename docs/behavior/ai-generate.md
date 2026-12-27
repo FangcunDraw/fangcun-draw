@@ -21,6 +21,22 @@ the user asks. The work is in `apps/tracedraw/src/ai_image.rs`.
   greyed commands' hover tip and the docker's banner say which, and the
   banner's Set Up AI button opens the right options page.
 
+## Image provider and model
+
+The image panel selects Gemini, OpenAI or OpenRouter through the shared
+AI connection. Each built-in provider remembers its last selected image
+model in settings. A provider without a saved selection starts with its
+default model. The refresh button asks the configured service for its
+models. If the lookup fails or returns no models, the panel keeps the
+selected model and offers the provider's built-in choices. Lists returned
+by a different endpoint are not used.
+
+Switching providers in the panel clears the shared AI key, including the
+remembered key, so it cannot be sent to the new endpoint. Enter the new
+provider's key in AI connection settings before requesting its models.
+The provider selector explains this when a key is present. Switching
+does not send a request by itself.
+
 ## Image size
 
 The Create panel sends the selected aspect and resolution through the
