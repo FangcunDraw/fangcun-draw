@@ -1,20 +1,13 @@
-# E95 导出/打印对话框选项模型（Issue #312）
+# E95 导出与打印设置（Issue #312，PR #375）
 
-- 日期：2026-12-27
-- 基线：`origin/main` `ef251aa`
-- 分支：`feat/e95-export-options`
-- 实现：`apps/tracedraw/src/export_options.rs`（纯逻辑，不依赖界面、文件系统、时钟、线程或网络，wasm32 安全）
-- 规格来源：Issue #312「导出/打印对话框重做」与任务书
+## 实际界面
 
-## 范围与边界
+从「文件」进入导出或打印。宽窗口把预览放在选项左侧。缩窄后切换为上下排列，可滚动查看各组设置。摘要与输出、取消按钮固定在选项区域外。打印预览沿用原有开关，批量输出仍使用专属操作区。
 
-本模块只承载导出与打印对话框在生成文件之前的“选项模型”：输出格式、页范围、分辨率、出血、
-颜色空间、出血标记与拼合，以及它们之间的组合约束、校验摘要与“是否可直接付印”的判定。
-
-- 纯逻辑：不使用 `std::fs`、`std::env`、`std::process`、`SystemTime::now`、`Instant`、网络或线程。
-- 非测试代码不使用 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，也不对用户或文件数据做裸索引。
-- 不改动现有导出代码，不写文件，不出界面文案，不新增语言包键。后续 PR 才接入对话框与截图。
-- 采用 `#![allow(dead_code)]`，因为在界面接入之前部分公开能力仅供测试与后续调用。
+- `ui/dialogs.rs` 保留全部导出格式、脚本筛选器、格式预设、PDF 高级设置、打印机、排版和印前检查。格式、范围与裁切、质量和颜色等选项按当前输出格式显示。
+- `ui/output_dialog.rs` 从 `ExportState` 与 `PrintState` 读取实时参数。用户确认后才进入原有保存或打印流程。预览使用当前文档和已有渲染器，打印预览复用 `ui/print_preview.rs` 的纸张缓存。
+- 没有选中对象时禁用仅输出所选对象。没有预设、不支持相应颜色模式或启用无损压缩时，相关控件会提示原因。等待打印机列表期间，打印按钮和回车受相同条件限制。无效页码列表仍遵循原来的全部页面回退，并在选项区提示。低于建议印刷分辨率时只提示风险。
+- `export_options.rs` 为界面提供格式映射、印刷建议和宽窄布局计算。以下独立校验模型覆盖五种格式，服务于单独校验的调用方。实际对话框沿用原输出器的参数范围和页码语义，保留更多格式、任意页码列表、低分辨率和更大出血等已有能力。
 
 ## 选项与默认值
 
@@ -154,25 +147,17 @@
 - 错误短码唯一非空；`Display` 与作为 `std::error::Error` 可用。
 - 极端输入（`usize::MAX`、`u32::MAX`、`f32::MAX`、`f32::NAN` 等）不 panic。
 
-## 集成计划
-
-后续 PR 在 `ui/dialogs.rs`（导出/打印对话框）中实例化 `ExportOptions`：格式下拉框按 `ExportFormat::ALL`
-与 `label()` 展示并用能力标志禁用不适用的控件；分辨率、出血随格式起停；点击“导出”先调用 `validate`，
-失败时用 `ExportError::code` 取文案键、`print_ready` 决定是否给出付印提示、`summary` 与 `warnings`
-只作只读展示。界面文案统一走 `docs/i18n.md` 的 i18n 表，本模块不硬编码界面字符串。
-
-## CI 说明
-
-本机无 Rust 工具链，未运行 `cargo`。云端 CI 使用固定工具链 `1.97.0`，`clippy` 对库 crate 以 `-D warnings` 运行；
-本模块为纯逻辑，`edition` 为 `2021`，不含也已规避的常见告警（手动区间比较改用 `(a..=b).contains`）。
-提交前建议在具备工具链的环境运行：
+## 验证入口
 
 ```sh
 cargo test -p tracedraw --lib export_options
-cargo clippy -p tracedraw --lib
+cargo test -p tracedraw --lib output_dialog::tests
+cargo test -p tracedraw --lib the_print_dialog_shows_the_sheets_beside_its_settings
+cargo test -p tracedraw --lib enter_prints_from_the_print_dialog
 ```
+
+`ui_pr375_shots` 使用虚构矩形样稿，在 180、260、340 和 980 像素宽度下绘制实际导出和打印选项，检查操作区边界、等待打印机时的提示及取消不提交输出。`output_summary_and_preview_follow_the_writer_settings` 检查页数、DPI、PDF 出血和打印份数跟随真实参数。验证结果、截图与未测项见 PR 记录。离线回归不向系统打印机发送作业。
 
 ## 回退
 
-撤销本 PR 的合并提交即可。本变更只新增一个纯逻辑模块、一行 `mod export_options;` 声明与本文档，
-不涉及配置迁移、数据格式或导出路径，回退无副作用。
+回退本 PR 的合并提交即可恢复原界面。无需迁移文档、导出设置或打印机配置。

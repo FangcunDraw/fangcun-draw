@@ -7,8 +7,9 @@
 //! touches the interface, never writes a file, never reads the clock, the
 //! environment, the process, the network or a thread, so it compiles for wasm32
 //! and can be tested without a running app. It does not change the existing
-//! export code; the dialog in a later change fills an [`ExportOptions`] and asks
-//! this module whether it may proceed.
+//! export code. The live dialogs reuse format metadata, the print resolution
+//! recommendation and the adaptive layout while the writers keep their own
+//! format-specific validation and page list semantics.
 //!
 //! What it offers:
 //! - [`ExportFormat`]: `Pdf`, `Svg`, `Png`, `Tiff`, `Cdr`, each with a stable
@@ -34,9 +35,28 @@
 //! text it builds passes through a character-boundary cut, so a strange number
 //! can never grow the text without limit.
 
-// The dialog uses these types directly once it is wired; the pure model and its
-// exhaustive tests keep the whole surface exercised.
+// The standalone validation API also covers formats outside File > Export.
 #![allow(dead_code)]
+
+/// Keep the summary and action buttons outside the scrolling options.
+pub(crate) struct OutputLayout {
+    pub stacked: bool,
+    pub preview_width: f32,
+    pub body_height: f32,
+}
+
+impl OutputLayout {
+    pub(crate) fn new(width: f32, height: f32, printing: bool) -> Self {
+        let (preview, options) = if printing { (300., 580.) } else { (248., 422.) };
+        let stacked = width < preview + options + 12.;
+        let footer = if width < 175. { 102. } else { 74. };
+        Self {
+            stacked,
+            preview_width: if stacked { width.min(preview) } else { preview },
+            body_height: (height - footer).max(1.),
+        }
+    }
+}
 
 /// The lowest resolution, in dots per inch, any format accepts. A value below
 /// this is refused as out of bounds.
@@ -84,6 +104,11 @@ pub enum ExportFormat {
 }
 
 impl ExportFormat {
+    pub(crate) fn for_extension(ext: &str) -> Option<Self> {
+        let id = if ext == "tif" { "tiff" } else { ext };
+        Self::ALL.into_iter().find(|format| format.id() == id)
+    }
+
     /// Every format, in the order the dialog lists them.
     pub const ALL: [ExportFormat; 5] = [
         ExportFormat::Pdf,
