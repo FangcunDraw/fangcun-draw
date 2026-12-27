@@ -180,7 +180,7 @@ mod tests {
 
     fn rect(app: &mut App, x: f32) -> ShapeId {
         app.new_shape(ShapeKind::Rect {
-            rect: PRect::new(x, 10.0, x + 20.0, 30.0),
+            rect: PRect::new(x as f64, 10.0, x as f64 + 20.0, 30.0),
             radius: 0.0,
             corners: None,
         })
@@ -254,24 +254,24 @@ mod tests {
 
         // The align button opens the object menu's alignment entries, and
         // one of them runs the align command.
-        click(&mut app, &ctx, canvas, tr("ui.selection_align"));
+        click(&mut app, &ctx, canvas, &tr("ui.selection_align"));
         let before = app.engine.revision();
-        click(&mut app, &ctx, canvas, tr("menu.object.align_left"));
+        click(&mut app, &ctx, canvas, &tr("menu.object.align_left"));
         assert_ne!(app.engine.revision(), before, "the align entry ran");
         assert_eq!(app.selection.len(), 2, "aligning keeps the selection");
 
         // Group folds the two into one selected group.
-        click(&mut app, &ctx, canvas, tr("ui.selection_group"));
+        click(&mut app, &ctx, canvas, &tr("ui.selection_group"));
         assert_eq!(app.selection.len(), 1, "two objects became one group");
         let group = app.selection[0];
 
         // Delete removes it, the usual undoable way.
-        click(&mut app, &ctx, canvas, tr("ui.selection_delete"));
+        click(&mut app, &ctx, canvas, &tr("ui.selection_delete"));
         assert!(app.selection.is_empty());
-        assert!(app.doc().find_shape(group).is_err(), "the group is gone");
+        assert!(app.doc().find_shape(group).is_none(), "the group is gone");
         app.undo();
         assert!(
-            app.doc().find_shape(group).is_ok(),
+            app.doc().find_shape(group).is_some(),
             "one undo brings the group back"
         );
     }
