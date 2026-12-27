@@ -1053,7 +1053,7 @@ fn object_menu_for(app: &mut App, ui: &mut Ui, close: &mut bool, source: Option<
         "menu.edit.delete" => {
             sep(ui);
             if ci(ui, close, "menu.edit.delete", "Delete", true) {
-                app.delete_selection();
+                crate::ui::dialogs::delete_or_confirm(app);
             }
         }
         "menu.object.add_to_shelf" => {

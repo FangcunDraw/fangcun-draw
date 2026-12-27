@@ -55,17 +55,22 @@ pub(super) fn restore_focus(ctx: &Context) {
     });
 }
 
+pub(super) fn danger(ctx: &Context, title: &str, body: &str, action: &str) -> Option<bool> {
+    let model = DialogModel::destructive_confirm(title, body);
+    show(ctx, &model, None, action).map(Button::is_primary)
+}
+
 pub(super) fn reset_palette(ctx: &Context) -> Option<bool> {
     let model =
         DialogModel::destructive_confirm(&tr("palette.reset"), &tr("palette.reset_question"));
-    show(ctx, &model, None).map(Button::is_primary)
+    show(ctx, &model, None, "dialog.reset").map(Button::is_primary)
 }
 
 pub(super) fn rename_guide(ctx: &Context, name: &mut String) -> Option<bool> {
     // An empty name deliberately clears the existing label.
     let spec = TextInputSpec::new(&tr("dialog.object_name"), name, MAX_INPUT_CHARS, true);
     let model = DialogModel::text_input(&tr("guides.rename_title"), &tr("modal.guide_hint"), spec);
-    show(ctx, &model, Some(name)).map(Button::is_primary)
+    show(ctx, &model, Some(name), "dialog.ok").map(Button::is_primary)
 }
 
 struct Controls {
@@ -108,7 +113,7 @@ impl Controls {
     }
 }
 
-fn contents(ui: &mut Ui, model: &DialogModel, input: Option<&mut String>) -> Controls {
+fn contents(ui: &mut Ui, model: &DialogModel, input: Option<&mut String>, action: &str) -> Controls {
     let danger = model.is_danger(Button::Primary);
     let screen = ui.ctx().content_rect();
     let width = (screen.width() - 44.).clamp(88., 380.);
@@ -180,7 +185,11 @@ fn contents(ui: &mut Ui, model: &DialogModel, input: Option<&mut String>) -> Con
     let (primary, secondary) = ui
         .horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 5.;
-            let (icon, title, hint) = if danger {
+            let (icon, title, hint) = if action == "menu.edit.delete" {
+                ("menu.edit.delete", action, "danger.delete_tip")
+            } else if action == "dialog.replace" {
+                ("dialog.replace", action, "dialog.replace_incomplete_cdr")
+            } else if danger {
                 ("docker.reset_panel", "dialog.reset", "palette.reset_desc")
             } else {
                 ("docker.apply", "dialog.ok", "dialog.ok_desc")
@@ -220,7 +229,7 @@ fn contents(ui: &mut Ui, model: &DialogModel, input: Option<&mut String>) -> Con
     }
 }
 
-fn show(ctx: &Context, model: &DialogModel, input: Option<&mut String>) -> Option<Button> {
+fn show(ctx: &Context, model: &DialogModel, input: Option<&mut String>, action: &str) -> Option<Button> {
     resume_invoker(ctx);
     let focused = ctx.memory(|memory| memory.focused());
     let opening = ctx.data_mut(|data| {
@@ -260,7 +269,7 @@ fn show(ctx: &Context, model: &DialogModel, input: Option<&mut String>) -> Optio
                 .fill(Tokens::panel())
                 .stroke(egui::Stroke::new(1., Tokens::border())),
         )
-        .show(ctx, |ui| contents(ui, model, input));
+        .show(ctx, |ui| contents(ui, model, input, action));
     let controls = modal.inner;
     let action = if escape {
         Some(model.escape_result())

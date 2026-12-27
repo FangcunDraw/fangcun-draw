@@ -9316,7 +9316,7 @@ impl App {
         if self.nodes_chosen() {
             self.delete_selected_nodes();
         } else {
-            self.delete_selection();
+            crate::ui::dialogs::delete_or_confirm(self);
         }
     }
 
@@ -9348,7 +9348,7 @@ impl App {
                 self.status = crate::i18n::tr("status.guideline_locked");
             }
         } else {
-            self.delete_selection();
+            crate::ui::dialogs::delete_or_confirm(self);
         }
     }
 

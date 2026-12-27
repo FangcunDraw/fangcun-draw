@@ -1934,6 +1934,7 @@ pub enum Dialog {
     /// Reset Palette of the document palette: keep only the colours the
     /// drawing uses?
     ConfirmResetPalette,
+    ConfirmRemoval(Box<Removal>),
     NewDocument(crate::new_document::NewDocState),
     /// The image editing mode's New Bitmap, Export Image and Batch boxes.
     PixelFiles(Box<crate::ui::pixel_lotc::FilesDialog>),
@@ -2644,7 +2645,7 @@ pub fn show(app: &mut App, ctx: &Context) {
     }
     let mut dialog = std::mem::replace(&mut app.dialog, Dialog::None);
     // The global Escape handler may have dismissed the modal before this frame.
-    if !matches!(dialog, Dialog::ConfirmResetPalette | Dialog::RenameGuide { .. }) {
+    if !matches!(dialog, Dialog::ConfirmResetPalette | Dialog::ConfirmRemoval(_) | Dialog::ConfirmCdrOverwrite { .. } | Dialog::RenameGuide { .. }) {
         modal_template::restore_focus(ctx);
     }
     app.dialog_help = crate::help::dialog_topic(&dialog, app.options_page);
@@ -3240,7 +3241,8 @@ pub fn show(app: &mut App, ctx: &Context) {
                     ui.colored_label(Tokens::text_dim(), tr("dialog.delete_keeps_one"));
                 }
                 if ok_cancel(ui, &mut close) && !all {
-                    app.delete_pages(a, b);
+                    let pages = app.doc().pages.iter().skip(a).take(b + 1 - a).map(|p| p.id).collect();
+                    confirm_pages(app, pages, Some((a,b)), false);
                 }
             });
         }
@@ -3617,19 +3619,18 @@ pub fn show(app: &mut App, ctx: &Context) {
             }
         }
         Dialog::ConfirmCdrOverwrite { path } => {
-            let (replace, cancel) = (tr("dialog.replace"), tr("dialog.cancel"));
-            match crate::ui::chrome::message_box(
-                ctx,
-                crate::ui::chrome::MessageIcon::Question,
-                &tr("dialog.replace_incomplete_cdr"),
-                &[&replace, &cancel],
-            ) {
-                Some(0) => {
-                    app.save_to_confirmed(path.clone(), false);
-                    close = true;
-                }
-                Some(_) => close = true,
-                None => {}
+            let body = format!("{}\n{}", tr("dialog.replace_incomplete_cdr"), path.display());
+            if let Some(accept) = modal_template::danger(ctx, &tr("dialog.replace"), &body, "dialog.replace") {
+                if accept { app.save_to_confirmed(path.clone(), false); }
+                close = true;
+            }
+        }
+        Dialog::ConfirmRemoval(request) => {
+            if !request.current(app) {
+                close = true;
+            } else if let Some(accept) = modal_template::danger(ctx, &request.title, &request.body, "menu.edit.delete") {
+                if accept { request.apply(app); }
+                close = true;
             }
         }
         Dialog::OpenDrawingError(message) => {
@@ -7355,6 +7356,10 @@ fn export_range_fields(app: &App, ui: &mut Ui, st: &mut ExportState) {
         }
     }
 }
+
+mod removal;
+pub use removal::Removal;
+pub(crate) use removal::{confirm_pages, delete_or_confirm};
 
 /// The pages Delete Page deletes, as indices (0 = the first): `from`
 /// alone, or `from` through `to` in either order, kept to the `n` pages.

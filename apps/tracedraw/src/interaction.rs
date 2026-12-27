@@ -7230,7 +7230,7 @@ impl App {
                 // the repeats of a key held down: the press that took the
                 // chosen nodes (or the last node of a curve being drawn)
                 // must not run on into the drawing itself (#1982).
-                self.delete_selection();
+                crate::ui::dialogs::delete_or_confirm(self);
             }
         }
         if first_pressed(Key::Delete, cmd)

@@ -1027,11 +1027,12 @@ pub(crate) fn apply_page_tab_action(app: &mut App, action: PageTabAction) {
             if app.settings.page_tabs_multi_select && app.picked_pages.len() > 1 =>
         {
             let picked = app.picked_pages.clone();
-            app.delete_picked_pages(&picked);
+            crate::ui::dialogs::confirm_pages(app, picked, None, false);
         }
         PageTabAction::Delete => {
             if app.doc().pages.len() > 1 {
-                app.delete_page();
+                let page = app.page;
+                crate::ui::dialogs::confirm_pages(app, vec![page], None, false);
             }
         }
         PageTabAction::SwitchOrientation => {
