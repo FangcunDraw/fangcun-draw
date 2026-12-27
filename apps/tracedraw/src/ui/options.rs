@@ -317,6 +317,8 @@ impl OptionsPage {
 /// the depth the history had.
 pub struct OptionsSnapshot {
     settings: crate::settings::Settings,
+    // Session only. Cancel must restore the key together with its endpoint.
+    ai_session_key: crate::assistant::provider::Secret,
     language: String,
     units: Units,
     nudge_mm: f64,
@@ -375,6 +377,7 @@ impl OptionsSnapshot {
     pub fn take(app: &App) -> Self {
         OptionsSnapshot {
             settings: app.settings.clone(),
+            ai_session_key: crate::assistant::provider::Secret::new(app.ai.key.clone()),
             language: crate::i18n::language(),
             units: app.units,
             nudge_mm: app.nudge_mm,
@@ -441,6 +444,12 @@ impl OptionsSnapshot {
         }
         crate::i18n::set_language(&self.language);
         crate::i18n::set_terms(&self.settings.interface_terms);
+        if app.settings.ai.provider != self.settings.ai.provider
+            || app.settings.ai.endpoint() != self.settings.ai.endpoint()
+        {
+            app.ai_forget_service();
+        }
+        app.ai.key = self.ai_session_key.expose().to_owned();
         app.settings = self.settings;
         // The default tab spacing acts at once while the dialog is open.
         tracedraw_core::set_default_tab_step(app.settings.default_tab_mm);

@@ -323,6 +323,11 @@ fn exact(key: &str) -> Option<Src> {
         "aigen.gallery_next" => Src::B(B::ArrowRight),
         "aigen.make_again" => Src::B(B::Refresh),
         "aigen.discard" => Src::B(B::Cross),
+        "ai.empty.action.configure_provider" => Src::B(B::Plug),
+        "ai.empty.action.insert_example" => Src::B(B::Wand),
+        "ai.empty.action.open_presets" => Src::B(B::List),
+        "ai.empty.write" | "ai.empty.edit" => Src::B(B::Pencil),
+        "ai.empty.help" => Src::B(B::Book),
         "toolbar.crop_bitmap" => Src::Pic(Pic::CropBitmap),
         "toolbar.trace_bitmap" | "menu.bitmaps.quick_trace" => {
             Src::Pic(Pic::QuickTrace)

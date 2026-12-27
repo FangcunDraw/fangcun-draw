@@ -384,6 +384,14 @@ fn body_at(app: &mut App, ui: &mut Ui, jump: Option<Jump>) {
             notice(ui, &tr("aiui.banner_off"), error_ink());
         }
         ui.add_space(6.0);
+        // Shared AI service presets are separate from these two check channels.
+        if ui
+            .add(crate::ui::btn_icons::Ib::with_text("aiui.set_up", tr("aipreset.shared")))
+            .on_hover_text(tr("aipreset.tip"))
+            .clicked()
+        {
+            crate::ui::ai_ui::open_options(app, crate::ui::dialogs::OptionsPage::AiService);
+        }
         ui.label(
             egui::RichText::new(tr("conn.hint"))
                 .color(Tokens::text_dim())

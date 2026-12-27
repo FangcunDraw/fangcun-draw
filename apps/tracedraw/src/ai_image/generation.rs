@@ -37,18 +37,26 @@ impl ImageSession {
 }
 
 impl App {
+    pub(super) fn queue_samples(&mut self) {
+        self.ai_image.samples = Some(Samples {
+            jobs: VecDeque::new(),
+            instance: self.engine.instance(),
+            page: self.page,
+        });
+    }
+
     pub(crate) fn generate_from_panel(&mut self) {
         if self.ai_image.busy() {
             return;
         }
         if self.settings.ai.mock && self.ai_image.mode != Mode::Draw {
-            self.ai_image.samples = Some(Samples {
-                jobs: VecDeque::new(),
-                instance: self.engine.instance(),
-                page: self.page,
-            });
+            self.queue_samples();
         }
-        self.ai_generate();
+        if self.ai_image.mode == Mode::Create {
+            self.ai_generate_order(true);
+        } else {
+            self.ai_generate();
+        }
         // Validation can fail before any job is queued.
         if self
             .ai_image
@@ -61,13 +69,17 @@ impl App {
     }
 
     pub(super) fn begin_pictures(&mut self, requests: usize, count: u8) {
+        self.begin_picture_rounds(requests, 1, count);
+    }
+
+    pub(super) fn begin_picture_rounds(&mut self, requests: usize, rounds: u8, per_round: u8) {
         self.ai_image_begin(requests);
         if self.settings.ai.mock && self.ai_image.samples.is_none() {
             return;
         }
-        // The current providers submit one batch per Generate press.
-        // No extra requests or billing rounds are introduced here.
-        if let Ok(config) = ProgressConfig::new(1, u32::from(count)) {
+        // Keep an exact number of result slots even with a short last round.
+        // The panel order tracks submissions and round boundaries separately.
+        if let Ok(config) = ProgressConfig::new(u32::from(rounds), u32::from(per_round)) {
             let mut run = Progress::new(config);
             if !self.settings.ai.mock {
                 run.start();

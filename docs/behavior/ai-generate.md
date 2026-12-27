@@ -19,11 +19,18 @@ the user asks. The work is in `apps/tracedraw/src/ai_image.rs`.
   property bar of a selected bitmap, and Remove Background and Remix with
   AI at the top of a bitmap's context menu.
 - Every AI picture command is greyed out while AI features are off, the
-  service makes drawings only, or it is not set up for pictures; the
-  greyed commands' hover tip and the docker's banner say which, and the
-  banner's Set Up AI button opens the right options page.
+  service makes drawings only, or it is not set up for pictures. The
+  command tips explain why. The docker offers a shortcut to settings.
 
 ## Image provider and model
+
+Shared AI service in Connections opens Tools > Options > AI > Service.
+Nine preset cards show the operations each service supports. Use Test
+Connection to check the service. Custom focuses the address field.
+Changing providers or editing the effective address clears the shared
+session key, remembered key and model lists. The two independent check
+channels in Connections keep their settings. Selecting a card sends
+no request. Switching is disabled while drawing or generating images.
 
 The image panel selects Gemini, OpenAI or OpenRouter through the shared
 AI connection. Each built-in provider remembers its last selected image
@@ -61,8 +68,20 @@ and [OpenRouter image guide](https://openrouter.ai/docs/guides/overview/multimod
 
 ## Choosing and replacing a candidate
 
-Results can be previewed by selecting a thumbnail. Previewing does not edit
-the drawing. Insert into the drawing adds the selected candidate as a new
+Selecting a thumbnail previews the result without editing the drawing.
+Hover over a card or focus it with the keyboard to reveal its tools.
+Tab moves between them. Each tool acts on its own card.
+
+- Enlarge opens a preview window.
+- Make again restores the batch settings. The user must press Generate
+  to send a new request.
+- Download opens the PNG save dialog.
+- Insert into the drawing places just that picture. Insert and Make
+  again are disabled while image generation is busy.
+
+Throw away in the corner removes the result from this session and leaves
+the file on disk. The detail view keeps comparison and replacement.
+Insert into the drawing adds the selected candidate as a new
 bitmap. To replace a background, select one unlocked bitmap on the canvas,
 then choose Replace Image in Results. The original is hidden and remains
 available in the Objects docker. The replacement occupies the original's
@@ -135,21 +154,29 @@ the OpenAI Images API at the same base with the image model entered.
 On a first start AI Generate is open in front of the docker column
 (`Settings::first_run`: the default strip holds AI Generate, Hints,
 Properties and Objects, with the Fangcun Assistant panel beside them);
-closed by hand it stays closed with the other dockers next time. At the
-top, picture buttons pick the mode (Create image, Remix image, Create
-vectors, Draw with words) and an information button at the right shows
-a page instead of the settings: what each mode does, each service with
-its model and whether it is ready, costs (each picture is one request
-to the user's service, billed by it; local servers cost nothing), what
-is sent, and Set Up AI.
+closed by hand it stays closed with the other dockers next time.
+The mode strip highlights Create, Remix, Vector or Draw. When a mode
+has focus, Left and Right cycle through the four modes. In the prompt,
+the same keys move the caret. Below 296 points the strip wraps to two
+rows. Each icon keeps its full tooltip and accessible name even when
+the short label does not fit. The information button at the right opens
+a guide to the modes, service readiness, models, costs and data sent.
+
+In the three image modes a guide card offers local steps when there
+are no results or candidates. Settings opens the AI enable switch or the
+service page. An empty prompt can be filled with a local example or
+focused for typing. Remix uses its own prompt. With a filled prompt the
+card offers editing and either All presets in Create or the guide in
+Remix and Vector. Progress and errors take precedence over this card.
+These actions do not generate pictures.
 
 The layout puts the prompt first:
 
 - Prompt with Reset: a large box, its hint listing what to describe
   (characters and objects, what happens, the scene, important details).
   Under it at the right, the characters typed against the most that is
-  sent, `N / 4000` (`aigen.chars`), in red past the limit (a prompt is
-  cut at 4000 characters when sent).
+  sent, `N / 4000` (`aigen.chars`). Over the limit the count turns red
+  and Generate is disabled.
 - Under the prompt in Create image, six quick presets: Landscape to
   portrait, Fix text, Restore old photo, Cut out and redraw, Blurry to
   HD and Web image to design (`ai_image::QUICK_PRESETS`). The first
@@ -158,6 +185,13 @@ The layout puts the prompt first:
   unless the prompt already holds it; nothing is sent until Generate
   is pressed. Inspire me sits below them; Remix image shows its
   ready-made requests there instead.
+- My presets stores image prompts on this device. A preset fills the
+  prompt or adds a paragraph without submitting it. If the whole text
+  would not fit, the prompt is unchanged. Saving under an existing name
+  or deleting requires confirmation. Import previews a versioned image
+  preset file and skips name conflicts unless replacement is chosen.
+  Image presets and assistant commands have different formats and
+  separate stores. Export writes the saved prompts in plain text.
 - The reference picture: Reference (optional) for Create image and
   Create vectors, Source image for Remix (needed; the selected bitmap
   until another is chosen). Under its thumbnail, Use Selection (the
@@ -173,22 +207,28 @@ The layout puts the prompt first:
   2:3, Tall 9:16, and Match reference image while there is one); Images
   (1 to 4) and Insert into drawing (on). Lists cut a name that does not
   fit with an ellipsis instead of growing past the panel.
+- Create image offers concurrent and sequential generation. The total
+  is still 1 to 4. A total of three at two per round sends two images
+  in the first round and one in the last. The preview estimates generation
+  requests before retries. Request count depends on the service and
+  reference images. A cancelled or incomplete round stops later rounds
+  and keeps completed pictures. A request already sent may still be
+  billed by the provider.
 - Style and Color palette tiles, each section with Reset; a second
   click on a tile turns it off. A chevron folds both away to make room
   for the results.
-- Results (up to 12; a click inserts one) and the privacy note.
+- Results (up to 12) with the thumbnail tools above and a privacy note.
 
-The footer stays at the bottom: how many requests go to which service,
-Generate (while waiting, a greyed "Generation in progress..." button,
-the progress when several pictures come, a spinner and Cancel), then
-the outcome.
+The footer shows the service and request count, or a notice for the
+offline demo. Press Start generating or Generate to begin. During a
+request the footer shows progress and Cancel. Draw uses its own
+request field and Draw button.
 
 The panel follows its size (#2040), from a docker narrowed to about
 180 points to a wide floating one, and in a low window:
 
-- The footer is as high as its lines need and stays at the bottom
-  while at least 140 points of settings fit above it; in a lower panel
-  it scrolls with the settings, so nothing reaches past the bottom.
+- In all four modes the footer stays at the bottom when at least
+  140 points fit above it. Otherwise it scrolls with the form.
 - The Style and Color palette tiles go as many to a row as fit (two at
   least, three and four at most), each as wide as the row allows up to
   84 points.
@@ -196,8 +236,7 @@ The panel follows its size (#2040), from a docker narrowed to about
   Insert into drawing, the working button with Cancel) wrap; in a
   narrow panel the quick presets wrap onto more lines instead of
   passing the right edge.
-- The banner shown while the service is not set up scrolls with the
-  settings.
+- The guide card scrolls with the settings.
 
 Modes:
 
@@ -226,8 +265,8 @@ Modes:
 
 Each Generate replaces the Results (up to 12); with Insert into drawing
 on, each picture is also placed centred on the page within four fifths
-of it, as its own undo step ("AI Generate"), and selected. A click on a
-result inserts it. Pictures are named "AI-generated bitmap", vectors
+of it, as its own undo step ("AI Generate"), and selected. Selecting
+a result does not place another copy. Pictures are named "AI-generated bitmap", vectors
 "AI-generated vector".
 
 Object > AI Generate opens the docker in each mode (Create Image, Remix
@@ -250,14 +289,20 @@ step ("Remove Background").
 
 ## Privacy
 
-Only the prompt, and for Remix and Remove Background the selected
-picture, go to the AI service set up, when the user presses Generate
-or Remove Background. Keys stay in memory unless "Remember the key on
+Generating sends the prompt and any supplied reference or source image
+to the configured service. Remove Background sends the selected picture
+with the removal instruction. The offline demo sends neither.
+Keys stay in memory unless "Remember the key on
 this computer" is on (then they are in the preferences file in plain
 text).
 
 ## Checks
 
+- All 24 language packs carry 41 new keys and revised request cost
+  guidance. The thumbnail tools use existing labels. Check both scales
+  with `ui_pr409_shots` through `ui_pr414_shots`. The preset and round
+  tests cover an overlong prompt, confirmation, import limits, the
+  final partial round and stopping after a failed request.
 - Requests for both services: addresses, key headers, prompt, aspect
   ratio, `n` capped at 4, sizes, multipart body with the picture and
   transparency (`ai_image::tests::requests_are_built_for_both_kinds_of_service`).
