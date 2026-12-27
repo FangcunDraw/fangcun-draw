@@ -5825,6 +5825,7 @@ fn export_preview_key(app: &App, st: &ExportState) -> u64 {
     st.selection_only.hash(&mut h);
     st.all_objects.hash(&mut h);
     st.all_pages.hash(&mut h);
+    st.bleed_mm.to_bits().hash(&mut h);
     st.page_list.hash(&mut h);
     st.pages.hash(&mut h);
     st.spreads.hash(&mut h);
@@ -5944,6 +5945,8 @@ fn start_pdf_estimate(app: &App, st: &ExportState) -> PdfEstimateSlot {
 fn export_preview_box(app: &App, ui: &mut Ui, st: &ExportState, size: egui::Vec2) -> Option<usize> {
     let id = egui::Id::new("export_preview");
     let key = export_preview_key(app, st);
+    let px = (size.x.max(size.y) * ui.ctx().pixels_per_point()).round() as u32;
+    let key = key ^ u64::from(px).rotate_left(32);
     let pdf = EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)].1 == "pdf";
     let cached = ui
         .ctx()
@@ -5952,7 +5955,6 @@ fn export_preview_box(app: &App, ui: &mut Ui, st: &ExportState, size: egui::Vec2
     let preview = match cached {
         Some(p) => p,
         None => {
-            let px = (size.x.max(size.y) * ui.ctx().pixels_per_point()).round() as u32;
             let pm = crate::export::preview(app, st, px);
             // A PDF's size is estimated apart, below.
             let bytes = pm
@@ -6307,7 +6309,7 @@ fn export_presets_row(app: &mut App, ui: &mut Ui, st: &mut ExportState) {
     {
         st.preset.clear();
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("dialog.export_preset"));
         let presets = presets_for(&app.settings.formats.export_presets, st);
         let label = preset_label;
@@ -6318,7 +6320,8 @@ fn export_presets_row(app: &mut App, ui: &mut Ui, st: &mut ExportState) {
             .unwrap_or_else(|| tr("dialog.export_preset_none"));
         crate::ui::keynav::ComboBox::from_id_salt("export_preset")
             .selected_text(shown)
-            .width(170.0)
+            .width(170.0_f32.min(ui.max_rect().width()))
+            .truncate()
             .show_ui(ui, |ui| {
                 if ui
                     .selectable_label(st.preset.is_empty(), tr("dialog.export_preset_none"))
@@ -6343,6 +6346,7 @@ fn export_presets_row(app: &mut App, ui: &mut Ui, st: &mut ExportState) {
         if ui
             .add_enabled(st.script.is_none(), egui::Button::new("+").small())
             .rich_tip(crate::ui::tips::keyed("dialog.export_preset_add"))
+            .rich_disabled_tip(tr("output.script_preset"))
             .clicked()
         {
             st.preset_name = Some((String::new(), false));
@@ -6352,6 +6356,7 @@ fn export_presets_row(app: &mut App, ui: &mut Ui, st: &mut ExportState) {
         if ui
             .add_enabled(chosen, egui::Button::new("\u{270F}").small())
             .rich_tip(crate::ui::tips::keyed("dialog.export_preset_rename"))
+            .rich_disabled_tip(tr("output.need_preset"))
             .clicked()
         {
             st.preset_name = Some((st.preset.clone(), true));
@@ -6360,6 +6365,7 @@ fn export_presets_row(app: &mut App, ui: &mut Ui, st: &mut ExportState) {
         if ui
             .add_enabled(chosen, egui::Button::new("\u{2212}").small())
             .rich_tip(crate::ui::tips::keyed("dialog.export_preset_delete"))
+            .rich_disabled_tip(tr("output.need_preset"))
             .clicked()
         {
             st.preset_name = None;
@@ -6377,7 +6383,7 @@ fn export_presets_row(app: &mut App, ui: &mut Ui, st: &mut ExportState) {
     }
     if let Some(name) = st.preset_delete.clone() {
         let mut answer: Option<bool> = None;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(trf(
                 "dialog.export_preset_delete_question",
                 &[("name", &name)],
@@ -6409,10 +6415,10 @@ fn export_presets_row(app: &mut App, ui: &mut Ui, st: &mut ExportState) {
     }
     let mut done: Option<bool> = None;
     if let Some((name, _)) = st.preset_name.as_mut() {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let r = ui.add(
                 egui::TextEdit::singleline(name)
-                    .desired_width(170.0)
+                    .desired_width(170.0_f32.min(ui.max_rect().width()))
                     .hint_text(tr("dialog.export_preset_name")),
             );
             if !r.has_focus() && name.is_empty() {
@@ -6500,20 +6506,29 @@ pub fn export_dialog_title(st: &ExportState) -> String {
     }
 }
 
+#[path = "output_dialog.rs"]
+mod output_dialog;
+
 fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut bool) {
-    // The file chosen follows the format chosen in the dialog.
     sync_export_target(app, st);
-    // Named apart from its title, which follows the file chosen.
-    let win = window(ctx, export_dialog_title(st)).id_salt("export_dialog");
-    win.show(ctx, |ui| {
-        ui.horizontal_top(|ui| {
-            let estimate = export_preview_box(app, ui, st, egui::vec2(260.0, 300.0));
-            ui.add_space(14.0);
-            ui.vertical(|ui| {
-                ui.set_width(300.0);
+    let title = export_dialog_title(st);
+    window(ctx, title)
+        .id_salt("export_dialog")
+        .resizable(egui::vec2(756., 622.), egui::vec2(160., 220.))
+        .show(ctx, |ui| {
+            if output_dialog::export(app, ui, st, close) {
+                export_dialog_ok(app, st);
+            }
+        });
+}
+
+fn export_fields(app: &mut App, ui: &mut Ui, st: &mut ExportState, close: &mut bool) {
+    ui.vertical(|ui| {
+        ui.set_width(ui.available_width());
+        ui.scope(|ui| {
+            print_group(ui, &tr("dialog.format"), |ui| {
                 export_presets_row(app, ui, st);
-                ui.horizontal(|ui| {
-                    ui.label(tr("dialog.format"));
+                ui.horizontal_wrapped(|ui| {
                     let scripted: Vec<crate::scripting::ScriptFilter> = app
                         .settings
                         .script_filters
@@ -6534,7 +6549,8 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                     };
                     crate::ui::keynav::ComboBox::from_id_salt("exp_fmt")
                         .selected_text(shown)
-                        .width(300.0)
+                        .width(ui.available_width())
+                        .truncate()
                         .height(520.0)
                         .show_ui(ui, |ui| {
                             for entry in export_format_order() {
@@ -6569,30 +6585,89 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                             "dialog.export_format_desc",
                         ));
                 });
-                let scripted = st.script.is_some();
-                let (_, ext) = EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)];
-                let raster = !scripted && ((2..=7).contains(&st.format) || st.format == 15);
-                if !scripted && ext == "psd" {
-                    ui.label(tr("dialog.psd_raster_layers"));
-                }
-                if !scripted && ext == "ico" {
-                    ui.horizontal(|ui| {
-                        let label = ui.label(tr("docker.size"));
-                        ico_size_combo(ui, &mut st.ico_size, 108.0).labelled_by(label.id);
-                    });
-                    ui.checkbox(&mut st.transparent, tr("dialog.transparent_background"))
+            });
+            let scripted = st.script.is_some();
+            let (_, ext) = EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)];
+            let raster = !scripted && ((2..=7).contains(&st.format) || st.format == 15);
+            print_group(ui, &tr("output.scope"), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let mut selected = st.selection_only;
+                    if ui
+                        .add_enabled(
+                            selected || !app.selection.is_empty(),
+                            egui::Checkbox::new(&mut selected, tr("dialog.selected_only")),
+                        )
+                        .rich_disabled_tip(tr("output.no_selection"))
                         .rich_tip(crate::ui::tips::pair(
-                            "dialog.transparent_background",
-                            "dialog.export_transparent_desc",
-                        ));
-                    ui.checkbox(&mut st.anti_alias, tr("dialog.anti_aliasing"))
+                            "dialog.selected_only",
+                            "dialog.export_selected_desc",
+                        ))
+                        .changed()
+                    {
+                        st.set_selection_only(selected);
+                        ui.ctx().request_repaint();
+                    }
+                    // Selected only from the start of every export with
+                    // objects selected (#3208).
+                    let mut always = app.settings.formats.export_selected_only;
+                    if ui
+                        .checkbox(&mut always, tr("dialog.selected_only_default"))
                         .rich_tip(crate::ui::tips::pair(
-                            "dialog.anti_aliasing",
-                            "dialog.export_anti_alias_desc",
-                        ));
+                            "dialog.selected_only_default",
+                            "dialog.selected_only_default_tip",
+                        ))
+                        .changed()
+                    {
+                        app.settings.formats.export_selected_only = always;
+                        if always && !app.selection.is_empty() {
+                            st.set_selection_only(true);
+                            ui.ctx().request_repaint();
+                        }
+                        app.settings.save();
+                    }
+                });
+                if app.settings.export_all_objects_choice {
+                    let mut all = st.all_objects;
+                    if ui
+                        .checkbox(&mut all, tr("dialog.export_all_objects"))
+                        .rich_tip(crate::ui::tips::pair(
+                            "dialog.export_all_objects",
+                            "dialog.export_all_objects_tip",
+                        ))
+                        .changed()
+                    {
+                        st.set_all_objects(all);
+                        ui.ctx().request_repaint();
+                    }
+                } else {
+                    st.set_all_objects(false);
                 }
-                if raster {
-                    ui.horizontal(|ui| {
+                if !st.selection_only && !st.all_objects {
+                    export_range_fields(app, ui, st);
+                }
+            });
+            if !scripted && ext == "psd" {
+                ui.label(tr("dialog.psd_raster_layers"));
+            }
+            if !scripted && ext == "ico" {
+                ui.horizontal_wrapped(|ui| {
+                    let label = ui.label(tr("docker.size"));
+                    ico_size_combo(ui, &mut st.ico_size, 108.0).labelled_by(label.id);
+                });
+                ui.checkbox(&mut st.transparent, tr("dialog.transparent_background"))
+                    .rich_tip(crate::ui::tips::pair(
+                        "dialog.transparent_background",
+                        "dialog.export_transparent_desc",
+                    ));
+                ui.checkbox(&mut st.anti_alias, tr("dialog.anti_aliasing"))
+                    .rich_tip(crate::ui::tips::pair(
+                        "dialog.anti_aliasing",
+                        "dialog.export_anti_alias_desc",
+                    ));
+            }
+            if raster {
+                print_group(ui, &tr("dialog.quality"), |ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("dialog.resolution"));
                         // The size shown stays when the resolution
                         // changes (#2640).
@@ -6644,11 +6719,13 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                     }
                     if st.format == 5 {
                         // TIFF compression (#4802).
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(tr("dialog.tiff_compression"))
                                 .rich_tip(crate::ui::tips::keyed("dialog.tiff_compression"));
                             crate::ui::keynav::ComboBox::from_id_salt("exp_tiff_compression")
-                                .selected_text(crate::export::tiff_compression_label(st.tiff_compression))
+                                .selected_text(crate::export::tiff_compression_label(
+                                    st.tiff_compression,
+                                ))
                                 .show_ui(ui, |ui| {
                                     for i in 0..crate::export::TIFF_COMPRESSIONS {
                                         ui.selectable_value(
@@ -6661,39 +6738,52 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                         });
                     }
                     if st.format == 3 || st.format == 6 {
-                        ui.add(
+                        ui.add_enabled(
+                            st.format != 6 || !st.webp_lossless,
                             crate::ui::Slider::new(&mut st.quality, 1..=100)
                                 .text(tr("dialog.quality")),
                         )
-                        .rich_tip(crate::ui::tips::keyed("dialog.quality"));
+                        .rich_tip(crate::ui::tips::keyed("dialog.quality"))
+                        .rich_disabled_tip(tr("output.no_quality"));
                     }
-                    if ExportColorMode::applies_to(ext) {
-                        // RGB, CMYK inks for print or grey (#1763).
-                        ui.horizontal(|ui| {
-                            ui.label(tr("dialog.color_mode"));
-                            crate::ui::keynav::ComboBox::from_id_salt("exp_color_mode")
-                                .selected_text(st.color_mode_for(ext).label())
-                                .show_ui(ui, |ui| {
-                                    for (i, m) in EXPORT_COLOR_MODES.iter().enumerate() {
-                                        if m.offered_for(ext) {
-                                            ui.selectable_value(&mut st.color_mode, i, m.label());
+                });
+                if ExportColorMode::applies_to(ext) || crate::icc_embed::holds_profile(ext) {
+                    print_group(ui, &tr("print.tab_color"), |ui| {
+                        if ExportColorMode::applies_to(ext) {
+                            // RGB, CMYK inks for print or grey (#1763).
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(tr("dialog.color_mode"));
+                                crate::ui::keynav::ComboBox::from_id_salt("exp_color_mode")
+                                    .selected_text(st.color_mode_for(ext).label())
+                                    .show_ui(ui, |ui| {
+                                        for (i, m) in EXPORT_COLOR_MODES.iter().enumerate() {
+                                            ui.add_enabled_ui(m.offered_for(ext), |ui| {
+                                                ui.selectable_value(
+                                                    &mut st.color_mode,
+                                                    i,
+                                                    m.label(),
+                                                )
+                                                .rich_disabled_tip(tr("output.color_unsupported"));
+                                            });
                                         }
-                                    }
-                                })
-                                .response
-                                .rich_tip(crate::ui::tips::pair(
-                                    "dialog.color_mode",
-                                    "dialog.export_color_mode_desc",
-                                ));
-                        });
-                    }
-                    if crate::icc_embed::holds_profile(ext)
-                        && st.color_mode_for(ext) == ExportColorMode::Rgb
-                    {
-                        // The RGB profile goes into the file (#6566).
-                        ui.checkbox(&mut st.embed_profile, tr("dialog.embed_profile"))
-                            .rich_tip(crate::ui::tips::keyed("dialog.embed_profile"));
-                    }
+                                    })
+                                    .response
+                                    .rich_tip(crate::ui::tips::pair(
+                                        "dialog.color_mode",
+                                        "dialog.export_color_mode_desc",
+                                    ));
+                            });
+                        }
+                        if crate::icc_embed::holds_profile(ext)
+                            && st.color_mode_for(ext) == ExportColorMode::Rgb
+                        {
+                            // The RGB profile goes into the file (#6566).
+                            ui.checkbox(&mut st.embed_profile, tr("dialog.embed_profile"))
+                                .rich_tip(crate::ui::tips::keyed("dialog.embed_profile"));
+                        }
+                    });
+                }
+                print_group(ui, &tr("output.size"), |ui| {
                     let b = if st.selection_only {
                         app.selection_bounds().unwrap_or(app.page_rect())
                     } else {
@@ -6705,7 +6795,7 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                     let (mut w, mut h) = export_size_in_unit(b.width(), b.height(), st);
                     let unit = st.size_unit.min(EXPORT_SIZE_UNITS.len() - 1);
                     let (decimals, step) = if unit == 0 { (0, 1.0) } else { (2, 0.1) };
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("dialog.export_size"));
                         let wc = ui
                             .add(
@@ -6795,31 +6885,33 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                             ),
                         );
                     }
-                }
-                if !scripted && st.format == 0 {
-                    ui.horizontal(|ui| {
-                        ui.label(tr("dialog.svg_text"));
-                        crate::ui::keynav::ComboBox::from_id_salt("svg_text")
-                            .selected_text(tr(SVG_TEXT_KEYS[st.svg_text.min(2)]))
-                            .show_ui(ui, |ui| {
-                                for (i, k) in SVG_TEXT_KEYS.iter().enumerate() {
-                                    ui.selectable_value(&mut st.svg_text, i, tr(k));
-                                }
-                            })
-                            .response
-                            .rich_tip(crate::ui::tips::pair(
-                                "dialog.svg_text",
-                                "dialog.svg_text_desc",
-                            ));
-                    });
-                }
-                if !scripted && st.format == 1 {
+                });
+            }
+            if !scripted && st.format == 0 {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr("dialog.svg_text"));
+                    crate::ui::keynav::ComboBox::from_id_salt("svg_text")
+                        .selected_text(tr(SVG_TEXT_KEYS[st.svg_text.min(2)]))
+                        .show_ui(ui, |ui| {
+                            for (i, k) in SVG_TEXT_KEYS.iter().enumerate() {
+                                ui.selectable_value(&mut st.svg_text, i, tr(k));
+                            }
+                        })
+                        .response
+                        .rich_tip(crate::ui::tips::pair(
+                            "dialog.svg_text",
+                            "dialog.svg_text_desc",
+                        ));
+                });
+            }
+            if !scripted && st.format == 1 {
+                print_group(ui, &tr("dialog.format"), |ui| {
                     ui.checkbox(&mut st.text_as_curves, tr("publish.text_as_curves"))
                         .rich_tip(crate::ui::tips::pair(
                             "publish.text_as_curves",
                             "dialog.export_text_as_curves_desc",
                         ));
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("dialog.pdf_standard"));
                         crate::ui::keynav::ComboBox::from_id_salt("pdf_standard")
                             .selected_text(PDF_STANDARDS[st.pdf_standard.min(3)])
@@ -6831,7 +6923,9 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                             .response
                             .rich_tip(crate::ui::tips::keyed("dialog.pdf_standard"));
                     });
-                    ui.horizontal(|ui| {
+                });
+                print_group(ui, &tr("output.size"), |ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("dialog.bleed"));
                         ui.add(
                             crate::ui::field::NumField::new(&mut st.bleed_mm)
@@ -6841,14 +6935,18 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                         )
                         .rich_tip(crate::ui::tips::keyed("dialog.bleed"));
                     });
+                });
+                print_group(ui, &tr("dialog.quality"), |ui| {
                     pdf_compression_rows(ui, st);
+                });
+                print_group(ui, &tr("print.tab_color"), |ui| {
                     if st.pdf_standard == 0 {
                         // A plain PDF carries its colour profile (#6566).
                         ui.checkbox(&mut st.embed_profile, tr("dialog.embed_profile"))
                             .rich_tip(crate::ui::tips::keyed("dialog.embed_profile"));
                     }
                     if st.pdf_standard > 0 {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(tr("dialog.output_condition"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut st.output_condition)
@@ -6873,114 +6971,57 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                         open_pdf_settings(app, st);
                         *close = true;
                     }
-                }
-                if !scripted && EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)].1 == "ai" {
-                    // Which AI file: PDF-compatible or classic (#1728).
-                    ui.horizontal(|ui| {
-                        ui.label(tr("dialog.pdf_standard"));
-                        let v = st.ai_version.min(AI_VERSIONS.len() - 1);
-                        crate::ui::keynav::ComboBox::from_id_salt("ai_version")
-                            .selected_text(tr(AI_VERSIONS[v]))
-                            .show_ui(ui, |ui| {
-                                for (i, k) in AI_VERSIONS.iter().enumerate() {
-                                    ui.selectable_value(&mut st.ai_version, i, tr(k));
-                                }
-                            })
-                            .response
-                            .rich_tip(crate::ui::tips::pair(
-                                "dialog.pdf_standard",
-                                "dialog.ai_version_desc",
-                            ));
-                    });
-                }
-                if !scripted && EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)].1 == "plt" {
-                    plt_export_fields(ui, st);
-                }
-                if !scripted && EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)].1 == "dxf" {
-                    dxf_export_fields(ui, st);
-                }
-                // WMF: dashes as solid lines (#3819).
-                if !scripted && EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)].1 == "wmf" {
-                    ui.checkbox(&mut st.wmf_solid_dashes, tr("dialog.wmf_solid_dashes"))
-                        .rich_tip(crate::ui::tips::keyed("dialog.wmf_solid_dashes"));
-                }
-                ui.horizontal(|ui| {
-                    let mut selected = st.selection_only;
-                    if ui
-                        .checkbox(&mut selected, tr("dialog.selected_only"))
-                        .rich_tip(crate::ui::tips::pair(
-                            "dialog.selected_only",
-                            "dialog.export_selected_desc",
-                        ))
-                        .changed()
-                    {
-                        st.set_selection_only(selected);
-                        ui.ctx().request_repaint();
-                    }
-                    // Selected only from the start of every export with
-                    // objects selected (#3208).
-                    let mut always = app.settings.formats.export_selected_only;
-                    if ui
-                        .checkbox(&mut always, tr("dialog.selected_only_default"))
-                        .rich_tip(crate::ui::tips::pair(
-                            "dialog.selected_only_default",
-                            "dialog.selected_only_default_tip",
-                        ))
-                        .changed()
-                    {
-                        app.settings.formats.export_selected_only = always;
-                        if always {
-                            st.set_selection_only(true);
-                            ui.ctx().request_repaint();
-                        }
-                        app.settings.save();
-                    }
                 });
-                if app.settings.export_all_objects_choice {
-                    let mut all = st.all_objects;
-                    if ui
-                        .checkbox(&mut all, tr("dialog.export_all_objects"))
+            }
+            if !scripted && EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)].1 == "ai" {
+                // Which AI file: PDF-compatible or classic (#1728).
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr("dialog.pdf_standard"));
+                    let v = st.ai_version.min(AI_VERSIONS.len() - 1);
+                    crate::ui::keynav::ComboBox::from_id_salt("ai_version")
+                        .selected_text(tr(AI_VERSIONS[v]))
+                        .show_ui(ui, |ui| {
+                            for (i, k) in AI_VERSIONS.iter().enumerate() {
+                                ui.selectable_value(&mut st.ai_version, i, tr(k));
+                            }
+                        })
+                        .response
                         .rich_tip(crate::ui::tips::pair(
-                            "dialog.export_all_objects",
-                            "dialog.export_all_objects_tip",
-                        ))
-                        .changed()
-                    {
-                        st.set_all_objects(all);
-                        ui.ctx().request_repaint();
-                    }
-                } else {
-                    st.set_all_objects(false);
-                }
-                if !st.selection_only && !st.all_objects {
-                    export_range_fields(app, ui, st);
-                }
-                if !scripted && export_keeps_properties(EXPORT_FORMATS[st.format].1) {
-                    egui::Grid::new("exp_props").num_columns(2).show(ui, |ui| {
-                        ui.label(tr("dialog.title"));
-                        ui.add_sized([200.0, 20.0], egui::TextEdit::singleline(&mut st.title))
-                            .rich_tip(crate::ui::tips::pair(
-                                "dialog.title",
-                                "dialog.export_title_desc",
-                            ));
-                        ui.end_row();
-                        ui.label(tr("dialog.tags"));
-                        ui.add_sized([200.0, 20.0], egui::TextEdit::singleline(&mut st.tags))
-                            .rich_tip(crate::ui::tips::pair("dialog.tags", "dialog.tags_tip"));
-                        ui.end_row();
-                    });
-                }
-                if let Some(bytes) = estimate.filter(|_| !scripted) {
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(trf(
-                            "dialog.export_estimate",
-                            &[("size", &crate::export::human_size(bytes))],
-                        ))
-                        .color(Tokens::text_dim()),
-                    );
-                }
-            });
+                            "dialog.pdf_standard",
+                            "dialog.ai_version_desc",
+                        ));
+                });
+            }
+            if !scripted && EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)].1 == "plt" {
+                plt_export_fields(ui, st);
+            }
+            if !scripted && EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)].1 == "dxf" {
+                dxf_export_fields(ui, st);
+            }
+            // WMF: dashes as solid lines (#3819).
+            if !scripted && EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)].1 == "wmf" {
+                ui.checkbox(&mut st.wmf_solid_dashes, tr("dialog.wmf_solid_dashes"))
+                    .rich_tip(crate::ui::tips::keyed("dialog.wmf_solid_dashes"));
+            }
+            if !scripted && export_keeps_properties(ext) {
+                ui.vertical(|ui| {
+                    ui.label(tr("dialog.title"));
+                    ui.add_sized(
+                        [ui.available_width().min(265.), 20.0],
+                        egui::TextEdit::singleline(&mut st.title),
+                    )
+                    .rich_tip(crate::ui::tips::pair(
+                        "dialog.title",
+                        "dialog.export_title_desc",
+                    ));
+                    ui.label(tr("dialog.tags"));
+                    ui.add_sized(
+                        [ui.available_width().min(265.), 20.0],
+                        egui::TextEdit::singleline(&mut st.tags),
+                    )
+                    .rich_tip(crate::ui::tips::pair("dialog.tags", "dialog.tags_tip"));
+                });
+            }
         });
         // File > Export's own setting, in sight where it takes effect; it
         // is kept on OK only (it was the preference itself, so a tick
@@ -6993,9 +7034,6 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                     "dialog.skip_export_dialog",
                     "dialog.skip_export_dialog_tip",
                 ));
-        }
-        if ok_cancel(ui, close) {
-            export_dialog_ok(app, st);
         }
     });
 }
@@ -7268,7 +7306,7 @@ fn export_range_fields(app: &App, ui: &mut Ui, st: &mut ExportState) {
         ui.radio_value(&mut range, 1, tr("dialog.all_pages"))
             .rich_tip(pair("dialog.all_pages", "dialog.export_every_page_desc"));
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.radio_value(&mut range, 2, tr("print.range_pages"))
             .rich_tip(pair("print.range_pages", "dialog.export_page_list_desc"));
         let field = ui.add_enabled(
@@ -8353,8 +8391,55 @@ fn print_dialog(app: &mut App, ctx: &Context, st: &mut PrintState, close: &mut b
         // Look again shortly while the list is read.
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
-    let preview_was = app.settings.printing.inline_preview;
-    window(ctx, tr("dialog.print")).show(ctx, |ui| {
+    // Remember each width separately. Turning the preview off must
+    // give the space back to the drawing (#5124).
+    let preview = app.settings.printing.inline_preview && st.tab != 7;
+    let width = if preview { 958. } else { 596. };
+    window(ctx, tr("dialog.print"))
+        .id_salt(if preview { "print_preview_pane" } else { "print_settings" })
+        .resizable(egui::vec2(width, 668.), egui::vec2(160., 220.))
+        .show(ctx, |ui| {
+            // The newly shown layout starts in an invisible sizing pass.
+            // Paint the sheets in this frame, including on first toggle.
+            if ui.is_sizing_pass() {
+                ctx.request_discard("measure the print preview layout");
+            }
+            if output_dialog::print(app, ui, st, close) {
+                match crate::export::print(app, st) {
+                    Ok(msg) if !msg.is_empty() => app.status = msg,
+                    Ok(_) => {}
+                    Err(e) => app.status = format!("{}: {e}", tr("dialog.print_failed")),
+                }
+                if st.destination == 0 {
+                    app.printer_last = st.printer.clone();
+                }
+                if app.settings.printing.remember_last {
+                    app.settings.printing.remember(st);
+                    app.settings.save();
+                }
+            }
+        });
+    if *close || st.tab != 7 {
+        crate::batch_output::clear(ctx);
+    }
+    if *close || !app.settings.printing.inline_preview {
+        app.print_inline = None;
+    }
+    // The tiles on the page stay after the dialog closes, until turned
+    // off here (#4562).
+    app.print_tiles = (st.tile && st.show_tiles).then(|| {
+        let k = if st.fit_to_page {
+            1.0
+        } else {
+            st.scale / 100.0
+        };
+        (st.tiling(), k)
+    });
+}
+
+fn print_fields(app: &mut App, ui: &mut Ui, st: &mut PrintState, close: &mut bool) {
+    ui.vertical(|ui| {
+        ui.set_width(ui.available_width());
         let issues = if app.settings.printing.preflight {
             st.preflight
                 .get_or_insert_with(|| crate::ui::preflight_dialog::issues_of(app))
@@ -8407,37 +8492,7 @@ fn print_dialog(app: &mut App, ctx: &Context, st: &mut PrintState, close: &mut b
             crate::batch_output::show(app, ui, st, close);
             return;
         }
-        ui.horizontal_top(|ui| {
-            egui::Frame::new().show(ui, |ui| {
-                ui.set_min_size(egui::vec2(560.0, 380.0));
-                ui.set_max_width(560.0);
-                // Top down, as before the pane stood beside it.
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| match st.tab {
-                    1 => print_tab_color(ui, st),
-                    2 => print_tab_composite(ui, st),
-                    3 => print_tab_layout(app, ui, st),
-                    4 => print_tab_prepress(app, ui, st),
-                    5 => print_tab_postscript(app, ui, st),
-                    6 => print_tab_issues(app, ui, &issues, close),
-                    _ => {
-                        if let Some(p) = print_tab_general(app, ui, st) {
-                            if let Err(e) = crate::printers::open_properties(&p) {
-                                app.status = e;
-                            }
-                        }
-                    }
-                });
-            });
-            // The sheets as they print, beside the settings (#4837).
-            if app.settings.printing.inline_preview {
-                // Space, not a separator: one stands as tall as the
-                // room the dialog may grow to.
-                ui.add_space(12.0);
-                crate::ui::print_preview::inline_preview(app, ui, st);
-            }
-        });
-        ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .ibutton("menu.file.print_preview")
                 .rich_tip(crate::ui::tips::pair(
@@ -8455,7 +8510,10 @@ fn print_dialog(app: &mut App, ctx: &Context, st: &mut PrintState, close: &mut b
             // The preview beside the settings, on or off, kept for the
             // next Print dialog (#4837).
             if ui
-                .itoggle(&mut app.settings.printing.inline_preview, "print.inline_preview")
+                .itoggle(
+                    &mut app.settings.printing.inline_preview,
+                    "print.inline_preview",
+                )
                 .rich_tip(crate::ui::tips::pair(
                     "print.inline_preview",
                     "print.inline_preview_desc",
@@ -8464,81 +8522,40 @@ fn print_dialog(app: &mut App, ctx: &Context, st: &mut PrintState, close: &mut b
             {
                 app.settings.save();
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .ibutton("print.apply")
-                    .rich_tip(crate::ui::tips::keyed("print.apply"))
-                    .clicked()
-                {
-                    app.settings.printing.remember(st);
-                    app.settings.save();
-                    // The range is the session's: the next Print dialog
-                    // starts with it (#4531).
-                    app.print_range_applied =
-                        Some((st.range, st.pages.clone(), st.parity, st.copies));
-                }
-                if ui
-                    .button(tr("dialog.cancel"))
-                    .rich_tip(crate::ui::tips::keyed("dialog.cancel"))
-                    .clicked()
-                {
-                    *close = true;
-                }
-                // While the first printer list is read, a print to a
-                // printer waits for it (#614).
-                let waiting =
-                    st.destination == 0 && st.looking_for_printers && st.printers.is_empty();
-                // Enter prints, as Print is the dialog's default button
-                // (Ctrl+P then Enter, #3337), unless a box being typed in
-                // or an open list takes it.
-                let enter = !waiting
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.is_none())
-                    && !ui.memory(|m| m.focused().is_some())
-                    && !egui::Popup::is_any_open(ui.ctx());
-                if ui
-                    .add_enabled(!waiting, crate::ui::btn_icons::Ib::new("dialog.print"))
-                    .rich_tip(crate::ui::tips::pair("dialog.print", "print.print_desc"))
-                    .rich_disabled_tip(crate::ui::tips::pair("dialog.print", "print.print_desc"))
-                    .clicked()
-                    || enter
-                {
-                    match crate::export::print(app, st) {
-                        Ok(msg) if !msg.is_empty() => app.status = msg,
-                        Ok(_) => {}
-                        Err(e) => app.status = format!("{}: {e}", tr("dialog.print_failed")),
+            if ui
+                .ibutton("print.apply")
+                .rich_tip(crate::ui::tips::keyed("print.apply"))
+                .clicked()
+            {
+                app.settings.printing.remember(st);
+                app.settings.save();
+                // The range is the session's: the next Print dialog
+                // starts with it (#4531).
+                app.print_range_applied = Some((st.range, st.pages.clone(), st.parity, st.copies));
+            }
+        });
+        ui.separator();
+        ui.scope(|ui| {
+            egui::Frame::new().show(ui, |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    match st.tab {
+                        1 => print_tab_color(ui, st),
+                        2 => print_tab_composite(ui, st),
+                        3 => print_tab_layout(app, ui, st),
+                        4 => print_tab_prepress(app, ui, st),
+                        5 => print_tab_postscript(app, ui, st),
+                        6 => print_tab_issues(app, ui, &issues, close),
+                        _ => {
+                            if let Some(p) = print_tab_general(app, ui, st) {
+                                if let Err(e) = crate::printers::open_properties(&p) {
+                                    app.status = e;
+                                }
+                            }
+                        }
                     }
-                    if st.destination == 0 {
-                        app.printer_last = st.printer.clone();
-                    }
-                    if app.settings.printing.remember_last {
-                        app.settings.printing.remember(st);
-                        app.settings.save();
-                    }
-                    *close = true;
-                }
+                });
             });
         });
-    });
-    if *close || st.tab != 7 {
-        crate::batch_output::clear(ctx);
-    }
-    if *close || !app.settings.printing.inline_preview {
-        app.print_inline = None;
-    }
-    // The preview pane turned off: the dialog fits the settings again
-    // instead of keeping the room the pane took (#5124).
-    if preview_was && !app.settings.printing.inline_preview {
-        crate::ui::chrome::forget_widest(ctx, tr("dialog.print"));
-    }
-    // The tiles on the page stay after the dialog closes, until turned
-    // off here (#4562).
-    app.print_tiles = (st.tile && st.show_tiles).then(|| {
-        let k = if st.fit_to_page {
-            1.0
-        } else {
-            st.scale / 100.0
-        };
-        (st.tiling(), k)
     });
 }
 
@@ -8766,7 +8783,7 @@ fn print_tab_general(app: &App, ui: &mut Ui, st: &mut PrintState) -> Option<Stri
                 ui.add_enabled_ui(!app.selection.is_empty(), |ui| {
                     ui.radio_value(&mut st.range, 3, tr("print.range_selection"))
                         .rich_tip(crate::ui::tips::keyed("print.range_selection"))
-                        .rich_disabled_tip(crate::ui::tips::keyed("print.range_selection"));
+                        .rich_disabled_tip(tr("output.no_selection"));
                 });
                 if st.range == 3 {
                     ui.indent("print_selection_on_page", |ui| {

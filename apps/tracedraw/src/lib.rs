@@ -115,6 +115,7 @@ pub mod exchange_manifest;
 pub mod exchange_roundtrip;
 mod export;
 mod export_assets;
+mod export_options;
 mod icc_embed;
 mod quick_start;
 mod quick_export;
