@@ -40,6 +40,7 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         return;
     }
     ui.add_space(4.0);
+    crate::ui::coach::ensure_started(app);
     let open_connections = hero_card(app, ui);
     // Read badges after the header has collected any pending check result.
     let badges = badge_state(app);
@@ -55,6 +56,7 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         true,
         |app, ui| instruction_section(app, ui),
     );
+    crate::ui::coach::show_after(app, ui, "instruction");
     ui.add_space(10.0);
     section(
         app,
@@ -93,10 +95,12 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
     section(app, ui, SectionId::Preview, &badges, true, |app, ui| {
         preview_section(app, ui)
     });
+    crate::ui::coach::show_after(app, ui, "preview");
     ui.add_space(10.0);
     section(app, ui, SectionId::History, &badges, true, |app, ui| {
         history::show(app, ui);
     });
+    crate::ui::coach::show_after(app, ui, "history");
     ui.add_space(10.0);
     section(app, ui, SectionId::Proof, &badges, true, |app, ui| {
         proof_section(app, ui)
@@ -114,6 +118,9 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         false,
         |app, ui| connections_card(app, ui),
     );
+    crate::ui::coach::show_after(app, ui, "connections");
+    ui.add_space(10.0);
+    crate::ui::coach::replay_button(app, ui);
 }
 
 /// The state every badge of the panel is computed from.

@@ -15377,3 +15377,13 @@ aigen.round_current = "Rondo {current} el {rounds}" # mt
 aigen.round_partial = "Parte finita" # mt
 aigen.round_timeout = "La peto eltempiĝis" # mt
 aigen.round_requests = "Laŭtakse {service} fakturos {n} petojn per via ŝlosilo. Aŭtomataj riprovoj povas pliigi tiun nombron." # mt
+
+# The Fangcun Assistant's first-use coach marks (E128).
+coach.step1 = "Step 1: type an instruction here, for example 上移 3 毫米, and press Enter to submit."
+coach.step2 = "Step 2: press 预览 to see the move on an isolated copy first, then apply it to the objects."
+coach.step3 = "Step 3: the recent assistant edits are listed here and the last one can be undone."
+coach.step4 = "Step 4: set up the text and image services under Connections to use the online features."
+coach.next = "Next"
+coach.skip = "Skip"
+coach.done = "Done"
+coach.replay = "Replay guide"

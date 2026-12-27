@@ -764,6 +764,14 @@ pub struct Settings {
     /// opened and the rest of the interface is as it was.
     #[serde(default = "default_true")]
     pub assistant_panel: bool,
+    /// The Fangcun Assistant's first-use coach marks (E128, ui/coach.rs):
+    /// the step now shown, 1-based, 0 = not started.
+    #[serde(default)]
+    pub coach_step: u8,
+    /// The coach marks were finished or skipped and stay hidden until
+    /// the panel's replay entry shows them again.
+    #[serde(default)]
+    pub coach_done: bool,
     /// Options > General: show the splash screen while TraceDraw starts.
     #[serde(default = "default_true")]
     pub show_splash: bool,
@@ -4083,6 +4091,8 @@ impl Default for Settings {
             drawing_bar_compact: false,
             node_bar_one_transparency: false,
             assistant_panel: true,
+            coach_step: 0,
+            coach_done: false,
             show_splash: true,
             splash_seconds: 0.0,
             hardware_acceleration: true,

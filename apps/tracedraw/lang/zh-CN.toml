@@ -15383,3 +15383,13 @@ aigen.round_current = "第 {current} 轮，共 {rounds} 轮" # mt
 aigen.round_partial = "部分生成失败" # mt
 aigen.round_timeout = "请求超时" # mt
 aigen.round_requests = "预计向 {service} 发起 {n} 次请求，由服务商按你的密钥计费。自动重试可能增加请求次数。" # mt
+
+# The Fangcun Assistant's first-use coach marks (E128).
+coach.step1 = "第 1 步：在这里输入指令，例如「上移 3 毫米」，按 Enter 提交。"
+coach.step2 = "第 2 步：点击「预览」，先在隔离副本上查看移动效果，再应用到对象。"
+coach.step3 = "第 3 步：最近的助手操作会列在这里，可一步撤销。"
+coach.step4 = "第 4 步：在连接管理中配置文字与生图服务，即可使用在线功能。"
+coach.next = "下一步"
+coach.skip = "跳过"
+coach.done = "完成"
+coach.replay = "重播引导"
