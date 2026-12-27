@@ -4590,6 +4590,26 @@ fn shown_ui_size(size: f32, sharp: bool, native: Option<f32>) -> f32 {
     (size * 100.0).round()
 }
 
+fn panel_density_control(ui: &mut Ui, density: &mut crate::panel_density::Density) {
+    use crate::panel_density::Density;
+    chrome::section(ui, &tr("options.panel_density"));
+    ui.horizontal_wrapped(|ui| {
+        for (level, key) in [
+            (Density::Compact, "options.panel_density_compact"),
+            (Density::Standard, "options.panel_density_standard"),
+            (Density::Comfortable, "options.panel_density_comfortable"),
+        ] {
+            if ui
+                .radio_value(density, level, tr(key))
+                .rich_tip(crate::ui::tips::pair("options.panel_density", key))
+                .changed()
+            {
+                ui.ctx().request_repaint();
+            }
+        }
+    });
+}
+
 /// Customization > Appearance: where dialogs open, the interface size
 /// and the desktop colour.
 fn appearance_page(app: &mut App, ui: &mut Ui) {
@@ -4732,6 +4752,7 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
                 "options.alt_node_icons_tip",
             ));
     }
+    panel_density_control(ui, &mut app.settings.panels.density);
     // Other ways to lay out panels and bars, each off at first so the
     // program stays as it is for whoever leaves them (#3497 #4531 #4983
     // #5135 #4477 #4750).
@@ -9467,6 +9488,89 @@ mod tests {
         }
         assert_eq!(OptionsPage::Rulers.set(), OptionsSet::Document);
         assert_eq!(OptionsPage::General.set(), OptionsSet::App);
+    }
+
+    #[test]
+    fn panel_density_persists_and_options_cancel_restores_it() {
+        use crate::panel_density::Density;
+        use crate::settings::Settings;
+        let mut app = App::headless();
+        let saved = app.settings.panels.density;
+        let snapshot = OptionsSnapshot::take(&app);
+        for level in Density::ALL {
+            app.settings.panels.density = level;
+            app.settings.panels = app.panel_prefs();
+            let text = serde_json::to_string(&app.settings).unwrap();
+            let back: Settings = serde_json::from_str(&text).unwrap();
+            assert_eq!(back.panels.density, level);
+            app.settings.panels.density = Density::Standard;
+            app.apply_panel_prefs(&back.panels);
+            assert_eq!(app.settings.panels.density, level);
+        }
+        snapshot.restore(&mut app);
+        assert_eq!(app.settings.panels.density, saved);
+        for bad in [r#"{}"#, r#"{"density":5}"#, r#"{"density":"other"}"#] {
+            let prefs: crate::settings::PanelPrefs = serde_json::from_str(bad).unwrap();
+            assert_eq!(prefs.density, Density::Standard);
+        }
+    }
+
+    #[test]
+    fn ui_pr331_shots() {
+        use crate::panel_density::Density;
+        use crate::ui::docker_form;
+        let ctx = crate::theme::ui_context();
+        App::setup_context(&ctx);
+        let theme = crate::theme::theme();
+        crate::ui::apply_theme(&ctx, "high_contrast");
+        for width in [180.0, 320.0] {
+            let mut previous = [0.0; 4];
+            for mut level in Density::ALL {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 380.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut size = [0.0; 4];
+                let mut frame = ctx.run_ui(input, |ui| {
+                    panel_density_control(ui, &mut level);
+                    assert!(ui.min_rect().width() <= width + 1.0);
+                    let content = ui.available_rect_before_wrap();
+                    let mut page = docker_form::page_ui(ui, content, level);
+                    size = [
+                        page.spacing().interact_size.y,
+                        page.spacing().item_spacing.y,
+                        page.max_rect().left() - content.left(),
+                        egui::TextStyle::Body.resolve(page.style()).size,
+                    ];
+                    docker_form::row(&mut page, &tr("options.panel_density"), |ui| {
+                        ui.checkbox(&mut true, tr("options.panel_density_compact"));
+                    });
+                    assert!(page.min_rect().right() <= content.right() + 1.0);
+                    assert_eq!(ui.spacing().item_spacing.y, 3.0);
+                });
+                frame.textures_delta.clear();
+                assert!(size.iter().zip(previous).all(|(a, b)| *a > b));
+                previous = size;
+            }
+        }
+        crate::theme::set_theme(theme);
+        if std::env::var_os("FANGCUN_SHOTS").is_some() {
+            let mut app = App::headless();
+            app.show_welcome = false;
+            app.docker_tab = crate::app::DockerTab::Assistant;
+            app.settings.panels.density = Density::Compact;
+            crate::batch_shot::render("331", 320., 390., |ui| {
+                panel_density_control(ui, &mut app.settings.panels.density);
+                ui.separator();
+                let mut sample = ui.new_child(
+                    egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()),
+                );
+                crate::ui::dockers::dockers(&mut app, &mut sample, crate::app::DockerPlace::Right);
+            });
+        }
     }
 
     #[test]

@@ -9,6 +9,46 @@ pub const LABEL_W: f32 = 104.0;
 /// Height of a form row.
 pub const ROW_H: f32 = 24.0;
 
+/// Use a fresh child each frame so density is local to the page. Leave
+/// titles, tab strips, canvas coordinates and the default layout alone.
+pub(super) fn page_ui(ui: &mut Ui, content: egui::Rect, level: crate::panel_density::Density) -> Ui {
+    let tokens = level.tokens();
+    let pad = tokens.padding as f32;
+    let inner = content.shrink2(egui::vec2(pad, pad * 0.75));
+    let mut builder = egui::UiBuilder::new().max_rect(inner);
+    if level != crate::panel_density::Density::Standard {
+        builder = builder.ui_stack_info(
+            egui::UiStackInfo::default().with_tag_value("docker_row", tokens.row_height as f32),
+        );
+    }
+    let mut page = ui.new_child(builder);
+    page.set_clip_rect(content.intersect(ui.clip_rect()));
+    if level != crate::panel_density::Density::Standard {
+        let style = page.style_mut();
+        style.spacing.interact_size.y *= level.row_multiplier() as f32;
+        style.spacing.item_spacing.y *= level.control_multiplier() as f32;
+        // Tight rows of actions still need room for the last icon.
+        let horizontal = if inner.width() < 320.0 {
+            level.control_multiplier().min(1.0)
+        } else {
+            level.control_multiplier()
+        };
+        style.spacing.item_spacing.x *= horizontal as f32;
+        style.spacing.button_padding.y *= level.padding_multiplier() as f32;
+        for font in style.text_styles.values_mut() {
+            font.size *= tokens.font_scale as f32;
+        }
+    }
+    page
+}
+
+fn row_height(ui: &Ui) -> f32 {
+    ui.stack()
+        .iter()
+        .find_map(|node| node.tags().get_downcast::<f32>("docker_row").copied())
+        .unwrap_or(ROW_H)
+}
+
 /// A line across the docker, then the section's bold title (when it has
 /// one).
 pub fn section(ui: &mut Ui, title: Option<&str>) {
@@ -67,7 +107,7 @@ pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     let w = label_w(ui);
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
-            Vec2::new(w, ROW_H),
+            Vec2::new(w, row_height(ui)),
             Layout::right_to_left(Align::Center),
             |ui| {
                 ui.set_min_width(w);
