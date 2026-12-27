@@ -788,7 +788,7 @@ fn group(
             BookmarkAction::Save => conn.save_bookmark(),
             BookmarkAction::Apply(index) => conn.apply_bookmark(index),
             BookmarkAction::Rename(index, name) => conn.rename_bookmark(index, &name),
-            BookmarkAction::Delete(index) => conn.delete_bookmark(),
+            BookmarkAction::Delete(index) => conn.delete_bookmark(index),
         };
         if changed {
             ui.ctx().request_repaint();
@@ -827,8 +827,7 @@ fn bookmark_tile(
     action: &mut Option<BookmarkAction>,
 ) {
     let edit_id = ui.make_persistent_id(("conn_bookmark_edit", channel));
-    let mut edit: Option<(usize, String, bool)> =
-        ui.data(|d| d.get_temp(edit_id)).unwrap_or_default();
+    let mut edit: Option<(usize, String, bool)> = ui.data(|d| d.get_temp(edit_id));
     tile().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if ui
@@ -910,9 +909,12 @@ fn bookmark_tile(
             );
         }
     });
-    ui.data_mut(|d| match edit {
-        Some(edit) => d.insert_temp(edit_id, edit),
-        None => d.remove_temp::<Option<(usize, String, bool)>>(edit_id),
+    ui.data_mut(|d| {
+        if let Some(value) = edit {
+            d.insert_temp(edit_id, value);
+        } else {
+            d.remove::<(usize, String, bool)>(edit_id);
+        }
     });
 }
 
@@ -996,6 +998,59 @@ fn session_key_for<'a>(capability: CheckCapability, keys: &'a (String, String)) 
 mod render_tests {
     use super::*;
     use crate::assistant::capability_check::{CapabilityChecks, Failure};
+
+    #[test]
+    fn bookmark_rename_keeps_the_draft_until_enter_then_closes() {
+        let mut conn = Connection {
+            name: "Studio".into(),
+            base_url: "https://studio.example.com/v1".into(),
+            key_ref: String::new(),
+            ..Default::default()
+        };
+        assert!(conn.save_bookmark());
+        let ctx = crate::theme::ui_context();
+        let frame = |events| {
+            let mut action = None;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO, egui::vec2(320., 240.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| bookmark_tile(ui, Channel::Text, &conn, &mut action),
+            );
+            out.textures_delta.clear();
+            let pencil = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "✎" => Some(t.pos + t.galley.size() * 0.5),
+                _ => None,
+            });
+            (action, pencil)
+        };
+        let pos = frame(vec![]).1.expect("rename button");
+        for pressed in [true, false] {
+            let (action, _) = frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+            assert!(action.is_none());
+        }
+        // Give the editor focus, type and idle for one frame before committing.
+        for events in [vec![], vec![egui::Event::Text(" East".into())], vec![]] {
+            let (action, pencil) = frame(events);
+            assert!(action.is_none() && pencil.is_none());
+        }
+        let (action, _) = frame(vec![egui::Event::Key {
+            key: egui::Key::Enter, physical_key: None, pressed: true,
+            repeat: false, modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(matches!(action, Some(BookmarkAction::Rename(0, name)) if name == "Studio East"));
+        let (action, pencil) = frame(vec![]);
+        assert!(action.is_none() && pencil.is_some(), "editing ended without a second rename");
+    }
 
     #[test]
     fn preview_uses_the_capabilities_of_each_service_separately() {
