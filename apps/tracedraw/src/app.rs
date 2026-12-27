@@ -3801,6 +3801,7 @@ impl App {
         tracedraw_render::set_pixel_effects(crate::fx::lens_effects);
         Self::setup_context(ctx);
         let mut app = Self::build(open);
+        crate::ui::tour::startup(ctx, &app.settings);
         if !crate::files::WEB {
             app.keep_default_font_installed();
         }

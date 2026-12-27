@@ -146,7 +146,7 @@ pub fn for_key(key: &str) -> Option<Glyph> {
         "menu.help.product_help" | "menu.help.help_topics" => Help,
         "menu.help.search_commands" => Find,
         "menu.help.video_tutorials" => Video,
-        "menu.help.quick_start_guide" => QuickStart,
+        "menu.help.quick_start_guide" | "menu.help.replay_tour" => QuickStart,
         "menu.help.user_guide" => UserGuide,
         "menu.help.whats_new" => WhatsNew,
         "menu.help.updates" => Updates,

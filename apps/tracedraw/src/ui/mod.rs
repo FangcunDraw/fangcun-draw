@@ -184,6 +184,7 @@ mod tip_audit;
 pub mod tips;
 pub mod toolbar;
 pub mod toolbox;
+pub(crate) mod tour;
 pub mod transform_docker;
 pub mod transform_each;
 pub mod transparency_docker;
@@ -409,6 +410,7 @@ fn set_window_title(ctx: &egui::Context, title: String) {
 }
 
 pub fn root(app: &mut App, ui: &mut Ui) {
+    let tour = tour::begin(app, ui.ctx());
     // The thank-you for the stars on GitHub, replayed from Help > About,
     // takes this frame's keys and clicks while it plays.
     stars_show::begin(ui.ctx());
@@ -474,6 +476,7 @@ pub fn root(app: &mut App, ui: &mut Ui) {
         app.end_live_fill();
         app.end_live_stroke();
     }
+    tour::end(app, ui.ctx(), tour);
 }
 
 /// Tab with nothing of the window focused belongs to the drawing: it

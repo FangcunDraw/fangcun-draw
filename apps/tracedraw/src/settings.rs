@@ -413,6 +413,10 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_box_size: Option<[f32; 2]>,
     pub show_welcome_on_start: bool,
+    /// Only a new installation offers the tour automatically. Older
+    /// settings and completed tours leave it available from Help.
+    #[serde(default)]
+    pub onboarding_pending: bool,
     /// Help > Mark New Features, kept across starts and updates (#4325).
     pub mark_new_features: bool,
     /// Help > Mark TraceDraw-Only Features (#4680).
@@ -3813,6 +3817,7 @@ impl Default for Settings {
             search_field: true,
             search_box_size: None,
             show_welcome_on_start: true,
+            onboarding_pending: false,
             mark_new_features: false,
             mark_own_features: false,
             last_run_version: String::new(),
@@ -4581,6 +4586,7 @@ impl Settings {
     /// as it was for them and for the tests.
     pub fn first_run() -> Settings {
         let mut settings = Settings {
+            onboarding_pending: true,
             theme: crate::theme::Theme::Dark.id().to_string(),
             colored_icons: true,
             // A first start shows the AI Generate panel in front, with
