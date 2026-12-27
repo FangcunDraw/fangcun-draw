@@ -115,6 +115,7 @@ pub mod palette;
 pub mod palette_bars;
 pub mod palette_editor;
 pub mod palette_manager;
+mod panel_motion;
 pub mod pattern_pick;
 pub mod pdf_import_dialog;
 pub mod pdf_pages;
@@ -509,6 +510,7 @@ fn keep_tab_on_the_drawing(app: &App, ctx: &egui::Context) {
 }
 
 fn root_frame(app: &mut App, ui: &mut Ui) {
+    panel_motion::begin(ui, app.settings.reduce_panel_motion);
     // A browser wheel notch scrolls as far as on the desktop (#1406).
     crate::ui::field::scale_web_scroll(ui.ctx());
     // The rest of a notch a number field took scrolls nothing (#783).

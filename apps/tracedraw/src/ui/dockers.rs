@@ -1459,7 +1459,7 @@ pub fn dockers(app: &mut App, ui: &mut Ui, place: DockerPlace) {
         .docker_below(place)
         .filter(|_| !crate::ui::phone::phone());
     let (Some(below), Some(i)) = (stacked, place.column_index()) else {
-        docker_part(app, ui, front, place);
+        docker_part(app, ui, front, place, false);
         return;
     };
     let (upper, divider, lower) = stack_rects(full, app.docker_stacks[i].split);
@@ -1467,7 +1467,7 @@ pub fn dockers(app: &mut App, ui: &mut Ui, place: DockerPlace) {
         .data_mut(|d| d.insert_temp(lower_top_id(place), (nr, lower.top())));
     let mut up = ui.new_child(egui::UiBuilder::new().max_rect(upper));
     up.set_clip_rect(upper.intersect(ui.clip_rect()));
-    docker_part(app, &mut up, front, place);
+    docker_part(app, &mut up, front, place, false);
     let resp = ui
         .interact(
             divider,
@@ -1497,13 +1497,13 @@ pub fn dockers(app: &mut App, ui: &mut Ui, place: DockerPlace) {
     }
     let mut low = ui.new_child(egui::UiBuilder::new().max_rect(lower));
     low.set_clip_rect(lower.intersect(ui.clip_rect()));
-    docker_part(app, &mut low, below, place);
+    docker_part(app, &mut low, below, place, true);
     ui.advance_cursor_after_rect(full);
 }
 
 /// One docker of a column in the room `ui` gives it: its title bar, then
 /// its page.
-fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace) {
+fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace, lower: bool) {
     let full = ui.max_rect();
     docker_title(app, ui, front, place);
     let content = egui::Rect::from_min_max(egui::pos2(full.left(), full.top() + TITLE_H), full.max);
@@ -1516,6 +1516,7 @@ fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace)
     #[cfg(test)]
     let initial_width = page.max_rect().width();
     ui.advance_cursor_after_rect(content);
+    super::panel_motion::switch(&mut page, ui.id().with(("column", place as u8, lower)), front);
     // Another program's window covers the whole page (external_panel.rs).
     if front == DockerTab::External {
         let clipped = content.intersect(ui.clip_rect());
@@ -3743,6 +3744,7 @@ fn card_header(app: &mut App, ui: &mut Ui, id: &str, title: &str, searching: boo
         crate::theme::Tokens::control_fill()
     };
     ui.painter().rect_filled(rect, 2.0, fill);
+    let amount = super::panel_motion::openness(ui, resp.id, open);
     if open {
         // An open section is marked in the accent down its left edge,
         // so the sections stand apart from the groups inside (#2573).
@@ -3757,23 +3759,11 @@ fn card_header(app: &mut App, ui: &mut Ui, id: &str, title: &str, searching: boo
                 ne: 0,
                 se: 0,
             },
-            Tokens::ACCENT,
+            Tokens::ACCENT.gamma_multiply(amount),
         );
     }
     let c = egui::pos2(rect.left() + 10.0, rect.center().y);
-    let points = if open {
-        vec![
-            c + egui::vec2(-4.0, -2.0),
-            c + egui::vec2(4.0, -2.0),
-            c + egui::vec2(0.0, 3.0),
-        ]
-    } else {
-        vec![
-            c + egui::vec2(-2.0, -4.0),
-            c + egui::vec2(3.0, 0.0),
-            c + egui::vec2(-2.0, 4.0),
-        ]
-    };
+    let points = super::panel_motion::arrow_points(amount, c, 4.);
     ui.painter().add(egui::epaint::PathShape::convex_polygon(
         points,
         Tokens::icon(),

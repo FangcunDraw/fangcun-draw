@@ -115,6 +115,7 @@ pub fn every(ms: i32, f: impl FnMut() + 'static) {
 
 /// The browser's accessibility settings the interface follows (#1412).
 pub struct Accessibility {
+    pub reduce_motion: bool,
     /// The page's default font size in CSS pixels (16 unless the
     /// browser's font size setting changed it).
     pub font_px: Option<f32>,
@@ -144,6 +145,7 @@ pub fn accessibility() -> Accessibility {
     });
     Accessibility {
         font_px,
+        reduce_motion: matches("(prefers-reduced-motion: reduce)"),
         contrast: matches("(prefers-contrast: more)") || matches("(forced-colors: active)"),
         dark: matches("(prefers-color-scheme: dark)"),
     }

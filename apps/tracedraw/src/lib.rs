@@ -261,6 +261,7 @@ mod exporting;
 mod package;
 mod page_drop;
 mod page_names;
+mod panel_animation;
 mod painterly_tool;
 mod palette;
 mod panel_width;

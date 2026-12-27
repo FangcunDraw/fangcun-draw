@@ -1009,10 +1009,11 @@ public class TraceDrawActivity extends NativeActivity {
 
     /**
      * The system's settings the interface follows, as "font-scale contrast
-     * dark": the font scale (Settings > Display > Font size), 1 when the
+     * dark reduce-motion": the font scale (Settings > Display > Font size), 1 when the
      * contrast is raised (Android 14's contrast setting at medium or high,
      * or high contrast text) else 0, and 1 when the system shows dark
-     * windows else 0. Read by the editor every few seconds; a font scale
+     * windows else 0, then 1 when animations are disabled.
+     * Read by the editor every few seconds; a font scale
      * change reaches the activity without restarting it (configChanges).
      */
     public String getAccessibility() {
@@ -1035,7 +1036,10 @@ public class TraceDrawActivity extends NativeActivity {
         } catch (Exception e) {
             // The setting is closed to apps on this system.
         }
-        return config.fontScale + " " + (contrast ? "1" : "0") + " " + (dark ? "1" : "0");
+        boolean reduceMotion = android.os.Build.VERSION.SDK_INT >= 26
+            && !android.animation.ValueAnimator.areAnimatorsEnabled();
+        return config.fontScale + " " + (contrast ? "1" : "0") + " " + (dark ? "1" : "0")
+            + " " + (reduceMotion ? "1" : "0");
     }
 
     /**
