@@ -1360,6 +1360,10 @@ fn image_failure_notice(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) {
     let ImageStatus::Failed(error) = &app.ai_image.status else {
         return;
     };
+    if super::ai_ui::offline_notice(ui, error) {
+        app.ai_image_fetch_models();
+        return;
+    }
     let details = crate::ai_candidates::redact_message(error);
     let first_line = details.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
     let mut summary: String = first_line.chars().take(80).collect();

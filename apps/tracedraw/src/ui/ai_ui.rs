@@ -157,6 +157,44 @@ pub fn general_page(app: &mut App, ui: &mut Ui) {
     dim(ui, "aiui.privacy");
 }
 
+fn unavailable(error: &str) -> bool {
+    use crate::assistant::error_notes::{classify, ErrorKind};
+    matches!(classify(error), ErrorKind::Network | ErrorKind::Timeout | ErrorKind::ServerError)
+        || error == tr("ai.error_timeout")
+        || error == tr("ai.connection_lost")
+        || tr("ai.network_error").split_once("{e}")
+            .is_some_and(|(prefix, suffix)| !prefix.is_empty() && error.starts_with(prefix) && error.ends_with(suffix))
+}
+
+/// Only a deliberate click may request a model list. Never replay a job.
+pub(super) fn offline_notice(ui: &mut Ui, error: &str) -> bool {
+    if !unavailable(error) {
+        return false;
+    }
+    ui.vertical(|ui| {
+        ui.add(egui::Label::new(RichText::new(tr("ai.local_available")).color(Tokens::error())).wrap());
+        let label = tr("ai.check_again");
+        ui.add(egui::Button::new(format!("↻ {label}")).wrap())
+            .on_hover_text(label)
+            .clicked()
+    }).inner
+}
+
+#[test]
+fn service_outages_offer_a_manual_check_only() {
+    for error in ["offline", "503 Service Unavailable", "connection refused"] {
+        assert!(unavailable(error), "{error}");
+    }
+    assert!(!unavailable("401 Unauthorized"));
+    assert!(!unavailable("400 Bad Request"));
+    let ctx = crate::theme::ui_context();
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        ui.set_max_width(180.);
+        assert!(!offline_notice(ui, "offline"));
+        assert!(ui.min_rect().width() <= 181.);
+    });
+}
+
 /// Tools > Options > AI > Service: the one AI service. Its text model
 /// writes drawings; its image model, when the service can make pictures,
 /// serves AI Generate and Remove Background.
@@ -194,14 +232,22 @@ pub fn service_page(app: &mut App, ui: &mut Ui) {
                 );
             }
             crate::ai::AiStatus::Failed(e) => {
-                ui.label(RichText::new(e.as_str()).color(Tokens::error()));
+                if offline_notice(ui, e) {
+                    app.ai_fetch_models();
+                } else {
+                    ui.add(egui::Label::new(RichText::new(e.as_str()).color(Tokens::error())).wrap());
+                }
             }
             _ => {}
         }
     });
     if app.settings.ai.can_make_pictures() {
         if let crate::ai_image::ImageStatus::Failed(e) = &app.ai_image.status {
-            ui.label(RichText::new(e.as_str()).color(Tokens::error()));
+            if offline_notice(ui, e) {
+                app.ai_image_fetch_models();
+            } else {
+                ui.add(egui::Label::new(RichText::new(e.as_str()).color(Tokens::error())).wrap());
+            }
         }
     }
     service_state(app, ui);
