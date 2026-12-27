@@ -15083,3 +15083,7 @@ aigen.preset_old_photo = "Restore old photo" # mt
 aigen.preset_cutout_redraw = "Cut out and redraw" # mt
 aigen.preset_blur_hd = "Blurry to HD" # mt
 aigen.preset_web_to_design = "Web image to design" # mt
+
+aigen.models_fallback = "The service returned no models or its list could not be loaded. Built-in models are shown."
+
+aigen.provider_switch_tip = "Switching providers clears the shared AI key. Enter the key for the new provider in AI connection settings."

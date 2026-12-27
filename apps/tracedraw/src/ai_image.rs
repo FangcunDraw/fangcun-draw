@@ -38,6 +38,15 @@ pub enum ImageProvider {
 }
 
 impl ImageProvider {
+    /// Stable settings key, independent of the display language.
+    pub fn settings_key(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::OpenAi => "openai",
+            Self::OpenRouter => "openrouter",
+        }
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             ImageProvider::Gemini => "aiimg.provider_gemini",
@@ -1195,6 +1204,7 @@ pub(crate) enum Job {
 struct Pending {
     call: crate::ai_retry::Call,
     job: Job,
+    model_scope: Option<(ImageProvider, String)>,
 }
 
 /// A picture link of an answer, being downloaded (E10).
@@ -1266,6 +1276,9 @@ pub struct ImageSession {
     /// can reuse it without hiding another original or touching another drawing.
     replacement: Option<(ShapeId, tracedraw_core::document::Uid)>,
     pub models: Vec<String>,
+    pub(crate) models_scope: Option<(ImageProvider, String)>,
+    /// A failed model lookup leaves the built-in choices available.
+    pub models_fallback: bool,
     /// Turn Object in 3D's last settings (`ai_photo.rs`).
     pub turn: crate::ai_photo::TurnState,
     /// Sketch to Curves' last request.
@@ -1314,6 +1327,8 @@ impl Default for ImageSession {
             result_index: 0,
             replacement: None,
             models: Vec::new(),
+            models_scope: None,
+            models_fallback: false,
             turn: Default::default(),
             sketch: Default::default(),
             depth: None,
@@ -1496,9 +1511,19 @@ impl App {
         };
         crate::ai::model_choices(
             &[prefs.model()],
-            &self.ai_image.models,
+            self.ai_image_listed_models(),
             prefs.provider.preset_models(),
         )
+    }
+
+    /// A list belongs to the endpoint that returned it.
+    pub fn ai_image_listed_models(&self) -> &[String] {
+        let scope = self.ai_image_prefs().map(|p| (p.provider, p.endpoint()));
+        if scope.is_some() && self.ai_image.models_scope == scope {
+            &self.ai_image.models
+        } else {
+            &[]
+        }
     }
 
     /// The AI service makes pictures (it can, has a model and its key
@@ -1585,7 +1610,12 @@ impl App {
         }
         self.ai_image.remember_sent(http.clone());
         let call = crate::ai_retry::Call::start(http, MAX_REPLY, self.ai_image.fake);
-        self.ai_image.pending.push(Pending { call, job });
+        let model_scope = if matches!(job, Job::Models) {
+            self.ai_image_prefs().map(|p| (p.provider, p.endpoint()))
+        } else {
+            None
+        };
+        self.ai_image.pending.push(Pending { call, job, model_scope });
     }
 
     /// A request nothing is sent for: the offline mock reads only the job.
@@ -1775,6 +1805,22 @@ impl App {
     /// the shared AI endpoint and its picture model go with it.
     pub fn ai_image_set_provider(&mut self, provider: ImageProvider) {
         use crate::ai::Provider as ChatProvider;
+        let previous = match self.settings.ai.image_support() {
+            crate::ai::ImageSupport::OpenAi => Some(ImageProvider::OpenAi),
+            crate::ai::ImageSupport::Gemini => Some(ImageProvider::Gemini),
+            crate::ai::ImageSupport::OpenRouter => Some(ImageProvider::OpenRouter),
+            _ => None,
+        };
+        if previous == Some(provider) {
+            return;
+        }
+        if let Some(previous) = previous {
+            let model = self.settings.ai.image_model.trim();
+            if !model.is_empty() {
+                self.settings.ai.image_models_by_provider
+                    .insert(previous.settings_key().to_string(), model.to_string());
+            }
+        }
         self.settings.ai.provider = ChatProvider::OpenAiCompatible;
         self.settings.ai.endpoint = match provider {
             ImageProvider::OpenAi => "https://api.openai.com/v1/chat/completions".to_string(),
@@ -1784,8 +1830,17 @@ impl App {
             }
             ImageProvider::OpenRouter => format!("{OPENROUTER_BASE}/chat/completions"),
         };
-        self.settings.ai.image_model = provider.default_model().to_string();
+        self.settings.ai.image_model = self.settings.ai.image_models_by_provider
+            .get(provider.settings_key())
+            .cloned()
+            .unwrap_or_else(|| provider.default_model().to_string());
+        // A key for the previous endpoint must never be sent to the new one.
+        self.ai.key.clear();
+        self.settings.ai.key.clear();
+        self.ai.models.clear();
         self.ai_image.models.clear();
+        self.ai_image.models_scope = None;
+        self.ai_image.models_fallback = false;
     }
 
     /// Add the selected picture (or the selection drawn as one) to the
@@ -2154,6 +2209,7 @@ impl App {
         if self.ai_image.busy() {
             return;
         }
+        self.ai_image.models_fallback = false;
         if self.settings.ai.mock {
             self.ai_image_begin(1);
             self.ai_image_send(Self::mock_request(), Job::Models);
@@ -2163,6 +2219,9 @@ impl App {
             return;
         };
         if prefs.needs_key() && self.ai.key.trim().is_empty() {
+            self.ai_image.models.clear();
+            self.ai_image.models_scope = None;
+            self.ai_image.models_fallback = true;
             self.ai_image.status = ImageStatus::Failed(tr("ai.need_key"));
             return;
         }
@@ -2214,6 +2273,13 @@ impl App {
             match got {
                 Some(result) => {
                     let p = self.ai_image.pending.remove(i);
+                    if matches!(p.job, Job::Models)
+                        && p.model_scope
+                            != self.ai_image_prefs().map(|prefs| (prefs.provider, prefs.endpoint()))
+                    {
+                        self.ai_image.status = ImageStatus::Idle;
+                        continue;
+                    }
                     self.ai_image_receive(result, p.job);
                 }
                 None => i += 1,
@@ -2239,9 +2305,16 @@ impl App {
             match result.and_then(|r| parse_models(provider, &r)) {
                 Ok(m) => {
                     self.ai_image.status = ImageStatus::Listed(m.len());
+                    self.ai_image.models_fallback = m.is_empty();
+                    self.ai_image.models_scope = self.ai_image_prefs().map(|p| (p.provider, p.endpoint()));
                     self.ai_image.models = m;
                 }
-                Err(e) => self.ai_image.status = ImageStatus::Failed(e),
+                Err(e) => {
+                    self.ai_image.models.clear();
+                    self.ai_image.models_scope = None;
+                    self.ai_image.models_fallback = true;
+                    self.ai_image.status = ImageStatus::Failed(e);
+                }
             }
             return;
         }
@@ -2750,6 +2823,58 @@ mod tests {
         app.settings.ai.endpoint = endpoint.to_string();
         app.ai.key = "k".into();
         app
+    }
+
+    #[test]
+    fn image_provider_switches_remember_models_without_reusing_keys() {
+        let mut app = ready_app(ImageProvider::Gemini);
+        app.settings.ai.image_model = "custom-gemini".into();
+        app.settings.ai.key = "saved-test-key".into();
+        app.ai_image_set_provider(ImageProvider::OpenAi);
+        assert!(app.ai.key.is_empty() && app.settings.ai.key.is_empty());
+        assert_eq!(app.settings.ai.image_model, ImageProvider::OpenAi.default_model());
+        app.settings.ai.image_model = "custom-openai".into();
+        app.ai_image_set_provider(ImageProvider::Gemini);
+        assert_eq!(app.settings.ai.image_model, "custom-gemini");
+        let saved = serde_json::to_string(&app.settings.ai).expect("serialize settings");
+        let restored: crate::ai::AiPrefs = serde_json::from_str(&saved).expect("read settings");
+        assert_eq!(
+            restored.image_models_by_provider.get("openai").map(String::as_str),
+            Some("custom-openai")
+        );
+        app.ai_image_set_provider(ImageProvider::OpenAi);
+        assert_eq!(app.settings.ai.image_model, "custom-openai");
+    }
+
+    #[test]
+    fn failed_model_lookup_uses_provider_presets_and_keeps_selection() {
+        let mut app = ready_app(ImageProvider::OpenAi);
+        app.settings.ai.image_model = "custom-model".into();
+        app.ai_image.models = vec!["old-list".into()];
+        app.ai_image_receive(Err("offline".into()), Job::Models);
+        assert!(app.ai_image.models_fallback);
+        let choices = app.ai_image_model_choices();
+        assert!(choices.iter().any(|m| m == "custom-model"));
+        assert!(choices.iter().any(|m| m == "gpt-image-1"));
+        assert!(!choices.iter().any(|m| m == "old-list"));
+        assert!(matches!(app.ai_image.status, ImageStatus::Failed(_)));
+    }
+
+    #[test]
+    fn model_reply_for_previous_provider_is_discarded() {
+        let mut app = ready_app(ImageProvider::Gemini);
+        app.ai_image.fake = Some(|_| {
+            Ok(HttpResponse {
+                retry_after: None,
+                status: 200,
+                body: json!({"models": [{"name": "models/old-model"}]}).to_string(),
+            })
+        });
+        app.ai_image_send(App::mock_request(), Job::Models);
+        app.ai_image_set_provider(ImageProvider::OpenAi);
+        app.poll_ai_image();
+        assert!(app.ai_image.models.is_empty());
+        assert_eq!(app.ai_image.status, ImageStatus::Idle);
     }
 
     #[test]

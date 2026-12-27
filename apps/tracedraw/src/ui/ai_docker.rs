@@ -200,6 +200,7 @@ pub fn connection(app: &mut App, ui: &mut Ui) {
     // The models to pick from: the service's own once listed, else the
     // usual ones of its kind.
     let choices = app.ai_model_choices();
+    let image_models = app.ai_image_listed_models().to_vec();
     let hidden = app.ai_models_hidden();
     let enabled = app.ai_features_on();
     let mut fetch = false;
@@ -352,7 +353,7 @@ pub fn connection(app: &mut App, ui: &mut Ui) {
     // Pictures: only for a service that can make them.
     if pictures {
         rows.row(ui, &tr("ai.image_model"), |ui, w| {
-            image_model_field(prefs, &app.ai_image.models, ui, w);
+            image_model_field(prefs, &image_models, ui, w);
         });
     } else {
         dim(ui, tr("aiui.drawings_only"));

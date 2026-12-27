@@ -355,6 +355,22 @@ fn model_row(app: &mut App, ui: &mut Ui, svg: bool) {
                 });
         });
     });
+    if !svg && !app.settings.ai.mock && app.ai_image_prefs().is_some() {
+        if ui
+            .add_enabled(!app.ai_image.busy(), egui::Button::new("↻"))
+            .rich_tip(tr("ai.refresh_models"))
+            .clicked()
+        {
+            app.ai_image_fetch_models();
+        }
+    }
+    if !svg && app.ai_image.models_fallback {
+        ui.add(egui::Label::new(
+            RichText::new(tr("aigen.models_fallback"))
+                .color(Tokens::text_dim())
+                .size(11.0),
+        ).wrap());
+    }
 }
 
 /// Aspect ratio of the picture, with Match reference image while a
@@ -485,24 +501,35 @@ fn provider_row(app: &mut App, ui: &mut Ui) {
         .map(|p| p.provider)
         .unwrap_or(ImageProvider::Gemini);
     let width = (ui.available_width() - 2.0).max(40.0);
-    crate::ui::keynav::ComboBox::from_id_salt("aigen_provider")
-        .width(width)
-        .truncate()
-        .selected_text(tr(current.key()))
-        .show_ui(ui, |ui| {
-            for p in [
-                ImageProvider::Gemini,
-                ImageProvider::OpenAi,
-                ImageProvider::OpenRouter,
-            ] {
-                if ui
-                    .selectable_label(current == p, tr(p.key()))
-                    .clicked()
-                {
-                    app.ai_image_set_provider(p);
+    ui.add_enabled_ui(!app.ai_image.busy(), |ui| {
+        crate::ui::keynav::ComboBox::from_id_salt("aigen_provider")
+            .width(width)
+            .truncate()
+            .selected_text(tr(current.key()))
+            .show_ui(ui, |ui| {
+                for p in [
+                    ImageProvider::Gemini,
+                    ImageProvider::OpenAi,
+                    ImageProvider::OpenRouter,
+                ] {
+                    if ui
+                        .selectable_label(current == p, tr(p.key()))
+                        .clicked()
+                    {
+                        app.ai_image_set_provider(p);
+                    }
                 }
-            }
-        });
+            })
+            .response
+            .rich_tip(tr("aigen.provider_switch_tip"));
+    });
+    if !app.ai.key.trim().is_empty() || !app.settings.ai.key.trim().is_empty() {
+        ui.add(egui::Label::new(
+            RichText::new(tr("aigen.provider_switch_tip"))
+                .color(Tokens::text_dim())
+                .size(11.0),
+        ).wrap());
+    }
 }
 
 /// Aspect ratio and resolution of Create image, one under the other so

@@ -227,6 +227,9 @@ pub struct AiPrefs {
     /// The model that makes pictures, when the service can (empty: the
     /// service's usual one; at an address of the user's, no pictures).
     pub image_model: String,
+    /// Last selected image model for each built-in image provider.
+    #[serde(default)]
+    pub image_models_by_provider: std::collections::BTreeMap<String, String>,
     /// The most tokens a reply of the Messages API may have (#1011); see
     /// [`AiPrefs::max_tokens`].
     pub max_tokens: u32,
@@ -245,6 +248,7 @@ impl Default for AiPrefs {
             remember_key: false,
             show_bar: true,
             image_model: String::new(),
+            image_models_by_provider: Default::default(),
             max_tokens: DEFAULT_MAX_TOKENS,
             mock: false,
         }
@@ -1966,6 +1970,7 @@ mod tests {
         };
         app.ai.models = s(&["gpt-x", "gpt-y"]);
         app.ai_image.models = s(&["gpt-image-1"]);
+        app.ai_image.models_scope = app.ai_image_prefs().map(|p| (p.provider, p.endpoint()));
         assert_eq!(
             app.ai_model_choices(),
             s(&["my-tuned-model", "gpt-x", "gpt-y"])

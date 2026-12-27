@@ -15086,3 +15086,7 @@ aigen.preset_old_photo = "老照片修復" # mt
 aigen.preset_cutout_redraw = "去背重繪" # mt
 aigen.preset_blur_hd = "模糊高畫質修復" # mt
 aigen.preset_web_to_design = "網圖轉設計圖" # mt
+
+aigen.models_fallback = "服務未傳回模型或清單載入失敗，已顯示內建模型。"
+
+aigen.provider_switch_tip = "切換供應商會清除目前共用的 AI 金鑰。請在 AI 連線設定中填寫新供應商的金鑰。"
