@@ -210,6 +210,7 @@ mod freehand_reshape;
 mod kind_nodes;
 mod knife;
 mod last_style;
+mod layer_filter;
 mod lens;
 mod live_fill_pick;
 mod live_guides;
