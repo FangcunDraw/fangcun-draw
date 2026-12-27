@@ -1738,6 +1738,29 @@ pub fn elide_middle(text: &str, max: usize) -> String {
     if count <= max || max < 3 {
         return text.to_string();
     }
+    // The file name at the end stays whole: it is what tells two
+    // recent files apart, so the middle of the path is what gives
+    // way, not the start of the name.
+    let name = text
+        .rsplit(['/', '\\'])
+        .next()
+        .map(|name| name.chars().count())
+        .unwrap_or(count);
+    if name + 2 <= max {
+        let head = max - 1 - name; // one character for the ellipsis itself
+        let start = text
+            .char_indices()
+            .nth(head)
+            .map(|(i, _)| i)
+            .unwrap_or(text.len());
+        let end = text
+            .char_indices()
+            .nth(count - name)
+            .map(|(i, _)| i)
+            .unwrap_or(text.len());
+        return format!("{}…{}", &text[..start], &text[end..]);
+    }
+    // A name too long for the room: the middle gives way.
     let head = max / 2;
     let tail = max - head - 1; // one character for the ellipsis itself
     let start = text
