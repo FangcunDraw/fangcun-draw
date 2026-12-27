@@ -15383,3 +15383,7 @@ aigen.round_current = "第 {current} 轮，共 {rounds} 轮" # mt
 aigen.round_partial = "部分生成失败" # mt
 aigen.round_timeout = "请求超时" # mt
 aigen.round_requests = "预计向 {service} 发起 {n} 次请求，由服务商按你的密钥计费。自动重试可能增加请求次数。" # mt
+guides.add_h = "添加水平参考线" # mt
+guides.add_v = "添加垂直参考线" # mt
+guides.empty = "暂无参考线" # mt
+guides.row_delete_tip = "删除这条参考线" # mt

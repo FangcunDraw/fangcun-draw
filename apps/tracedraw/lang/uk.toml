@@ -15381,3 +15381,7 @@ aigen.round_current = "Раунд {current} із {rounds}" # mt
 aigen.round_partial = "Виконано частково" # mt
 aigen.round_timeout = "Час очікування відповіді минув" # mt
 aigen.round_requests = "Сервіс {service} нарахує плату орієнтовно за {n} запитів із вашим ключем. Автоматичні повтори можуть збільшити кількість запитів." # mt
+guides.add_h = "Add horizontal line" # mt
+guides.add_v = "Add vertical line" # mt
+guides.empty = "No guidelines yet" # mt
+guides.row_delete_tip = "Delete this guideline" # mt

@@ -15384,3 +15384,7 @@ aigen.round_current = "Putaran {current} dari {rounds}" # mt
 aigen.round_partial = "Selesai sebagian" # mt
 aigen.round_timeout = "Waktu permintaan habis" # mt
 aigen.round_requests = "{service} akan mengenakan biaya untuk sekitar {n} permintaan melalui kunci API Anda. Percobaan ulang otomatis dapat menambah jumlah permintaan." # mt
+guides.add_h = "Add horizontal line" # mt
+guides.add_v = "Add vertical line" # mt
+guides.empty = "No guidelines yet" # mt
+guides.row_delete_tip = "Delete this guideline" # mt

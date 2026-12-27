@@ -15384,3 +15384,7 @@ aigen.round_current = "Rodada {current} de {rounds}" # mt
 aigen.round_partial = "Concluído em parte" # mt
 aigen.round_timeout = "Tempo limite do pedido esgotado" # mt
 aigen.round_requests = "A previsão é que {service} cobre {n} pedidos usando sua chave. Novas tentativas automáticas podem aumentar esse número." # mt
+guides.add_h = "Add horizontal line" # mt
+guides.add_v = "Add vertical line" # mt
+guides.empty = "No guidelines yet" # mt
+guides.row_delete_tip = "Delete this guideline" # mt

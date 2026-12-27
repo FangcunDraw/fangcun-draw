@@ -15384,3 +15384,7 @@ aigen.round_current = "ຮອບທີ {current} ຈາກ {rounds} ຮອບ" #
 aigen.round_partial = "ສຳເລັດບາງສ່ວນ" # mt
 aigen.round_timeout = "ຄຳຮ້ອງຂໍໝົດເວລາ" # mt
 aigen.round_requests = "{service} ຈະຄິດຄ່າບໍລິການຕາມຄີ API ຂອງທ່ານ ສຳລັບປະມານ {n} ຄຳຮ້ອງຂໍ. ການລອງໃໝ່ອັດຕະໂນມັດອາດເພີ່ມຈຳນວນຄຳຮ້ອງຂໍ." # mt
+guides.add_h = "Add horizontal line" # mt
+guides.add_v = "Add vertical line" # mt
+guides.empty = "No guidelines yet" # mt
+guides.row_delete_tip = "Delete this guideline" # mt

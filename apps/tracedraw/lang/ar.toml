@@ -15384,3 +15384,7 @@ aigen.round_current = "الجولة {current} من {rounds}" # mt
 aigen.round_partial = "اكتمل جزئيًا" # mt
 aigen.round_timeout = "انتهت مهلة الطلب" # mt
 aigen.round_requests = "ستحتسب خدمة {service} التكلفة على مفتاحك. عدد الطلبات المقدّر {n}. قد تزيد إعادة المحاولة تلقائيًا من عدد الطلبات." # mt
+guides.add_h = "Add horizontal line" # mt
+guides.add_v = "Add vertical line" # mt
+guides.empty = "No guidelines yet" # mt
+guides.row_delete_tip = "Delete this guideline" # mt

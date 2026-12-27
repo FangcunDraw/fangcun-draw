@@ -15384,3 +15384,7 @@ aigen.round_current = "दौर {current}/{rounds}" # mt
 aigen.round_partial = "आंशिक रूप से पूरा हुआ" # mt
 aigen.round_timeout = "अनुरोध की समय सीमा समाप्त हुई" # mt
 aigen.round_requests = "{service} आपकी API कुंजी पर लगभग {n} अनुरोधों का शुल्क लेगा। अपने आप दोबारा कोशिश करने से अनुरोध बढ़ सकते हैं।" # mt
+guides.add_h = "Add horizontal line" # mt
+guides.add_v = "Add vertical line" # mt
+guides.empty = "No guidelines yet" # mt
+guides.row_delete_tip = "Delete this guideline" # mt

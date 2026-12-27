@@ -15384,3 +15384,7 @@ aigen.round_current = "Runda {current} z {rounds}" # mt
 aigen.round_partial = "Ukończono częściowo" # mt
 aigen.round_timeout = "Przekroczono limit czasu żądania" # mt
 aigen.round_requests = "Usługa {service} naliczy opłatę za około {n} żądań przypisanych do Twojego klucza. Automatyczne ponowienia mogą zwiększyć liczbę żądań." # mt
+guides.add_h = "Add horizontal line" # mt
+guides.add_v = "Add vertical line" # mt
+guides.empty = "No guidelines yet" # mt
+guides.row_delete_tip = "Delete this guideline" # mt

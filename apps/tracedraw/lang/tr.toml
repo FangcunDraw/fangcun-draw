@@ -15384,3 +15384,7 @@ aigen.round_current = "Tur {current} / {rounds}" # mt
 aigen.round_partial = "Kısmen tamamlandı" # mt
 aigen.round_timeout = "İstek zaman aşımına uğradı" # mt
 aigen.round_requests = "{service} hizmeti, anahtarınız üzerinden tahmini {n} istek için ücret alacak. Otomatik yeniden denemeler istek sayısını artırabilir." # mt
+guides.add_h = "Add horizontal line" # mt
+guides.add_v = "Add vertical line" # mt
+guides.empty = "No guidelines yet" # mt
+guides.row_delete_tip = "Delete this guideline" # mt

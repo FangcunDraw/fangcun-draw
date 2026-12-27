@@ -15384,3 +15384,7 @@ aigen.round_current = "Kolo {current} z {rounds}" # mt
 aigen.round_partial = "Částečně dokončeno" # mt
 aigen.round_timeout = "Časový limit požadavku vypršel" # mt
 aigen.round_requests = "Služba {service} vám naúčtuje odhadem {n} požadavků na váš klíč. Automatické opakování může počet požadavků zvýšit." # mt
+guides.add_h = "Add horizontal line" # mt
+guides.add_v = "Add vertical line" # mt
+guides.empty = "No guidelines yet" # mt
+guides.row_delete_tip = "Delete this guideline" # mt

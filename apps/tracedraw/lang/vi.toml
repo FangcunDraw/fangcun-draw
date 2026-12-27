@@ -15379,3 +15379,7 @@ aigen.round_current = "Lượt {current}/{rounds}" # mt
 aigen.round_partial = "Hoàn thành một phần" # mt
 aigen.round_timeout = "Yêu cầu đã hết thời gian chờ" # mt
 aigen.round_requests = "{service} sẽ tính phí theo khóa API của bạn cho khoảng {n} yêu cầu. Việc tự động thử lại có thể làm tăng số yêu cầu." # mt
+guides.add_h = "Add horizontal line" # mt
+guides.add_v = "Add vertical line" # mt
+guides.empty = "No guidelines yet" # mt
+guides.row_delete_tip = "Delete this guideline" # mt

@@ -15384,3 +15384,7 @@ aigen.round_current = "第 {current} 輪，共 {rounds} 輪" # mt
 aigen.round_partial = "部分生成失敗" # mt
 aigen.round_timeout = "請求逾時" # mt
 aigen.round_requests = "預計向 {service} 發出 {n} 次請求，由服務商依你的金鑰計費。自動重試可能增加請求次數。" # mt
+guides.add_h = "新增水平參考線" # mt
+guides.add_v = "新增垂直參考線" # mt
+guides.empty = "尚無參考線" # mt
+guides.row_delete_tip = "刪除這條參考線" # mt

@@ -15384,3 +15384,7 @@ aigen.round_current = "{current}. kör, összesen {rounds}" # mt
 aigen.round_partial = "Részben elkészült" # mt
 aigen.round_timeout = "A kérés túllépte az időkorlátot" # mt
 aigen.round_requests = "A(z) {service} szolgáltatás várhatóan {n} kérést számláz a kulcsodra. Az automatikus újrapróbálkozások növelhetik a kérések számát." # mt
+guides.add_h = "Add horizontal line" # mt
+guides.add_v = "Add vertical line" # mt
+guides.empty = "No guidelines yet" # mt
+guides.row_delete_tip = "Delete this guideline" # mt
