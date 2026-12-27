@@ -307,6 +307,7 @@ mod print_merge;
 #[cfg(all(unix, not(any(target_arch = "wasm32", target_os = "android"))))]
 mod printer_query;
 mod printers;
+mod properties_sections;
 #[cfg(target_os = "windows")]
 mod win_print;
 mod qr;
