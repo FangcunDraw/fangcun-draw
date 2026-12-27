@@ -190,6 +190,7 @@ mod fc_dispatch;
 mod fc_receipt;
 mod fc_statement;
 mod fc_diecut;
+mod production;
 mod fc_order;
 mod fc_backup;
 mod fc_ticket;

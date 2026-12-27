@@ -307,6 +307,7 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
                 });
                 let has_selection = !app.selection.is_empty();
                 super::fc_diecut::show(ui, app, has_selection);
+                super::production::show(ui, app);
             }
             let take =
                 crate::ui::tracecut_make::settings(ui, app.units, st, !app.selection.is_empty());
