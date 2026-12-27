@@ -803,7 +803,9 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
                     ui.close();
                 }
             }
-        });
+        })
+        .response
+        .rich_tip(crate::ui::tips::keyed("toolbar.units"));
     let decimals = app.settings.precision.min(6) as usize;
     app.transform.by_measure = app.settings.size_by_measure;
     let form = &mut app.transform;
