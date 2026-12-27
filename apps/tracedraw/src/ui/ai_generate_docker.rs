@@ -7,7 +7,7 @@ use crate::ui::btn_icons::IconUi;
 use crate::ai_image::{
     Aspect, ImageGenMode, ImageProvider, ImageResolution, ImageStatus, Mode, VectorEngine, IDEAS,
     MAX_COUNT, MAX_PROMPT, MAX_REFERENCES, PALETTES, QUICK_PRESETS, REMIX_IDEAS, STYLES,
-    VECTOR_STYLES,
+    VECTOR_STYLES, estimate_rounds,
 };
 use crate::app::App;
 use crate::i18n::{tr, trf};
@@ -1037,6 +1037,11 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
                 .color(Tokens::text_dim())
                 .size(11.0),
         );
+        ui.label(
+            RichText::new(tr("aigen.estimate_mock"))
+                .color(Tokens::text_dim())
+                .size(11.0),
+        );
     } else {
         let service = match app.ai_image_prefs() {
             Some(p) if !svg => tr(p.provider.key()),
@@ -1055,6 +1060,16 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
             .color(Tokens::text_dim())
             .size(11.0),
         );
+        if !svg {
+            // The local estimate of the rounds this run makes; the
+            // service's own pricing is never queried (E112, #428).
+            let rounds = estimate_rounds(app.ai_image.count, app.ai_image.per_round);
+            ui.label(
+                RichText::new(trf("aigen.estimate_note", &[("n", &rounds.to_string())]))
+                    .color(Tokens::text_dim())
+                    .size(11.0),
+            );
+        }
     }
     if app.ai_image.busy() {
         // The button says it is working, with the progress and Cancel.
