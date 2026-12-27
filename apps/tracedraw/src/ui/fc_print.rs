@@ -19,6 +19,29 @@ pub(super) fn save(app: &mut App, text: &str, ticket: bool) {
     } else {
         "fc_print.accept"
     }));
+    let name = if ticket {
+        "production-ticket.html"
+    } else {
+        "customer-quote.html"
+    };
+    export(app, heading, body, signature, name);
+}
+
+pub(super) fn handover(app: &mut App, title: &str, items: &[String]) {
+    let body = items
+        .iter()
+        .map(|item| format!("<p>{}</p>", escape(item)))
+        .collect::<String>();
+    export(
+        app,
+        escape(title),
+        body,
+        escape(&tr("fc_shift.sign")),
+        "shift-checklist.html",
+    );
+}
+
+fn export(app: &mut App, heading: String, body: String, signature: String, name: &str) {
     let hint = escape(&tr("fc_print.hint"));
     let html = format!(
         r#"<!doctype html><html><head><meta charset="utf-8">
@@ -35,11 +58,6 @@ footer {{margin-top:36px;break-inside:avoid}} aside {{text-align:center;margin:1
 </style></head><body><aside>{hint}</aside><main><h1>{heading}</h1>{body}
 <footer>{signature} ____________________</footer></main></body></html>"#
     );
-    let name = if ticket {
-        "production-ticket.html"
-    } else {
-        "customer-quote.html"
-    };
     crate::files::Dialog::new()
         .add_filter("HTML", &["html"])
         .set_file_name(name)
