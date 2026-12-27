@@ -578,26 +578,11 @@ fn paint_grid_icon(p: &Painter, r: Rect) {
 }
 
 /// The open (pointing down) or closed (pointing right) arrow.
-fn paint_arrow(ui: &Ui, r: Rect, open: bool) {
-    let c = r.center();
-    let pts = if open {
-        vec![
-            c + Vec2::new(-3.5, -1.8),
-            c + Vec2::new(3.5, -1.8),
-            c + Vec2::new(0.0, 2.2),
-        ]
-    } else {
-        vec![
-            c + Vec2::new(-1.8, -3.5),
-            c + Vec2::new(2.2, 0.0),
-            c + Vec2::new(-1.8, 3.5),
-        ]
-    };
-    ui.painter().add(egui::Shape::convex_polygon(
-        pts,
-        Tokens::text_dim(),
-        Stroke::NONE,
-    ));
+fn paint_arrow(ui: &Ui, id: egui::Id, r: Rect, open: bool) -> f32 {
+    if !ui.is_rect_visible(r) {
+        return 1.0;
+    }
+    super::panel_motion::arrow(ui, id, open, r.center(), 3.5, Tokens::text_dim())
 }
 
 /// The swatch of an object: its fill (or a crossed box for none) inside
@@ -1190,7 +1175,7 @@ fn node_row(
     let x = rect.left() + 3.0;
     let (ar, a) = hot(ui, rect, x, 14.0, egui::Id::new((id, "arrow")));
     let a = a.rich_tip_with(|| crate::ui::tips::keyed("docker.expand_row"));
-    paint_arrow(ui, ar, open);
+    paint_arrow(ui, a.id, ar, open);
     paint_page_icon(ui.painter(), square(rect, x + 16.0, 16.0), master);
     // The current page in bold among the others.
     ui.painter().text(
@@ -1280,7 +1265,7 @@ fn layer_rows(
     let mut x = rect.left() + 3.0 + INDENT;
     let (ar, a) = hot(ui, rect, x, 14.0, base.with("arrow"));
     let a = a.rich_tip_with(|| crate::ui::tips::keyed("docker.expand_row"));
-    paint_arrow(ui, ar, open);
+    let fraction = paint_arrow(ui, a.id, ar, open);
     if a.clicked() {
         act.collapse = Some(layer.id);
     }
@@ -1788,6 +1773,8 @@ fn layer_rows(
         }
     });
     if open {
+        let previous_opacity = ui.opacity();
+        ui.multiply_opacity(0.55 + 0.45 * fraction);
         // While a PowerClip's contents are edited they stay listed inside
         // it (#3846: the frame showed as an object of its own beside
         // them), so a content can still be dragged out of it.
@@ -1866,6 +1853,7 @@ fn layer_rows(
             k.flush(ui);
         }
         act.object_filter.clear();
+        ui.set_opacity(previous_opacity);
     }
 }
 
@@ -2426,7 +2414,7 @@ fn guides_row(
             base.with("arrow"),
         );
         let a = a.rich_tip_with(|| crate::ui::tips::keyed("docker.expand_row"));
-        paint_arrow(ui, ar, open);
+        paint_arrow(ui, a.id, ar, open);
         if a.clicked() {
             ui.data_mut(|d| d.insert_temp(open_id, !open));
         }
@@ -2853,7 +2841,7 @@ fn object_row(
             egui::Id::new(("objects_group", s.id.raw())),
         );
         let a = a.rich_tip_with(|| crate::ui::tips::keyed("docker.expand_row"));
-        paint_arrow(ui, ar, expanded);
+        paint_arrow(ui, a.id, ar, expanded);
         if a.clicked() {
             act.expand_group = Some(s.id);
         }

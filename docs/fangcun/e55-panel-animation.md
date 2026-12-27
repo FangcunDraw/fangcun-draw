@@ -16,9 +16,7 @@
   `std::env`、`std::process`、`SystemTime::now`、`Instant`、网络或线程。
 - 非测试代码不使用 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，
   也不对用户或文件数据做裸索引。
-- 本 PR 不做界面渲染，也不改 `ui/theme.rs` 或任何现有面板，不新增语言包键。
-  具体面板的折叠展开与切换、24 个语言键与截图留到后续 PR。
-- 模块自包含：不依赖其他模块 API，只在 `lib.rs` 注册一行 `mod panel_animation;`。
+- 界面入口位于 `ui/panel_motion.rs`。面板切换与属性、对象树共用模型，新增选项同步 24 份语言表。
 
 ## 时长与缓动
 
@@ -65,8 +63,7 @@
 
 `layout_visible(now_ms, threshold)` 报告某时刻面板是否应参与布局：开合度严格大于
 阈值时为可见。默认阈值 `0.0` 表示「只要显示了一部分就可见、完全收起即隐藏」。
-宿主只在展开面板时测量一次真实的最终布局，动画中只改变呈现的范围，绝不把半开
-面板按可能溢出的尺寸布局。阈值先夹到 0.0 到 1.0，NaN 视为 0.0，结果确定。
+界面直接按最终状态排列控件。过渡仅旋转箭头、改变绘制透明度，不改变点击范围或滚动区域。
 
 ## 接口
 
@@ -128,39 +125,12 @@
 | `finish_jumps_to_target` | `finish` 立即到终点且不再运行 |
 | `extreme_elapsed_never_panics` | 时间为 0 与 `u64::MAX` 时不 panic，开合度恒在 0.0 到 1.0 |
 
-## 接入计划
+## 界面与验证
 
-由后续 PR 完成，本模块保持纯逻辑：
+面板切换按面板槽跟踪，属性分区与对象树按各自的控件标识跟踪。首次绘制直接呈现最终状态。
+在选项中勾选“减少面板动效”后，或系统启用减少动效、高对比度时，立刻结束过渡。
+系统偏好随原有轮询刷新。无法读取时仍可在应用内关闭动效。测试环境默认不播放过渡。
 
-1. 面板区段折叠与展开：在 `ui` 的面板折叠处持有一个 `PanelAnimation`，每帧用调用方
-   传入的已过毫秒调用 `openness` 取呈现范围，用 `layout_visible` 决定是否参与布局；
-   展开面板时只测量一次最终布局。
-2. 面板切换：切换目标面板时对旧、新面板各驱动一段过渡。
-3. 尊重设置：读取系统的「减少动态效果」或高对比度设置后，对应传 `MotionMode::Reduced`；
-   测试或显式关闭动画时传 `MotionMode::Instant`。
-4. 语言与截图：24 个语言键与各面板的截图放到后续 PR，本 PR 不含界面。
-
-云端可运行以下命令验证（本 PR 不新增依赖、不改其他模块）：
-
-```sh
-cargo test -p tracedraw --lib panel_animation
-cargo clippy --workspace --tests
-cargo build -p tracedraw
-```
-
-## 本地验证说明
-
-本地环境没有 Rust 工具链（无 `cargo`、`rustfmt`、`clippy`、`rustc`），因此：
-
-- 已完成：对照真实源码复核 `lib.rs` 的模块登记风格，并按编译器视角逐项检查所有权、
-  借用、类型、派生与测试断言；确认非测试代码没有 `unwrap`、`expect`、`panic!`、
-  `todo!`、`unimplemented!`，没有 `std::fs`、时钟、网络或线程调用，没有新增依赖，
-  没有 em dash，未改动 `ui/theme.rs` 或任何现有面板。
-- 未验证：真实编译与 `cargo test` 运行结果、`cargo clippy --tests` 告警、`rustfmt`
-  格式检查、wasm32 构建；需要云端 CI 运行上面的命令确认，CI 为准。
-
-## 回退
-
-删除 `apps/tracedraw/src/panel_animation.rs`、`docs/fangcun/e55-panel-animation.md`，
-并移除 `apps/tracedraw/src/lib.rs` 中的 `mod panel_animation;` 一行即可。该模块自包含，
-没有其他模块引用，也没有界面、主题或语言包改动，回退不影响现有面板行为。
+`cargo test -p tracedraw --lib -- panel_animation:: panel_motion:: ui_pr353_shots --test-threads=1`
+覆盖模型、180 像素窄框、反向切换与动效关闭。可设置 `FANGCUN_SHOTS` 输出选项预览。
+各系统原生辅助功能开关仍需分别手动验收。回退时撤销本次合并提交。

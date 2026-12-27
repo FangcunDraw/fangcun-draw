@@ -4539,6 +4539,31 @@ fn autocorrect_tab(app: &mut App, ui: &mut Ui) {
 /// The interface sizes the Appearance slider offers, in percent.
 const UI_SIZE_RANGE: std::ops::RangeInclusive<f32> = 75.0..=250.0;
 
+fn panel_motion_choice(ui: &mut Ui, reduce: &mut bool) {
+    ui.checkbox(reduce, tr("options.reduce_panel_motion"))
+        .rich_tip(crate::ui::tips::keyed("options.reduce_panel_motion"));
+}
+
+#[cfg(test)]
+#[test]
+fn ui_pr353_shots() {
+    let mut app = App::headless();
+    let ctx = crate::theme::ui_context();
+    let mut frame = ctx.run_ui(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(180., 220.))),
+        ..Default::default()
+    }, |ui| {
+        panel_motion_choice(ui, &mut app.settings.reduce_panel_motion);
+        assert!(ui.min_rect().width() <= 181.);
+    });
+    frame.textures_delta.clear();
+    crate::batch_shot::render("353", 310., 124., |ui| {
+        panel_density_control(ui, &mut app.settings.panels.density);
+        panel_motion_choice(ui, &mut app.settings.reduce_panel_motion);
+        ui.label(tr("options.reduce_panel_motion_desc"));
+    });
+}
+
 /// The interface size `size` (1 is 100 %) as the window is drawn at, in
 /// percent: with the sharp interface on a monitor of `native` pixels per
 /// point, the nearest size of whole screen pixels per point (#5551),
@@ -4726,6 +4751,7 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
         "options.follow_text_size_title",
         text_size_unread_key(),
     ));
+    panel_motion_choice(ui, &mut app.settings.reduce_panel_motion);
     crate::ui::chrome::section(ui, &tr("options.color_section"));
     grid("appearance_color").show(ui, |ui| {
         row_label(ui, &tr("options.theme"));

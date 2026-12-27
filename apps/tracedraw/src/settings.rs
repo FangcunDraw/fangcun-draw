@@ -1116,6 +1116,9 @@ pub struct Settings {
     /// Appearance: the high contrast theme while the desktop has one on.
     #[serde(default = "default_true")]
     pub follow_high_contrast: bool,
+    /// Keep panel switches, disclosures and tree nodes instantaneous.
+    #[serde(default)]
+    pub reduce_panel_motion: bool,
     /// Options > Tools > Pick: a marquee also takes the objects it only
     /// touches (off by default; Alt does it either way round).
     #[serde(default)]
@@ -3885,6 +3888,7 @@ impl Default for Settings {
             comment_author: String::new(),
             follow_text_size: true,
             follow_high_contrast: true,
+            reduce_panel_motion: false,
             marquee_touching: false,
             marquee_by_direction: false,
             shaping_frees_pictures: false,
@@ -4997,6 +5001,7 @@ mod tests {
             high_contrast: Some(ContrastColors::BLACK),
             text_scale_known: true,
             contrast_known: true,
+            reduce_motion: false,
             dark: false,
         };
         assert!((effective_ui_size_with(&s, big) - 1.5).abs() < 1e-6);

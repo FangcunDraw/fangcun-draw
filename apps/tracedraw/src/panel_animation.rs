@@ -19,7 +19,7 @@
 //! - [`PanelAnimation`]: one panel's openness (0.0 shut to 1.0 open). It can be
 //!   expanded, collapsed or toggled, and reports the linear progress, the eased
 //!   openness, whether it is still running, and its target.
-//! - [`AnimationError`]: the typed refusals of invalid input, each with a
+//! - `AnimationError`: the typed refusals of invalid input, each with a
 //!   unique stable snake_case code, English [`Display`](std::fmt::Display) and
 //!   [`std::error::Error`].
 //!
@@ -34,15 +34,11 @@
 //!
 //! ## Layout stability
 //!
-//! [`PanelAnimation::layout_visible`] reports whether the panel should be laid
+//! `PanelAnimation::layout_visible` reports whether the panel should be laid
 //! out at a given moment. The host measures the real, final layout of an
 //! expanded panel once and animates only the presented extent; it never lays a
 //! half-open panel out at a size that could overflow. See that method for the
 //! exact rule.
-
-// This module is standalone until the panel collapse and switching code is
-// wired to it in a later change; the public surface is exercised by the tests.
-#![allow(dead_code)]
 
 /// The length of one panel transition, in milliseconds. It sits inside the
 /// 120 to 180 ms sweet spot: long enough to read as motion, short enough that
@@ -51,11 +47,13 @@ pub const DURATION_MS: u64 = 150;
 
 /// The stable code of the easing curve this module implements: a cubic
 /// ease-out, `1 - (1 - p)^3`, applied by [`ease`].
+#[cfg(test)]
 pub const EASING: &str = "cubic_ease_out";
 
 /// The most panel transitions expected to run at the same time (for example a
 /// section collapsing while another panel switches). It is a hint for the host,
 /// not a hard limit enforced here.
+#[cfg(test)]
 pub const MAX_TRACKED: usize = 8;
 
 /// The cubic ease-out curve used for every transition.
@@ -87,9 +85,11 @@ pub enum MotionMode {
 
 impl MotionMode {
     /// Every mode, for iterating in the interface and in tests.
+    #[cfg(test)]
     pub const ALL: [MotionMode; 3] = [MotionMode::Full, MotionMode::Reduced, MotionMode::Instant];
 
     /// The mode as a stable snake_case code.
+    #[cfg(test)]
     pub fn code(self) -> &'static str {
         match self {
             MotionMode::Full => "full",
@@ -100,6 +100,7 @@ impl MotionMode {
 
     /// Parse a stable snake_case code back into a mode. Unknown text is
     /// refused with [`AnimationError::UnknownMode`]; the text is not echoed.
+    #[cfg(test)]
     pub fn parse(text: &str) -> Result<Self, AnimationError> {
         match text {
             "full" => Ok(MotionMode::Full),
@@ -117,6 +118,7 @@ impl MotionMode {
 }
 
 /// Which openness a validation failure is about.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpennessField {
     From,
@@ -125,6 +127,7 @@ enum OpennessField {
 
 /// The refusal of an invalid input to [`PanelAnimation::with_from_to`] or
 /// [`MotionMode::parse`].
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnimationError {
     /// The start openness is NaN or infinite.
@@ -139,6 +142,7 @@ pub enum AnimationError {
     UnknownMode,
 }
 
+#[cfg(test)]
 impl AnimationError {
     /// The refusal as a unique stable snake_case code.
     pub fn code(self) -> &'static str {
@@ -152,6 +156,7 @@ impl AnimationError {
     }
 }
 
+#[cfg(test)]
 impl std::fmt::Display for AnimationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let message = match self {
@@ -165,9 +170,11 @@ impl std::fmt::Display for AnimationError {
     }
 }
 
+#[cfg(test)]
 impl std::error::Error for AnimationError {}
 
 /// Check one openness value, naming the field in the refusal.
+#[cfg(test)]
 fn check_openness(value: f64, field: OpennessField) -> Result<(), AnimationError> {
     if !value.is_finite() {
         return Err(match field {
@@ -223,6 +230,7 @@ impl PanelAnimation {
     /// validated into 0.0..=1.0. This is the only entry that can receive an
     /// openness from outside; the change methods derive the start openness from
     /// the current value, which is always valid.
+    #[cfg(test)]
     pub fn with_from_to(
         from: f64,
         to: f64,
@@ -249,6 +257,7 @@ impl PanelAnimation {
     }
 
     /// Start collapsing toward fully shut at `start_ms`.
+    #[cfg(test)]
     pub fn collapse(&mut self, start_ms: u64, mode: MotionMode) {
         self.change_to(false, start_ms, mode);
     }
@@ -307,6 +316,7 @@ impl PanelAnimation {
     /// is shown and hidden once fully shut. The host measures the real, final
     /// layout of the expanded panel once and animates only the presented
     /// extent, so a half-open panel is never laid out at an overflowing size.
+    #[cfg(test)]
     pub fn layout_visible(&self, now_ms: u64, threshold: f64) -> bool {
         let bound = if threshold.is_nan() {
             0.0
@@ -419,7 +429,10 @@ mod tests {
             last_time = step * 20;
             anim.toggle(last_time, MotionMode::Full);
             let value = anim.openness(last_time);
-            assert!((0.0..=1.0).contains(&value), "openness out of range: {value}");
+            assert!(
+                (0.0..=1.0).contains(&value),
+                "openness out of range: {value}"
+            );
         }
         assert!(!anim.target());
         assert!(approx(anim.openness(last_time + DURATION_MS), 0.0));
@@ -431,7 +444,10 @@ mod tests {
             odd_last = step * 20;
             odd.toggle(odd_last, MotionMode::Full);
             let value = odd.openness(odd_last);
-            assert!((0.0..=1.0).contains(&value), "openness out of range: {value}");
+            assert!(
+                (0.0..=1.0).contains(&value),
+                "openness out of range: {value}"
+            );
         }
         assert!(odd.target());
         assert!(approx(odd.openness(odd_last + DURATION_MS), 1.0));
@@ -501,7 +517,8 @@ mod tests {
             AnimationError::ToOutOfRange
         );
         assert_eq!(
-            PanelAnimation::with_from_to(f64::INFINITY, 0.0, false, 0, MotionMode::Full).unwrap_err(),
+            PanelAnimation::with_from_to(f64::INFINITY, 0.0, false, 0, MotionMode::Full)
+                .unwrap_err(),
             AnimationError::FromNotFinite
         );
         // The valid boundary values are accepted.
