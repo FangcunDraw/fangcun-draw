@@ -8,7 +8,7 @@
 //!
 //! Here, at the end of a frame with a Tab, the place the focus should go
 //! is worked out from the widgets of the focused widget's own layer:
-//! the next (Shift+Tab: the previous) focusable control drawn there, and
+//! the next (Shift+Tab: the previous) control in visual row order, and
 //! past the last (Shift+Tab: before the first) its first (last) input
 //! box, or its first (last) control when it has none. With nothing
 //! focused, Tab goes to the first input box of the window on top (Shift+
@@ -147,10 +147,50 @@ fn step(list: &[Id], inputs: &[bool], from: Option<Id>, back: bool) -> Option<Id
     }
 }
 
+/// Trailing actions are often allocated first. Reorder contiguous controls
+/// on the same baseline only, preserving the order of separate columns.
+fn visual_rows(items: &mut [(Id, Rect)], rtl: bool) {
+    let mut rest = items;
+    while let Some((_, first)) = rest.first() {
+        let y = first.center().y;
+        let count = rest.iter().take_while(|(_, r)| (r.center().y - y).abs() <= 2.0).count().max(1);
+        let (row, next) = rest.split_at_mut(count);
+        row.sort_by(|(_, a), (_, b)| {
+            let order = a.center().x.total_cmp(&b.center().x);
+            if rtl { order.reverse() } else { order }
+        });
+        rest = next;
+    }
+}
+
+/// Draw inside the actual hit area so a scroll viewport clips the ring too.
+/// The two contrasting edges stay visible on dark and light surfaces.
+fn keyboard_ring(ctx: &Context, tab: bool) {
+    let key = Id::new("panel_keyboard_navigation");
+    if tab || ctx.input(|i| i.pointer.any_pressed()) {
+        ctx.data_mut(|d| d.insert_temp(key, tab));
+    }
+    let Some(id) = ctx.memory(|m| m.focused()) else { return };
+    if !ctx.data(|d| d.get_temp::<bool>(key).unwrap_or_default()) {
+        return;
+    }
+    let Some(response) = ctx.read_response(id) else { return };
+    let rect = response.interact_rect;
+    if !response.enabled() || rect.width().min(rect.height()) < 6.0 {
+        return;
+    }
+    let painter = ctx.layer_painter(response.layer_id).with_clip_rect(rect);
+    for (inset, color) in [(0., egui::Color32::BLACK), (1., egui::Color32::WHITE)] {
+        painter.rect_stroke(rect.shrink(inset), 2., (1., color), egui::StrokeKind::Inside);
+    }
+}
+
 /// After everything of the frame is drawn: with a Tab pressed, the place
 /// the next frame puts the focus.
 pub fn end(ctx: &Context) {
-    let Some(back) = tab_pressed(ctx) else {
+    let pressed = tab_pressed(ctx);
+    keyboard_ring(ctx, pressed.is_some());
+    let Some(back) = pressed else {
         return;
     };
     if egui::Popup::is_any_open(ctx) {
@@ -167,15 +207,18 @@ pub fn end(ctx: &Context) {
             .filter(|l| areas.is_visible(l))
             .collect::<Vec<_>>()
     });
+    let rtl = crate::i18n::is_rtl();
     let found = ctx.viewport(|v| {
         let widgets = &v.this_pass.widgets;
         let focusable = |layer: LayerId| -> Vec<Id> {
-            widgets
+            let mut items: Vec<_> = widgets
                 .get_layer(layer)
                 .filter(|w| w.enabled && w.sense.is_focusable())
                 .filter(|w| !in_menu_bar(layer, w.rect))
-                .map(|w| w.id)
-                .collect()
+                .map(|w| (w.id, w.rect))
+                .collect();
+            visual_rows(&mut items, rtl);
+            items.into_iter().map(|(id, _)| id).collect()
         };
         match start {
             Some(s) => {
@@ -252,4 +295,32 @@ mod tests {
         assert_eq!(step(&ids, &none, Some(ids[0]), true), Some(ids[3]));
         assert_eq!(step(&[], &[], None, false), None);
     }
+}
+
+#[test]
+fn tab_and_reverse_tab_follow_visual_actions() {
+    let make = |x, y| (Id::new((x, y)), Rect::from_center_size(
+        egui::pos2(x as f32, y as f32), egui::vec2(20., 20.)));
+    let mut row = [make(150, 12), make(120, 12), make(90, 13), make(20, 40)];
+    for rtl in [false, true] {
+        visual_rows(&mut row, rtl);
+        let ids = row.map(|(id, _)| id);
+        assert_eq!(ids[0], if rtl { make(150, 12).0 } else { make(90, 13).0 });
+        assert_eq!(ids[3], make(20, 40).0);
+        for pair in ids.windows(2) {
+            assert_eq!(step(&ids, &[false; 4], Some(pair[0]), false), Some(pair[1]));
+            assert_eq!(step(&ids, &[false; 4], Some(pair[1]), true), Some(pair[0]));
+        }
+    }
+}
+
+#[test]
+fn panel_keyboard_ring_shots() {
+    crate::batch_shot::render("492", 180., 84., |ui| {
+        ui.horizontal(|ui| {
+            ui.button(crate::i18n::tr("dialog.cancel")).request_focus();
+            let _ = ui.button(crate::i18n::tr("dialog.ok"));
+        });
+        keyboard_ring(ui.ctx(), true);
+    });
 }
