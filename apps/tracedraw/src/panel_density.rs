@@ -935,9 +935,10 @@ mod tests {
         );
         assert_eq!(settings, before);
 
-        let density_type = doc("1", "3", "null", "null");
+        let density_type =
+            "{\"version\":1,\"density\":3,\"row_height\":null,\"font_scale\":null}";
         assert_eq!(
-            settings.import_json(&density_type),
+            settings.import_json(density_type),
             Err(DensityError::WrongType)
         );
         assert_eq!(settings, before);
