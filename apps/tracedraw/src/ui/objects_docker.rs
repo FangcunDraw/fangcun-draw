@@ -674,12 +674,16 @@ fn row_of(ui: &mut Ui, look: Look, height: f32) -> (Rect, egui::Response) {
     (rect, resp)
 }
 
+#[path = "tree_row.rs"]
+mod tree_row;
+
 /// The background of a row: selected, active, hovered or plain.
 fn paint_row(ui: &Ui, look: Look, rect: Rect, resp: &egui::Response) {
     let p = ui.painter();
     match look {
         Look::Object { selected: true } | Look::Layer { active: false, selected: true } => {
             p.rect_filled(rect, 0.0, crate::theme::Tokens::selected_row());
+            p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(3., rect.height())), 0., Tokens::ACCENT);
             p.rect_stroke(
                 rect,
                 0.0,
@@ -703,12 +707,20 @@ fn paint_row(ui: &Ui, look: Look, rect: Rect, resp: &egui::Response) {
         }
         _ => {}
     }
+    if resp.has_focus() {
+        p.rect_stroke(rect, 2., Stroke::new(1., Tokens::text()), egui::StrokeKind::Inside);
+    }
 }
 
 /// A clickable square of `size` at `x` in the row `rect`.
 fn hot(ui: &mut Ui, rect: Rect, x: f32, size: f32, id: egui::Id) -> (Rect, egui::Response) {
     let r = square(rect, x, size);
-    (r, ui.interact(r, id, Sense::click()))
+    let resp = ui.interact(r, id, Sense::click());
+    if resp.hovered() || resp.has_focus() {
+        let ink = if resp.has_focus() { Tokens::text() } else { Tokens::ACCENT };
+        ui.painter().rect_stroke(r, 3., Stroke::new(1., ink), egui::StrokeKind::Inside);
+    }
+    (r, resp)
 }
 
 /// The square of `size` at `x`, centred on the row `rect`.
@@ -1279,6 +1291,7 @@ fn layer_rows(
     x += 16.0;
     let (er, e) = hot(ui, rect, x, 18.0, base.with("eye"));
     paint_eye(ui, er, layer.visible);
+    e.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("docker.show_hide")));
     if e.rich_tip(tr("docker.show_hide")).clicked() {
         act.visible = Some((layer.id, !layer.visible));
     }
@@ -1291,6 +1304,7 @@ fn layer_rows(
     x += 20.0;
     let (lr, l) = hot(ui, rect, x, 18.0, base.with("lock"));
     paint_lock(ui, lr, layer.locked);
+    l.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("docker.lock_layer")));
     if l.rich_tip(tr("docker.lock_layer")).clicked() {
         act.locked = Some((layer.id, !layer.locked));
     }
@@ -1310,14 +1324,16 @@ fn layer_rows(
         Tokens::text_dim()
     };
     // Renamed in place: an edit box over the name (#4472).
+    let right = (rect.right() - if holds { 18. } else { 3. }).max(x);
+    let name_clip = Rect::from_min_max(rect.min, Pos2::new(right, rect.bottom()));
     let field = Rect::from_min_max(
         Pos2::new(x - 2.0, rect.top() + 1.0),
-        Pos2::new((rect.right() - 64.0).max(x + 40.0), rect.bottom() - 1.0),
+        Pos2::new(right, rect.bottom() - 1.0),
     );
     let name = if inline_field(ui, field, RenameTarget::Layer(layer.id), act) {
         field
     } else {
-        ui.painter().text(
+        ui.painter().with_clip_rect(name_clip).text(
             Pos2::new(x, rect.center().y),
             egui::Align2::LEFT_CENTER,
             &layer.name,
@@ -1337,7 +1353,7 @@ fn layer_rows(
         notes.push(tr("docker.in_front"));
     }
     if !notes.is_empty() {
-        ui.painter().text(
+        ui.painter().with_clip_rect(name_clip).text(
             Pos2::new(name.right() + 6.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             notes.join(", "),
@@ -2347,6 +2363,7 @@ fn guides_row(
     let shown = app.show_guides && app.doc().guides_shown(page);
     let (er, e) = hot(ui, rect, x, 18.0, base.with("eye"));
     paint_eye(ui, er, shown);
+    e.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("docker.show_hide")));
     if e.rich_tip(tr("docker.show_hide")).clicked() {
         act.toggle_guides = Some((page, !shown));
     }
@@ -2426,7 +2443,8 @@ fn guide_rows(
         let (er, e) = hot(ui, rect, x, 18.0, id.with("eye"));
         paint_eye(ui, er, set_shown && !g.hidden);
         let mut done = None;
-        if e.rich_tip(tr("docker.show_hide")).clicked() {
+        e.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("docker.show_hide")));
+    if e.rich_tip(tr("docker.show_hide")).clicked() {
             done = Some(GuideRowAct::Hide(!g.hidden));
         }
         x += 20.0;
@@ -2654,6 +2672,7 @@ fn grid_row(app: &App, ui: &mut Ui, act: &mut Actions) {
     let mut x = rect.left() + 3.0 + INDENT + 16.0;
     let (er, e) = hot(ui, rect, x, 18.0, egui::Id::new("objects_grid_eye"));
     paint_eye(ui, er, app.show_grid);
+    e.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("docker.show_hide")));
     if e.rich_tip(tr("docker.show_hide")).clicked() {
         act.toggle_grid = true;
     }
@@ -2749,12 +2768,12 @@ fn object_row(
     expanded: bool,
     act: &mut Actions,
 ) {
-    let mut x = rect.left() + 3.0 + depth as f32 * INDENT;
-    let opens = match &s.kind {
-        ShapeKind::Group { .. } => true,
-        ShapeKind::ClipFrame { contents, .. } => !contents.is_empty(),
-        _ => false,
-    };
+    let fx = fx_mark(s);
+    let end = if fx.is_some() { 70.0 } else { 48.0 };
+    let layout = tree_row::layout(rect.width(), end, depth, act.thumb_size);
+    let mut x = rect.left() + layout.indent;
+    let opens = crate::layer_tree::is_container(&s.kind)
+        && !matches!(&s.kind, ShapeKind::ClipFrame { contents, .. } if contents.is_empty());
     if opens {
         let (ar, a) = hot(
             ui,
@@ -2770,7 +2789,9 @@ fn object_row(
         }
     }
     x += 16.0;
-    let size = act.thumb_size;
+    let size = layout.size;
+    let kind = crate::layer_tree::row_kind(&s.kind);
+    tree_row::kind_mark(ui, kind, square(rect, x - 16., 14.), opens);
     paint_thumb(
         app,
         ui,
@@ -2798,17 +2819,12 @@ fn object_row(
     } else {
         Tokens::text_dim()
     };
-    // An object with effects has an "fx" mark before its eye (#4680),
-    // bitmap effects included.
-    let fx = fx_mark(s);
-    let has_fx = fx.is_some();
-    // The name stops short of the eye and padlock (and the fx mark).
-    let end = if has_fx { 70.0 } else { 48.0 };
+    // The name and inline editor must stop before both state buttons and fx.
     let name_room = Rect::from_min_max(rect.min, Pos2::new(rect.right() - end, rect.max.y));
     // Renamed in place: an edit box over the name (#4472).
     let field = Rect::from_min_max(
         Pos2::new(x - 2.0, rect.top() + 1.0),
-        Pos2::new(name_room.right().max(x + 40.0), rect.bottom() - 1.0),
+        Pos2::new(name_room.right().max(x), rect.bottom() - 1.0),
     );
     if !inline_field(ui, field, RenameTarget::Object(s.id), act) {
         ui.painter().with_clip_rect(name_room).text(
@@ -2826,6 +2842,7 @@ fn object_row(
     let eye_x = lock_x - 20.0;
     let (er, e) = hot(ui, rect, eye_x, 18.0, base.with("eye"));
     paint_eye(ui, er, s.visible);
+    e.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("docker.show_hide")));
     if e.rich_tip(tr("docker.show_hide")).clicked() {
         act.object_visible = Some((s.id, !s.visible));
     }
@@ -2844,6 +2861,7 @@ fn object_row(
     } else {
         "menu.object.lock_object"
     };
+    l.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr(lock_tip)));
     if l.rich_tip(tr(lock_tip)).clicked() {
         act.object_locked = Some((s.id, !s.locked));
     }
@@ -4545,6 +4563,7 @@ pub(crate) fn canvas_drag_over(app: &App, rect: Rect) -> bool {
 }
 
 fn paint_drop_line(ui: &Ui, rect: Rect, y: f32) {
+    ui.painter().circle_filled(Pos2::new(rect.left() + 3., y), 3., Tokens::ACCENT);
     ui.painter().line_segment(
         [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
         Stroke::new(2.0, Tokens::ACCENT),
@@ -6769,6 +6788,38 @@ pub(crate) mod tests {
                 modifiers,
             },
         ]
+    }
+
+    #[test]
+    fn ui_pr380_shots() {
+        let mut app = App::headless();
+        let a = app.new_shape(rect_kind()).expect("rectangle");
+        let b = app.new_shape(ShapeKind::Text {
+            spans: vec![tracedraw_core::TextSpan::new("Title", "Arial", 22.)],
+            origin: tracedraw_core::Point::new(20., 30.),
+            frame: None,
+            align: tracedraw_core::TextAlign::Left,
+            para: Default::default(),
+            on_path: None,
+        }).expect("text");
+        rename_target(&mut app, RenameTarget::Object(a), "Rectangle".into());
+        app.select(vec![b]);
+        let ctx = crate::theme::ui_context();
+        let id = egui::Id::new(("objects_object", b.raw())).with("lock");
+        frame(&ctx, &mut app, 320., Vec::new());
+        frame(&ctx, &mut app, 320., Vec::new());
+        let button = ctx.read_response(id).expect("lock button");
+        assert!(button.rect.right() <= 320.);
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame(&ctx, &mut app, 320., vec![egui::Event::Key {
+            key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(app.doc().find_shape(b).expect("text").locked);
+        app.undo();
+        assert!(!app.doc().find_shape(b).expect("text").locked);
+        app.select(vec![b]);
+        crate::batch_shot::render("380", 302., 352., |ui| objects_docker(&mut app, ui));
     }
 
     /// Each object row shows a thumbnail of the object, drawn once and

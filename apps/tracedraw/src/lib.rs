@@ -215,6 +215,7 @@ mod knife;
 mod layer_batch;
 mod last_style;
 mod layer_filter;
+pub mod layer_tree;
 mod lens;
 mod live_fill_pick;
 mod live_guides;
