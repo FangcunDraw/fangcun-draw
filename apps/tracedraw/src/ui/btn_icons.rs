@@ -143,6 +143,7 @@ pub const TEXT_ONLY: &[&str] = &[
     "dialog.yes",
     "dialog.no",
     "dialog.skip",
+    "coach.skip",
     "dialog.help",
     "menu.file.no_recent",
     "dialog.export_preset_none",
@@ -495,6 +496,8 @@ fn exact(key: &str) -> Option<Src> {
         "guides.move_to" => Src::B(B::MoveTo),
         "guides.modify" => Src::B(B::Pencil),
         "guides.duplicate" => Src::Glyph(Glyph::Duplicate),
+        // The first-use coach marks: the panel's replay entry.
+        "coach.replay" => Src::B(B::Refresh),
         "guides.clear" | "docker.data_clear_all" | "tracecut.weed_click_clear" => {
             Src::B(B::Clear)
         }
