@@ -5,17 +5,15 @@
 - 分支：`feat/e80-contrast`
 - 实现：`apps/tracedraw/src/contrast.rs`（纯逻辑，不依赖界面、网络、时钟、线程或文件系统）
 - 规格来源：Issue #297 与任务书
-- 本次只改 3 个文件：新增 `contrast.rs`、新增本文件、在 `apps/tracedraw/src/lib.rs`
-  增加一行 `mod contrast;`
-
 ## 范围与边界
 
 计算一对 8 位 sRGB 颜色（文字色与背景色）的 WCAG 2.1 对比度，给出等级
 （AAA、AA、AA 大字、不合格），并在不达标时给出「最近的可达标前景色」建议。
 
-模块只做解析、计算、分级、建议与报错，不做任何界面，不改动任何已有颜色代码，
-不改动 `crates/core/src/color.rs`。本 PR 保持 Draft：对比度徽标、「采用建议」
-按钮和 24 种语言的界面文案都在后续 PR 里做。
+颜色面板与文字的字符设置共用同一个徽章，显示前景色和背景色、比值和等级。
+文字有纯色高亮时优先比较高亮色，否则比较当前页面背景，未设置背景时按白纸处理。
+图案、渐变和位图背景无法代表为单色，会显示说明。此处只比较色值，不采样其他对象
+或透明效果。相同色对复用上次搜索结果，不在每帧重复搜索。
 
 纯逻辑约束：不使用 `std::fs`、`std::env`、`std::process`、`SystemTime::now`、
 `Instant`、网络和线程，浏览器（wasm32）构建可直接编译；非测试代码没有
@@ -152,46 +150,18 @@ if let Some(suggestion) = suggest_foreground(foreground, background, ContrastTar
 | `the_error_codes_are_unique_and_the_messages_are_english` | 6 个短码唯一且只含小写字母与下划线，`Display` 非空、纯 ASCII、不含颜色值，`std::error::Error` 可用 |
 | `extreme_input_never_panics` | 8 组极端颜色两两组合：比值在 1.0 到 21.0、不是 NaN、建议自洽；各种畸形文本与 4096 字节长文本都被拒绝 |
 
-## 接入方式
+## 接入与验收
 
-`apps/tracedraw/src/lib.rs` 在 `mod connectors;` 之后、`mod content_link;` 之前
-增加一行（保持原有排序风格）：
-
-```rust
-mod contrast;
-```
-
-后续 PR（不在本次范围）：
-
-1. 在颜色面板或文字属性里显示对比度徽标，文字取自等级与比值。
-2. 「采用建议」按钮：宿主把 `Suggestion.color` 作为一次编辑应用，带一步撤销。
-3. 24 种语言的界面文案键，写进 i18n 表，不在界面里直接写字符串。
-4. 需要时把 `ContrastReport` 的 `summary()` 用于日志。
-
-## 本地验证结果与未验证项
-
-本地环境没有 Rust 工具链（无 `cargo`、`rustc`、`rustfmt`、`clippy`），CI 为准：
-
-- 已完成：对照真实源码复核 `apps/tracedraw/src/lib.rs` 的模块声明位置与风格、
-  `crates/core/src/color.rs`（未改动，只用于确认不重复既有类型）；
-  逐段按编译器视角检查了所有权、借用、类型、模式匹配与全部结构体字面量的字段
-  完整性；所有数值期望（4.54、7.00、3.03、建议步数、无解样本、边界候选）
-  用独立的浮点脚本按同一公式与同一算法复算过；
-  确认非测试代码没有 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`、
-  外部数据裸索引、`std::fs`、时钟、线程或网络调用，没有新增依赖，没有 em dash，
-  整个文件为纯 ASCII。
-- 未验证：真实编译、`cargo test -p tracedraw --lib contrast` 的运行结果、
-  `cargo clippy --workspace --tests` 告警、`rustfmt` 格式检查、wasm32 构建；
-  需要云端 CI 运行下面的命令确认。
+颜色面板的建议用现有色样选择流程，保留填充与轮廓锁定行为。文字面板调用原有
+文字填充流程，根据选择作用于字符或对象，同时将重置字符覆盖与修改填充合并为
+一次撤销。未选中对象时可查看建议，按钮禁用。按 Tab 聚焦按钮，Enter 采用建议。
+窄面板中比值、等级、色码和按钮可换行。文案使用 `contrast.*` 语言键。
 
 ```sh
 cargo test -p tracedraw --lib contrast
-cargo clippy --workspace --tests
-cargo build -p tracedraw
+cargo test -p tracedraw --lib ui_pr330_shots
 ```
 
-## 可回退方法
-
-删除 `apps/tracedraw/src/contrast.rs` 与 `docs/fangcun/e80-contrast.md`，并移除
-`apps/tracedraw/src/lib.rs` 中的 `mod contrast;` 一行即可。该模块自包含，没有
-其他模块引用，也没有界面、语言包或已有颜色代码的改动，回退不影响任何现有功能。
+测试包含背景优先级、非纯色背景处理、渲染无副作用、点击应用及撤销，
+以及含字符覆盖色时一步撤销。指定截图输出目录后可生成常规与放大界面图。
+真实桌面操作和浏览器构建需另验。回退时撤销本项的合并提交。

@@ -11,8 +11,7 @@
 //! never reads a file, the clock, the environment, the network or a thread,
 //! so it compiles for the browser build as it stands. Adopting a
 //! [`Suggestion`] is a host action: the host applies the colour itself, as
-//! one edit with one undo step, after the user asks for it. The badge and
-//! the "adopt suggestion" button come in a later pull request.
+//! one edit with one undo step, after the user asks for it.
 //!
 //! The formula, as the guidelines give it:
 //!
@@ -23,8 +22,7 @@
 //! - the contrast ratio is `(Lmax + 0.05) / (Lmin + 0.05)`, from 1.0 (one
 //!   colour on itself) to 21.0 (black on white).
 
-// Nothing in this module is wired into the interface yet (the badge and the
-// adopt button come later), so every item is unused for now.
+// Retain standalone parsing and reporting for other hosts.
 #![allow(dead_code)]
 
 use std::fmt;
