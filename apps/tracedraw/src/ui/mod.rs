@@ -91,6 +91,7 @@ pub mod glyphs_docker;
 pub mod gpu_hint;
 pub mod hint_pics;
 pub mod hints;
+pub mod panel_style;
 pub mod icon_paint;
 pub mod icons;
 mod keyboard_actions;

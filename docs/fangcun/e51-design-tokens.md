@@ -1,10 +1,22 @@
 # E51 面板设计令牌（Issue #268）
 
-- 日期：2026-12-27
-- 基线：`origin/main` `ef251aa`
-- 分支：`feat/e51-design-tokens`
-- 实现：`apps/tracedraw/src/design_tokens.rs`（纯逻辑，不依赖界面、语言包、文件系统、环境变量、进程、时钟、线程或网络，wasm32 安全）
-- 规格来源：Issue #268「面板设计令牌」与任务书
+## 面板样式规范
+
+`apps/tracedraw/src/ui/panel_style.rs` 提供五个共用入口，示例见提示面板首页
+`ui/hints.rs`。几何值以逻辑点计，缩放由 egui 负责。卡片、分区标题、辅助说明、
+计数和可点击主题链接分别采用以下规则。
+
+| 入口 | 使用方式 |
+|---|---|
+| `panel_card` | 采用 Sm 内边距、Md 圆角、Thin 描边，内部卡片不投影，避免滚动时阴影被裁切 |
+| `section_title` | Title 字号加粗，按可用宽度折行 |
+| `muted_hint` | Body 字号，普通主题使用次要文字色，高对比度主题使用正文色 |
+| `badge` | 水平 Sm、垂直 Xs 内边距，Pill 圆角，显示可用主题总数 |
+| `chip` | 整行可点击，预留箭头和间距后折行，保留悬停、焦点及链接无障碍名称 |
+
+侧栏和弹窗内的内容可复用这些入口。窗口自身的标题栏、外边框、阴影和密度仍由
+`chrome`、`theme` 与 `docker_form` 管理。颜色按角色取自当前主题，切换主题后
+重新解析，避免把导出的固定 RGB 色直接用于深色或系统高对比度界面。
 
 ## 范围与边界
 
@@ -16,11 +28,8 @@
 - 支持按角色查找取值，支持把整套令牌导出为带版本号的文本，并以严格规则重新导入。
 - 不使用 `std::fs`、`std::env`、`std::process`、`SystemTime::now`、`Instant`、网络或线程。
 - 非测试代码不使用 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，也不对数据做裸索引。
-- 代码与注释为英文，全文没有 em dash（长破折号）。模块顶部有 `#![allow(dead_code)]`。
+- 代码与注释为英文，全文没有 em dash（长破折号）。
 - 只使用 std 1.97.0 已稳定的能力（数组按值迭代、`str::split_once`、`f32` 的 `is_finite` 等），edition 2021。
-
-本 PR 只有三个改动：新增本模块、在 `lib.rs` 加一行按字母序排列的 `mod design_tokens;`、以及这份中文文档。
-界面接入、24 个语言包键与截图留到后续 PR。
 
 ## 角色枚举
 
@@ -199,24 +208,16 @@ assert_eq!(tokens.set_colour(ColourRole::Accent, 0x1FFFFFF), Err(TokenError::Out
 | `error_display_and_std_error` | `Display` 非空，可作为 `std::error::Error` |
 | `extreme_inputs_never_panic` | 空文本、仅头部、超长文本、缺值、未知大写角色等极端输入都不 panic |
 
-## 接入计划
+## 验证与回退
 
-- 本 PR 只落地纯逻辑内核，不改 `ui/theme.rs`，不新增界面和语言包键。
-- 后续 PR 在 `apps/tracedraw/src/ui/` 的面板绘制处读取 `DesignTokens` 的取值，把间距、圆角、边框、字号与颜色角色映射到 egui 的样式，并让面板密度、配色随令牌变化。
-- 用户自定义令牌的保存与恢复走既有的设置存储，用 `export_text` / `import_text` 作为带版本号的落盘格式；导入失败时沿用上一份有效令牌。
-- 需要时再补 24 个语言包键与视觉截图，本模块不引入任何用户可见字符串。
-
-## CI 说明
-
-- `cargo test -p tracedraw --lib design_tokens` 覆盖全部 18 项测试。
-- 按 `.github/workflows/build.yml`，clippy 门禁为 `cargo clippy --workspace --exclude tracedraw -- -D warnings`，本模块所在的 `tracedraw` 应用 crate 不在该门禁内；但模块仍只用 std、无 `unsafe`、无 `unwrap` 等，保持 `cargo build -p tracedraw` 无警告。
-- 模块不引入任何新依赖，`Cargo.toml` 无需改动。
+在默认明亮主题与高对比度主题下检查卡片样式和 180、340 点宽度的提示面板。
+`ui_pr369_shots` 模拟点击首个主题，断言导航进入线条主题。运行结果及 100%、
+150% 的离线渲染图见 PR。原生窗口和不同系统主题仍需实机验证。
 
 ```sh
 cargo test -p tracedraw --lib design_tokens
-cargo build -p tracedraw
+cargo test -p tracedraw --lib ui::panel_style
+cargo test -p tracedraw --lib ui::hints
 ```
 
-## 回退
-
-撤销本 PR 的合并提交即可。没有新增持久化字段，不需要迁移配置，也不影响 `ui/theme.rs` 或其他模块。
+回退该 PR 即可。没有新增设置字段、语言键或持久化格式。

@@ -2,7 +2,7 @@
 //!
 //! Panels share one small set of design tokens: spacing, corner radius,
 //! border width, font size and colour roles. This module is the pure logic
-//! behind that set. It draws nothing and wires nothing: it keeps the
+//! behind that set. It keeps the
 //! canonical values in bounded tables, validates every value against public
 //! minimum and maximum bounds, looks values up by role and persists the whole
 //! set as versioned, strictly checked text.
@@ -33,11 +33,7 @@
 //!
 //! The module does no file, network, clock, environment, process or thread
 //! access and is safe for the browser build. It holds no user interface and no
-//! language pack; a later change draws panels from these values.
-
-// The panel reads the tokens through the accessors; the tests also exercise
-// the setters and the strict import branches.
-#![allow(dead_code)]
+//! language pack. See ui/panel_style.rs for the presentation layer.
 
 use std::collections::BTreeSet;
 use std::fmt;
