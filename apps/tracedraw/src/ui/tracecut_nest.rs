@@ -264,7 +264,6 @@ pub fn settings(ui: &mut Ui, units: Units, st: &mut TraceCutState) {
         ToolId::CuttingTime => time(ui, st),
         ToolId::Cost => {
             let s = &mut st.settings.cost;
-            super::fc_materials::show(ui, s);
             check(ui, &mut s.customer_quote, "tracecut.quote_mode");
             if s.customer_quote {
                 ui.collapsing(tr("fc_price.tiers"), |ui| {

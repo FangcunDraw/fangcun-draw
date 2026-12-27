@@ -1,26 +1,39 @@
 use crate::{i18n::tr, ui::btn_icons::Ib};
 
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Material {
     name: String,
     by_roll: bool,
     price: f64,
     width: f64,
+    // Older presets leave the current currency unchanged.
+    currency: Option<String>,
 }
 
-#[derive(Clone, Default)]
-struct Library {
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct Library {
+    #[serde(skip)]
     name: String,
     items: Vec<Material>,
 }
 
-pub(super) fn show(ui: &mut egui::Ui, s: &mut crate::tracecut_nest::CostSettings) {
-    // Share presets across drawings in this viewport for the current session.
-    let id = egui::Id::new(("fc_materials", ui.ctx().viewport_id()));
-    let mut lib = ui.data(|d| d.get_temp::<Library>(id)).unwrap_or_default();
+impl Library {
+    pub(super) fn same_prices(&self, other: &Self) -> bool {
+        self.items == other.items
+    }
+}
+
+pub(super) fn show(
+    ui: &mut egui::Ui,
+    s: &mut crate::tracecut_nest::CostSettings,
+    lib: &mut Library,
+) {
+    const MAX_NAME_CHARS: usize = 64;
     ui.strong(tr("fc_mat.title"));
     if !lib.items.is_empty() {
-        crate::ui::keynav::ComboBox::from_id_salt(id)
+        crate::ui::keynav::ComboBox::from_id_salt("fc_materials")
             .selected_text(
                 lib.items
                     .iter()
@@ -43,7 +56,11 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut crate::tracecut_nest::CostSettings
                 }
             });
     }
-    ui.add(egui::TextEdit::singleline(&mut lib.name).hint_text(tr("fc_mat.name")));
+    ui.add(
+        egui::TextEdit::singleline(&mut lib.name)
+            .char_limit(MAX_NAME_CHARS)
+            .hint_text(tr("fc_mat.name")),
+    );
     let name = lib.name.trim().to_owned();
     let index = lib.items.iter().position(|m| m.name == name);
     let full = lib.items.len() >= 30 && index.is_none();
@@ -55,7 +72,7 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut crate::tracecut_nest::CostSettings
         };
         if ui
             .add_enabled(
-                !name.is_empty() && !full,
+                !name.is_empty() && !full && name.chars().count() <= MAX_NAME_CHARS,
                 Ib::with_text("menu.file.save", action),
             )
             .clicked()
@@ -65,6 +82,7 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut crate::tracecut_nest::CostSettings
                 by_roll: s.by_roll,
                 price: s.material_price,
                 width: s.roll_width,
+                currency: Some(s.currency.clone()),
             };
             if let Some(i) = index {
                 lib.items[i] = material;
@@ -81,6 +99,9 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut crate::tracecut_nest::CostSettings
                 s.by_roll = m.by_roll;
                 s.material_price = m.price;
                 s.roll_width = m.width;
+                if let Some(currency) = &m.currency {
+                    s.currency.clone_from(currency);
+                }
             }
             if ui
                 .add(Ib::with_text("menu.edit.delete", tr("fc_mat.remove")))
@@ -94,5 +115,4 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut crate::tracecut_nest::CostSettings
     if full {
         ui.label(tr("fc_mat.full"));
     }
-    ui.data_mut(|d| d.insert_temp(id, lib));
 }

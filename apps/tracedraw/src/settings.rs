@@ -922,6 +922,12 @@ pub struct Settings {
     #[serde(default)]
     pub tracecut: crate::tracecut::TraceCutPrefs,
     #[serde(default)]
+    pub(crate) fc_materials: crate::ui::fc_materials::Library,
+    #[serde(default)]
+    pub(crate) fc_history: crate::ui::fc_history::History,
+    #[serde(default)]
+    pub(crate) fc_next_order: u64,
+    #[serde(default)]
     pub hide_bbox_curve_tools: bool,
     /// Options > Display: the Pick tool selects and drags the nodes of a
     /// selected curve (node tracking).
@@ -3893,6 +3899,9 @@ impl Default for Settings {
             arrowhead_list_preview: false,
             font_manager: Default::default(),
             tracecut: Default::default(),
+            fc_materials: Default::default(),
+            fc_history: Default::default(),
+            fc_next_order: 1,
             hide_bbox_curve_tools: false,
             node_tracking: false,
             live_transform_preview: false,

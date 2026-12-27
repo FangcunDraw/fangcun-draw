@@ -10,7 +10,12 @@ struct Draft {
     copied_at: Option<f64>,
 }
 
-pub(super) fn show(ui: &mut egui::Ui, copies: u32, dimensions: &str) {
+pub(super) fn show(
+    ui: &mut egui::Ui,
+    copies: u32,
+    dimensions: &str,
+    next: &mut u64,
+) -> Option<String> {
     // The caller scopes this UI to the current artwork.
     let key = ui.id();
     let mut draft = ui.data(|d| d.get_temp::<Draft>(key)).unwrap_or_default();
@@ -24,34 +29,76 @@ pub(super) fn show(ui: &mut egui::Ui, copies: u32, dimensions: &str) {
 
     ui.label(count.as_str());
     ui.label(size.as_str());
-    for (label, value) in [
-        (&order, &mut draft.order),
-        (&material, &mut draft.material),
-        (&due, &mut draft.due),
-    ] {
+    ui.horizontal(|ui| {
+        ui.label(order.as_str());
+        // Reserve u64::MAX as the exhausted state so IDs never repeat.
+        let available = draft.order.trim().is_empty() && *next < u64::MAX;
+        if ui
+            .add_enabled(
+                available,
+                Ib::with_text("menu.file.new", tr("fc_ticket.auto")),
+            )
+            .clicked()
+        {
+            let number = (*next).max(1);
+            draft.order = format!("FC-{number:06}");
+            *next = number + 1;
+            draft.copied_at = None;
+        }
+    });
+    if ui.text_edit_singleline(&mut draft.order).changed() {
+        draft.copied_at = None;
+    }
+    for (label, value) in [(&material, &mut draft.material), (&due, &mut draft.due)] {
         ui.label(label.as_str());
         if ui.text_edit_singleline(value).changed() {
             draft.copied_at = None;
         }
     }
     ui.label(notes.as_str());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("fc_ticket.templates"));
+        for key in [
+            "fc_ticket.laminate",
+            "fc_ticket.banner",
+            "fc_ticket.board",
+            "fc_ticket.lightbox",
+        ] {
+            let template = tr(key);
+            let present = draft.notes.contains(template.as_str());
+            if ui
+                .add_enabled(
+                    !present,
+                    Ib::with_text("menu.edit.paste", template.as_str()),
+                )
+                .clicked()
+            {
+                if !draft.notes.is_empty() && !draft.notes.ends_with('\n') {
+                    draft.notes.push('\n');
+                }
+                draft.notes.push_str(&template);
+                draft.copied_at = None;
+            }
+        }
+    });
     if ui.text_edit_multiline(&mut draft.notes).changed() {
         draft.copied_at = None;
     }
 
+    let text: String = format!(
+        "{title}\n{order}: {}\n{material}: {}\n{due}: {}\n{count}\n{size}\n{notes}: {}",
+        draft.order.trim(),
+        draft.material.trim(),
+        draft.due.trim(),
+        draft.notes.trim()
+    );
     let now = ui.input(|i| i.time);
     let button = Ib::with_text("menu.edit.copy", tr("fc_ticket.copy"));
     if ui
         .add_enabled(!draft.order.trim().is_empty(), button)
         .clicked()
     {
-        ui.ctx().copy_text(format!(
-            "{title}\n{order}: {}\n{material}: {}\n{due}: {}\n{count}\n{size}\n{notes}: {}",
-            draft.order.trim(),
-            draft.material.trim(),
-            draft.due.trim(),
-            draft.notes.trim()
-        ));
+        ui.ctx().copy_text(text.clone());
         draft.copied_at = Some(now);
     }
     if let Some(at) = draft.copied_at {
@@ -64,5 +111,12 @@ pub(super) fn show(ui: &mut egui::Ui, copies: u32, dimensions: &str) {
             draft.copied_at = None;
         }
     }
+    let print = ui
+        .add_enabled(
+            !draft.order.trim().is_empty(),
+            Ib::with_text("menu.file.print", tr("fc_print.ticket")),
+        )
+        .clicked();
     ui.data_mut(|d| d.insert_temp(key, draft));
+    print.then_some(text)
 }
