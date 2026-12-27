@@ -593,6 +593,52 @@ pub(crate) fn apply_to_default(app: &mut App) {
 }
 
 /// Draw the docker.
+const TYPE_PRESETS: [(f64, bool, f64); 3] = [(24.0, true, 0.0), (12.0, false, 0.0), (9.0, false, 2.0)];
+
+fn set_type_preset(span: &mut TextSpan, (size, bold, tracking): (f64, bool, f64)) {
+    span.size_pt = size;
+    span.bold = bold;
+    span.tracking_pct = tracking;
+}
+
+#[cfg(test)]
+#[test]
+fn type_preset_updates_size_weight_and_tracking_together() {
+    let mut span = TextSpan::new("Text", "Sans", 16.0);
+    span.italic = true;
+    set_type_preset(&mut span, TYPE_PRESETS[0]);
+    assert_eq!((span.size_pt, span.bold, span.tracking_pct), TYPE_PRESETS[0]);
+    assert!(span.italic);
+    set_type_preset(&mut span, TYPE_PRESETS[2]);
+    assert_eq!((span.size_pt, span.bold, span.tracking_pct), TYPE_PRESETS[2]);
+    assert_eq!(span.text, "Text");
+}
+
+fn typography_presets(app: &mut App, ui: &mut Ui, first: Option<&tracedraw_core::Shape>) {
+    let current = first.and_then(|shape| app.shown_span(shape))
+        .map(|span| (span.size_pt, span.bold, span.tracking_pct));
+    egui::Frame::new()
+        .fill(Tokens::panel())
+        .stroke(egui::Stroke::new(1.0, Tokens::border()))
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::same(5))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(tr("toolbar.font_size")).strong());
+            ui.horizontal_wrapped(|ui| {
+                for preset in TYPE_PRESETS {
+                    let label = egui::RichText::new(format!("{} pt", preset.0));
+                    let label = if preset.1 { label.strong() } else { label };
+                    if ui.add_enabled(
+                        first.is_some(),
+                        egui::Button::selectable(current == Some(preset), label),
+                    ).clicked() {
+                        edit_spans(app, move |span| set_type_preset(span, preset));
+                    }
+                }
+            });
+        });
+}
+
 pub fn text_docker(app: &mut App, ui: &mut Ui) {
     // The active table cell shows as the text it holds.
     let first = app.active_cell_text_shape().or_else(|| {
@@ -607,7 +653,7 @@ pub fn text_docker(app: &mut App, ui: &mut Ui) {
         app.sync_text_defaults_from(t.id);
     }
     let from = (app.settings.text_docker_from as usize).min(SECTIONS.len() - 1);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         for (i, (id, key)) in SECTIONS.iter().enumerate() {
             if picture_button(ui, i == from, &tr(key), |p, r| section_picture(p, r, id)) {
@@ -633,7 +679,10 @@ pub fn text_docker(app: &mut App, ui: &mut Ui) {
         if open {
             ui.add_space(4.0);
             match i {
-                0 => character_panel(app, ui, first.as_ref(), "docker", true, false),
+                0 => {
+                    typography_presets(app, ui, first.as_ref());
+                    character_panel(app, ui, first.as_ref(), "docker", true, false);
+                }
                 1 => paragraph_panel(app, ui, first.as_ref(), "docker", true, false),
                 _ => frame_panel(app, ui, first.as_ref(), "docker", true, false),
             }
