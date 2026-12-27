@@ -2,6 +2,24 @@
 use crate::{app::App, i18n::tr, ui::btn_icons::Ib};
 use serde::{Deserialize, Serialize};
 
+/// Tickets kept in one settings file.
+const LIMIT: usize = 100;
+
+/// One ticket of the register as plain values, for exports.
+pub(super) struct JobRow {
+    pub(super) number: String,
+    pub(super) customer: String,
+    pub(super) currency: String,
+    pub(super) total: Option<u64>,
+    pub(super) paid: u64,
+    pub(super) due: Option<u64>,
+    pub(super) stage: u8,
+    pub(super) deadline: String,
+    pub(super) copies: Option<u32>,
+    pub(super) ready: bool,
+    pub(super) text: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Job {
     number: String,
@@ -11,6 +29,12 @@ struct Job {
     due: String,
     #[serde(default)]
     copies: Option<u32>,
+    #[serde(default)]
+    pages: u32,
+    /// The quoted cost base in cents, for tickets that came from a quote.
+    /// Internal: it never reaches a customer document.
+    #[serde(default)]
+    base: Option<u64>,
     #[serde(default)]
     dispatch: super::fc_dispatch::Dispatch,
     #[serde(default)]
@@ -41,6 +65,42 @@ impl Register {
             .iter()
             .any(|j| j.number.eq_ignore_ascii_case(number.trim()))
     }
+
+    /// Every ticket as plain values, oldest first.
+    pub(super) fn rows(&self) -> Vec<JobRow> {
+        self.jobs
+            .iter()
+            .map(|j| JobRow {
+                number: j.number.clone(),
+                customer: j.account.customer.clone(),
+                currency: j.account.currency.clone(),
+                total: j.account.total,
+                paid: j.account.paid(),
+                due: j.account.due(),
+                stage: j.stage,
+                deadline: j.due.clone(),
+                copies: j.copies,
+                ready: j.dispatch.ready(),
+                text: j.text.clone(),
+            })
+            .collect()
+    }
+
+    /// Add the tickets of `other` this register does not hold. A number
+    /// already present keeps its local ticket and payments. Returns
+    /// (added, skipped).
+    pub(super) fn merge_from(&mut self, other: Register) -> (usize, usize) {
+        let (mut added, mut skipped) = (0, 0);
+        for job in other.jobs {
+            if self.contains(&job.number) || self.jobs.len() >= LIMIT {
+                skipped += 1;
+            } else {
+                self.jobs.push(job);
+                added += 1;
+            }
+        }
+        (added, skipped)
+    }
 }
 
 pub(super) fn record(
@@ -50,12 +110,14 @@ pub(super) fn record(
     text: &str,
     due: &str,
     copies: u32,
+    pages: u32,
+    deal: Option<&crate::tracecut_nest::Deal>,
 ) {
     let number = number.trim();
     let book = &app.settings.fc_jobs;
     if book.contains(number) {
         ui.small(tr("fc_jobs.exists"));
-    } else if book.jobs.len() >= 100 || text.chars().count() > 4096 {
+    } else if book.jobs.len() >= LIMIT || text.chars().count() > 4096 {
         ui.small(tr("fc_jobs.limit"));
     } else if ui
         .add_enabled(
@@ -71,8 +133,17 @@ pub(super) fn record(
             stage: 0,
             due: due.to_owned(),
             copies: Some(copies),
+            pages,
+            base: deal.and_then(|d| super::fc_account::cents(d.base)),
             dispatch: Default::default(),
-            account: Default::default(),
+            // The estimate's total becomes what the customer owes.
+            account: deal
+                .map(|d| super::fc_account::Account {
+                    currency: d.currency.trim().to_owned(),
+                    total: super::fc_account::cents(d.total),
+                    ..Default::default()
+                })
+                .unwrap_or_default(),
         });
         book.query.clear();
         book.filter = None;
@@ -164,7 +235,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             let accounts: Vec<_> = visible
                 .iter()
-                .map(|(_, job)| (job.number.as_str(), &job.account))
+                .map(|(_, job)| (job.number.as_str(), &job.account, job.base))
                 .collect();
             statement = super::fc_statement::show(ui, &accounts);
             let title = format!("{} ({})", tr("fc_shift.title"), visible.len());

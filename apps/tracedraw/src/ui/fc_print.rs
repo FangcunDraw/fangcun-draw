@@ -57,6 +57,24 @@ pub(super) fn handover(app: &mut App, title: &str, items: &[String]) {
     );
 }
 
+/// Save a plain text file the user names. `ext` is the one extension
+/// kept; the texts are the usual saved / failed ones.
+pub(super) fn save_text(app: &mut App, text: String, filter: &str, ext: &'static str, name: &str) {
+    crate::files::Dialog::new()
+        .add_filter(filter, &[ext])
+        .set_file_name(name)
+        .save_file(app, move |app, path| {
+            let valid = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(ext));
+            app.status = if valid && crate::files::write(&path, text.as_bytes()).is_ok() {
+                tr("fc_file.saved")
+            } else {
+                tr("fc_file.failed")
+            };
+        });
+}
+
 fn export(app: &mut App, heading: String, body: String, signature: String, name: &str) {
     let hint = escape(&tr("fc_print.hint"));
     let html = format!(

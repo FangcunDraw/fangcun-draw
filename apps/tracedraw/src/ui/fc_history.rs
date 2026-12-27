@@ -6,6 +6,25 @@ impl History {
     pub(super) fn len(&self) -> usize {
         self.entries.len()
     }
+
+    /// Add the entries of `other` not held yet (same name and text).
+    /// Returns (added, skipped).
+    pub(super) fn merge_from(&mut self, other: History) -> (usize, usize) {
+        let (mut added, mut skipped) = (0, 0);
+        for entry in other.entries {
+            let held = self
+                .entries
+                .iter()
+                .any(|e| e.name == entry.name && e.text == entry.text);
+            if held || self.entries.len() >= LIMIT {
+                skipped += 1;
+            } else {
+                self.entries.push(entry);
+                added += 1;
+            }
+        }
+        (added, skipped)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]

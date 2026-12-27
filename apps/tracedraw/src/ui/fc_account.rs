@@ -69,3 +69,10 @@ pub(super) fn parse_money(s: &str) -> Option<u64> {
 pub(super) fn money(cents: u64) -> String {
     format!("{}.{:02}", cents / 100, cents % 100)
 }
+
+/// Whole cents for an amount in the range [`parse_money`] accepts, else
+/// None.
+pub(super) fn cents(amount: f64) -> Option<u64> {
+    let rounded = (amount * 100.0).round();
+    (amount.is_finite() && (0.0..=999_999_999.99).contains(&amount)).then_some(rounded as u64)
+}

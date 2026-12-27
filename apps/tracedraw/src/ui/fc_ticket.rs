@@ -1,4 +1,4 @@
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::ui::btn_icons::Ib;
 
 #[derive(Clone, Default)]
@@ -13,8 +13,10 @@ struct Draft {
 pub(super) fn show(
     ui: &mut egui::Ui,
     copies: u32,
+    pages: u32,
     dimensions: &str,
     app: &mut crate::app::App,
+    deal: Option<&crate::tracecut_nest::Deal>,
 ) -> Option<String> {
     // The caller scopes this UI to the current artwork.
     let key = ui.id();
@@ -25,10 +27,18 @@ pub(super) fn show(
     let due = tr("fc_ticket.due");
     let notes = tr("fc_ticket.notes");
     let count = format!("{}: {copies}", tr("fc_ticket.copies"));
+    let page_count = trf("fc_ticket.pages", &[("n", &pages.to_string())]);
     let size = format!("{}: {dimensions}", tr("fc_ticket.size"));
 
     ui.label(count.as_str());
+    ui.label(page_count.as_str());
     ui.label(size.as_str());
+    if let Some(deal) = deal {
+        ui.label(trf(
+            "fc_ticket.deal",
+            &[("v", &format!("{:.2} {}", deal.total, deal.currency))],
+        ));
+    }
     ui.horizontal(|ui| {
         ui.label(order.as_str());
         // Reserve u64::MAX as the exhausted state so IDs never repeat.
@@ -40,17 +50,31 @@ pub(super) fn show(
             )
             .clicked()
         {
-            let previous = app.settings.fc_next_order;
-            let mut number = previous.max(1);
-            while number < u64::MAX && app.settings.fc_jobs.contains(&format!("FC-{number:06}")) {
-                number += 1;
-            }
-            if number < u64::MAX {
-                app.settings.fc_next_order = number + 1;
+            let today = jiff::Zoned::now().date().to_string();
+            // The counter counts within one day; the next day starts over.
+            let taken = |seq: u32| {
+                app.settings
+                    .fc_jobs
+                    .contains(&super::fc_order::number(&today, seq))
+            };
+            let seq = super::fc_order::next_seq(
+                &today,
+                &app.settings.fc_order_day,
+                u64::min(app.settings.fc_next_order, u64::from(u32::MAX)) as u32,
+                taken,
+            );
+            if let Some(seq) = seq {
+                let (was_next, was_day) = (
+                    app.settings.fc_next_order,
+                    app.settings.fc_order_day.clone(),
+                );
+                app.settings.fc_next_order = u64::from(seq) + 1;
+                app.settings.fc_order_day = today.clone();
                 if app.settings.try_save() {
-                    draft.order = format!("FC-{number:06}");
+                    draft.order = super::fc_order::number(&today, seq);
                 } else {
-                    app.settings.fc_next_order = previous;
+                    app.settings.fc_next_order = was_next;
+                    app.settings.fc_order_day = was_day;
                     app.status = tr("fc_print.storage");
                 }
             }
@@ -76,19 +100,11 @@ pub(super) fn show(
             "fc_ticket.board",
             "fc_ticket.lightbox",
         ] {
+            // A ticked template is a whole line of the notes.
             let template = tr(key);
-            let present = draft.notes.contains(template.as_str());
-            if ui
-                .add_enabled(
-                    !present,
-                    Ib::with_text("menu.edit.paste", template.as_str()),
-                )
-                .clicked()
-            {
-                if !draft.notes.is_empty() && !draft.notes.ends_with('\n') {
-                    draft.notes.push('\n');
-                }
-                draft.notes.push_str(&template);
+            let mut on = super::fc_order::has_template(&draft.notes, &template);
+            if ui.checkbox(&mut on, template).changed() {
+                draft.notes = super::fc_order::set_template(&draft.notes, &template, on);
                 draft.copied_at = None;
             }
         }
@@ -98,13 +114,22 @@ pub(super) fn show(
     }
 
     let text: String = format!(
-        "{title}\n{order}: {}\n{material}: {}\n{due}: {}\n{count}\n{size}\n{notes}: {}",
+        "{title}\n{order}: {}\n{material}: {}\n{due}: {}\n{page_count}\n{count}\n{size}\n{notes}: {}",
         draft.order.trim(),
         draft.material.trim(),
         draft.due.trim(),
         draft.notes.trim()
     );
-    super::fc_jobs::record(app, ui, &draft.order, &text, draft.due.trim(), copies);
+    super::fc_jobs::record(
+        app,
+        ui,
+        &draft.order,
+        &text,
+        draft.due.trim(),
+        copies,
+        pages,
+        deal,
+    );
     let now = ui.input(|i| i.time);
     let button = Ib::with_text("menu.edit.copy", tr("fc_ticket.copy"));
     if ui
@@ -123,6 +148,30 @@ pub(super) fn show(
         } else {
             draft.copied_at = None;
         }
+    }
+    let export = ui
+        .add_enabled(
+            !draft.order.trim().is_empty(),
+            Ib::with_text("menu.file.export", tr("fc_ticket.json")),
+        )
+        .clicked();
+    if export {
+        let ticket = super::fc_order::Ticket {
+            number: draft.order.trim().to_owned(),
+            material: draft.material.trim().to_owned(),
+            due: draft.due.trim().to_owned(),
+            copies,
+            pages,
+            size: dimensions.to_owned(),
+            notes: draft.notes.trim().to_owned(),
+        };
+        super::fc_print::save_text(
+            app,
+            super::fc_order::to_json(&ticket),
+            "JSON",
+            "json",
+            "production-ticket.json",
+        );
     }
     let print = ui
         .add_enabled(
