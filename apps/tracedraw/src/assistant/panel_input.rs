@@ -29,6 +29,8 @@ use crate::assistant::variables::{self, VarError, Variables};
 use egui::{Event, ImeEvent, Key, Modifiers};
 use tracedraw_core::ShapeId;
 
+pub(crate) mod conversation;
+
 /// What a key press in the instruction box means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoxAction {
@@ -293,7 +295,8 @@ pub fn choose(app: &mut App, choice: ClarifyChoice) -> ClarifyOutcome {
         return ClarifyOutcome::Failed(SequenceError::Empty);
     };
     app.assistant_panel.input.clear();
-    match choice {
+    let started = web_time::Instant::now();
+    let outcome = match choice {
         ClarifyChoice::FontSize => {
             let intent = Intent::ScaleFont {
                 factor: clarification.direction.factor(),
@@ -325,7 +328,9 @@ pub fn choose(app: &mut App, choice: ClarifyChoice) -> ClarifyOutcome {
             app.assistant_panel.notice = Some(Notice::ObjectSizeUnsupported);
             ClarifyOutcome::ObjectSizeUnsupported
         }
-    }
+    };
+    conversation::clarified(app, choice, outcome, started.elapsed());
+    outcome
 }
 
 /// The targets and intents of the last instruction batch, kept so that
@@ -675,6 +680,21 @@ pub(crate) fn template_preview(app: &App) -> TemplatePreview {
 /// Submit the instruction box's text: clarify, parse, build a preview, or
 /// continue the previous batch. Never edits the drawing directly.
 pub fn submit(app: &mut App) -> SubmitOutcome {
+    let started = web_time::Instant::now();
+    // Only keep the typed template, never the expanded document values.
+    let input = app
+        .assistant_panel
+        .input
+        .trim()
+        .chars()
+        .take(variables::MAX_TEMPLATE_LEN)
+        .collect();
+    let result = submit_inner(app);
+    conversation::submitted(app, input, result, started.elapsed());
+    result
+}
+
+fn submit_inner(app: &mut App) -> SubmitOutcome {
     let text = match template_preview(app) {
         TemplatePreview::Plain => app.assistant_panel.input.trim().to_string(),
         TemplatePreview::Resolved(text) => text,
@@ -845,7 +865,13 @@ pub fn apply_current(app: &mut App) -> ApplyOutcome {
     if let Some(preview) = app.assistant_sequence.take() {
         let steps = preview.len();
         let plan_id = app.assistant_panel.next_plan_id();
-        return match sequence::apply(app, preview, plan_id) {
+        let selected = conversation::actions(&preview);
+        let started = web_time::Instant::now();
+        let result = sequence::apply(app, preview, plan_id);
+        app.assistant_panel
+            .conversation
+            .finished(selected, result, started.elapsed());
+        return match result {
             Ok(count) => {
                 mark_applied(app, count);
                 ApplyOutcome::Applied { steps, count }
@@ -886,6 +912,7 @@ pub fn cancel_pending(app: &mut App) {
         preview.choices.diff.cancel();
     }
     app.assistant_preview = None;
+    app.assistant_panel.conversation.skipped();
     app.assistant_panel.clarification = None;
     if let Some(last) = app.assistant_panel.last_batch.as_ref() {
         if !last.applied {
@@ -907,6 +934,7 @@ pub fn remember_move_preview(app: &mut App) {
         distance_mm: preview.distance_mm,
     };
     app.assistant_sequence = None;
+    app.assistant_panel.conversation.skipped();
     app.assistant_panel.clarification = None;
     app.assistant_panel.notice = None;
     app.assistant_panel.last_batch = Some(LastBatch {
@@ -929,6 +957,7 @@ pub fn remember_move_applied(
 ) {
     let ids = app.selection.clone();
     app.assistant_sequence = None;
+    app.assistant_panel.conversation.skipped();
     app.assistant_panel.last_batch = Some(LastBatch {
         instance: app.engine.instance(),
         revision: app.engine.revision(),
@@ -1009,6 +1038,7 @@ pub struct PanelState {
     pub folded_sections: crate::assistant::sections::FoldState,
     /// The preset being renamed, while its new name is typed (E11).
     pub preset_renaming: Option<String>,
+    pub(crate) conversation: conversation::Conversation,
     next_plan_id: u64,
 }
 
@@ -1032,6 +1062,7 @@ impl PanelState {
     /// Forget everything bound to the previous drawing: a new document
     /// never inherits the old document's object references.
     pub fn forget_targets(&mut self) {
+        self.conversation = Default::default();
         self.last_batch = None;
         self.clarification = None;
         self.notice = None;

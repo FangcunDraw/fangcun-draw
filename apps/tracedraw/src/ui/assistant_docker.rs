@@ -18,6 +18,7 @@ use egui::Ui;
 pub(crate) mod comparison;
 mod history;
 mod suggestions;
+mod timeline;
 
 /// Whether the panel may be opened: the setting is on.
 pub fn enabled(app: &App) -> bool {
@@ -883,6 +884,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
         }
 
         clarification_ui(app, ui, anchor);
+        timeline::show(app, ui);
     });
 }
 
