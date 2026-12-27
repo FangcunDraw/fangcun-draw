@@ -164,11 +164,9 @@ pub fn export_docker(app: &mut App, ui: &mut Ui) {
     ui.separator();
 
     if app.export_assets.assets.is_empty() {
-        ui.label(
-            egui::RichText::new(tr("export_docker.empty"))
-                .color(Tokens::text_dim())
-                .size(11.0),
-        );
+        if super::empty_state::EmptyState::Assets.show(ui, drawing) {
+            app.add_current_page_asset();
+        }
     }
     let page_names: Vec<(tracedraw_core::PageId, usize)> = app
         .doc()

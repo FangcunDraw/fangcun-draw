@@ -66,6 +66,7 @@ pub mod effect_dialog;
 pub mod effect_picker;
 pub mod effects_docker;
 pub mod envelope_ui;
+mod empty_state;
 pub mod export_docker;
 pub mod quick_export_docker;
 pub mod extrude_bar;
