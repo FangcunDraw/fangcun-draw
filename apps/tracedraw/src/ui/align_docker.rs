@@ -663,7 +663,9 @@ pub fn align_distribute(app: &mut App, ui: &mut Ui) {
                     ui.close();
                 }
             }
-        });
+        })
+        .response
+        .rich_tip(crate::ui::tips::keyed("docker.align_to"));
     ui.add_space(4.0);
     ui.label(egui::RichText::new(tr("docker.align")).font(crate::theme::bold(13.0)));
     ui.add_space(2.0);
