@@ -4610,6 +4610,11 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        self.try_save();
+    }
+
+    /// Callers that can restore the last state may check the write result.
+    pub(crate) fn try_save(&self) -> bool {
         #[cfg(target_arch = "wasm32")]
         {
             if let Ok(s) = serde_json::to_string(self) {
@@ -4617,13 +4622,15 @@ impl Settings {
                 // effect in this tab (#1414).
                 if let Err(full) = crate::web::storage_set(WEB_KEY, &s) {
                     crate::storage_full::report(crate::storage_full::Kept::Settings, full);
+                    return false;
                 }
+                return true;
             }
-            return;
+            return false;
         }
         #[allow(unreachable_code)]
         let Some(p) = Self::path() else {
-            return;
+            return cfg!(test);
         };
         match serde_json::to_string_pretty(self) {
             Ok(s) => {
@@ -4632,16 +4639,21 @@ impl Settings {
                 // imported workspace) must not reach the tests that start
                 // after it, so they never write the file.
                 if cfg!(test) {
-                    return;
+                    return true;
                 }
                 if let Some(dir) = p.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
                 if let Err(e) = std::fs::write(&p, s) {
                     log::warn!("could not save settings: {e}");
+                    return false;
                 }
+                true
             }
-            Err(e) => log::warn!("could not serialise settings: {e}"),
+            Err(e) => {
+                log::warn!("could not serialise settings: {e}");
+                false
+            }
         }
     }
 

@@ -169,6 +169,12 @@ struct Filter {
     category: String,
 }
 
+pub(super) fn browse(ui: &egui::Ui) {
+    let id = ui.id().with("offline_plugin_catalog");
+    ui.data_mut(|d| d.get_temp_mut_or_default::<Filter>(id).open = true);
+    ui.ctx().request_repaint();
+}
+
 /// Return the active tab and a request only for an explicit Install click.
 pub(super) fn show(ui: &mut egui::Ui, installed: &[Plugin]) -> (bool, Option<&'static Example>) {
     static DATA: OnceLock<Result<Catalog, serde_json::Error>> = OnceLock::new();
@@ -178,7 +184,7 @@ pub(super) fn show(ui: &mut egui::Ui, installed: &[Plugin]) -> (bool, Option<&'s
     ui.set_width(if filter.open {
         (screen - 36.0).clamp(136.0, 640.0)
     } else {
-        (screen - 72.0).clamp(242.0, 440.0)
+        (screen - 36.0).clamp(136.0, 440.0)
     });
     let mut requested = None;
     ui.horizontal_wrapped(|ui| {

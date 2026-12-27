@@ -22,7 +22,7 @@
 小写标识一致。权限摘要仅由 `Permission::name` 的固定名称拼成，因此不含任何密钥，并且
 行数不超过 `MAX_SUMMARY_CHARS` 个字符。
 
-本次不做界面、不加语言包、不读写磁盘，也不改动 `panels` 或其他模块的行为。
+卡片模型保持纯逻辑。实际界面、脚本权限范围和设置写入由下文的宿主接入层负责。
 
 ## 行字段与边界
 
@@ -152,39 +152,33 @@ let removable = manager.can_uninstall("batch-export");
 
 ## 接入方式
 
-`apps/tracedraw/src/lib.rs` 在 `mod placeholder;` 与 `mod plugins;` 之间新增一行：
+在「工具 → 插件 → 插件管理器」切到已安装页。`plugins/installed.rs` 将
+`Settings.plugins` 分批映射为 `PluginManager`，每批最多 256 行，所有批次在同一个
+纵向滚动区内显示。卡片使用本批次的临时标识。界面截短名称和版本，操作仍按完整插件名执行，
+不把临时标识写入配置。无版本的脚本有明确提示。列表为空时可进入已有离线目录。
+浏览、切换详情和启停均不运行脚本，也不自动安装示例。
 
-```rust
-mod plugin_manager;
-```
+卡片显示图标、名称、版本、启用开关和能力徽章，停用时降低标题与徽章的对比度。
+详情显示菜单命令、图层命令、画布工具、描述、编辑和移除操作，来源为本地文件时保留
+「从文件重载」。按模型的 `can_uninstall` 规则，移除前需先停用。启停直接更新菜单读取的设置，
+保存失败时恢复原状态并在管理器内提示。成功停用时退出正在使用的同名画布工具。
+纯画布工具现在也会出现在插件菜单中。原设置文件格式不变。
 
-本次未接入界面，宿主尚未调用本模块。建议接线方式：
+实际安装的是 JavaScript 插件，当前 `scripting::Plugin` 没有清单权限或更新字段。
+常规与图层命令使用用户脚本宿主，可能读写图稿及文件。画布点击回调只获得点击坐标及临时文档，
+不能访问文件或提交文档修改。混合插件展示两类能力。徽章只说明宿主允许的操作，不能证明脚本
+实际用过这些权限。网络权限未声明，不根据插件名称或脚本字符串猜测，不显示虚构的更新信息。
 
-- 宿主持有已安装插件清单时，为每个插件构造 `PluginRow` 并调用 `add`，忽略被拒绝的行并记录短码。
-- 面板头部用 `counts()` 显示总数与各分组，空列表用 `is_empty()` 显示空状态。
-- 搜索框与状态选择把查询和 `ManagerFilter` 交给 `search`，直接渲染返回的只读行视图。
-- 启用开关调用 `set_enabled`；卸载按钮先看 `can_uninstall`，启用中的插件提示先停用，
-  再调用 `remove`。
-- 卡片权限区展示 `permission_summary` 的文本；更新徽标读取 `update_available`。
+## 接入验证
 
-云端可运行以下命令验证（本环境无 Rust 工具链，未本地运行）：
-
-```sh
-cargo test -p tracedraw --lib plugin_manager
-cargo clippy --workspace --tests
-cargo build -p tracedraw
-```
-
-## 未验证项
-
-本机没有 Rust 工具链，因此未运行真实编译、`cargo test`、`cargo clippy --tests`、`rustfmt`
-或 wasm32 构建，以上以云端 CI 为准。已对照真实源码复核 `plugin_manifest::valid_name` 与
-`Permission`（含 `name()`、`ALL`）的签名与可见性，逐段检查所有权、借用与类型，确认非测试
-代码不含 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!` 或对数据的裸索引，不含
-文件系统、时钟、线程或网络调用，没有新增依赖，没有 em dash，未改动其他模块。
+- `cargo test -p tracedraw --lib plugin_manager` 检查原模型。
+- `cargo test -p tracedraw --lib plugins::` 覆盖旧目录、菜单、卡片、保存失败回滚和画布工具。
+- `plugins::installed::tests::ui_pr399_shots` 对英文、简中在 180、240、340 点宽度下检查长内容和空列表，
+  并模拟滚轮操作 257 个虚构条目。渲染用例由测试工具分别以 100% 和 150% 生成截图。
+- 手工复核可在隔离配置里查看内置示例的菜单、停用状态和详情。测试样例不用真实脚本、外部服务或客户数据。
+  上述为验证方法，执行结果以对应 PR 的测试记录为准。
 
 ## 可回退方法
 
-删除 `apps/tracedraw/src/plugin_manager.rs` 与 `docs/fangcun/e93-plugin-manager.md`，并移除
-`apps/tracedraw/src/lib.rs` 中的 `mod plugin_manager;` 一行即可。该模块自包含，没有其他模块
-引用，也没有界面或语言包改动，回退不影响插件清单、工具契约、沙箱、审计或安装管理。
+回退本次界面接入提交，恢复 `plugins.rs`、`plugins/catalog.rs` 和 `settings.rs` 的原实现，
+移除 `plugins/installed.rs` 和配套文案。无需转换或删除本地插件及配置。

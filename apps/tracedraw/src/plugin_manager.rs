@@ -397,7 +397,7 @@ fn clamp_chars(text: &str, limit: usize) -> String {
 /// Lower-case the ASCII letters of `text`, leaving every other character as
 /// it is, so a Chinese fragment still matches by substring.
 fn ascii_lower(text: &str) -> String {
-    text.chars().map(char::to_ascii_lowercase).collect()
+    text.to_ascii_lowercase()
 }
 
 #[cfg(test)]
