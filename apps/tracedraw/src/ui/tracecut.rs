@@ -244,13 +244,43 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             let a = crate::ui::tracecut_cut::settings(ui, app.units, st);
+            if st.tool == ToolId::Cost {
+                let old = app.settings.fc_materials.clone();
+                super::fc_materials::show(ui, &mut st.settings.cost, &mut app.settings.fc_materials);
+                if !old.same_prices(&app.settings.fc_materials) && !app.settings.try_save() {
+                    app.settings.fc_materials = old;
+                    app.status = tr("fc_print.storage");
+                }
+            }
             crate::ui::tracecut_nest::settings(ui, app.units, st);
             if st.tool == ToolId::Cost {
+                let current = st.worked.as_ref()
+                    .filter(|w| app.tracecut_current(w, st.tool, &st.settings))
+                    .and_then(|w| match &w.outcome {
+                        crate::tracecut::Outcome::Report(r) => r.customer_text.as_deref(),
+                        _ => None,
+                    });
+                let count = app.settings.fc_history.len();
+                let printable = super::fc_history::show(ui, &mut app.settings.fc_history, current);
+                if count != app.settings.fc_history.len() && !app.settings.try_save() {
+                    app.status = tr("fc_print.storage");
+                }
+                if let Some(text) = printable {
+                    super::fc_print::save(app, &text, false);
+                }
                 ui.push_id(("fc_ticket", app.engine.instance(), app.page), |ui| {
                     ui.collapsing(tr("fc_ticket.title"), |ui| {
                         if let Some(b) = app.tracecut_selection_box() {
                             let size = format!("{:.2} × {:.2} mm", b.width(), b.height());
-                            super::fc_ticket::show(ui, st.settings.cost.copies, &size);
+                            let before = app.settings.fc_next_order;
+                            let print = super::fc_ticket::show(ui, st.settings.cost.copies,
+                                &size, &mut app.settings.fc_next_order);
+                            if before != app.settings.fc_next_order && !app.settings.try_save() {
+                                app.status = tr("fc_print.storage");
+                            }
+                            if let Some(text) = print {
+                                super::fc_print::save(app, &text, true);
+                            }
                         } else {
                             ui.small(tr("tracecut.empty_hint"));
                         }
