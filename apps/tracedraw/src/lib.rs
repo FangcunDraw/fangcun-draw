@@ -268,6 +268,7 @@ mod palette;
 mod panel_width;
 mod palm;
 mod panel_density;
+pub mod panel_header;
 mod parallel_lines;
 mod pen;
 mod pen_look;

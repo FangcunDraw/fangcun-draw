@@ -221,7 +221,10 @@ fn collapsible_card(
     );
     let openness = state.openness(ui.ctx());
     let with_badge = badge.is_some();
-    let response = card()
+    let header = badge.as_ref().filter(|_| title_key == "conn.title").and_then(|badge| {
+        super::panel_header::connections(ui, id, state.is_open(), badge)
+    });
+    let draw_card = || card()
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -246,6 +249,7 @@ fn collapsible_card(
         })
         .response
         .interact(egui::Sense::click());
+    let (response, arrow) = header.unwrap_or_else(|| (draw_card(), false));
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         ui.painter().rect_stroke(
@@ -255,7 +259,7 @@ fn collapsible_card(
             egui::StrokeKind::Inside,
         );
     }
-    if response.clicked() {
+    if arrow || response.clicked() {
         state.toggle(ui);
     }
     let _ = state.show_body_unindented(ui, |ui| add_body(ui, openness >= 1.0));
