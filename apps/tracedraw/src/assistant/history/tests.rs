@@ -57,7 +57,7 @@ fn history_records_one_row_per_commit_and_follows_undo_redo() {
         names,
         [("assistant.history_plan", 2), ("assistant.move_section", 2)]
     );
-    assert!(recent(&app).all(|entry| entry.time.len() == 8));
+    assert!(recent(&app).all(|entry| entry.at > 0));
     let end = app.doc().clone();
     assert!(!undo(&mut app, first));
     assert!(undo(&mut app, last));

@@ -128,7 +128,7 @@ fn render_row(
                     .color(Tokens::text()),
             );
             if let Some(ms) = row.elapsed_ms() {
-                let elapsed = trf("conn.cap_elapsed", &[("ms", &ms.to_string())]);
+                let elapsed = crate::ui::time_text::duration_secs_text(ms as f64 / 1000.);
                 ui.label(RichText::new(elapsed).size(11.0).color(Tokens::text_dim()));
             }
         });
