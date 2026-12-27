@@ -115,6 +115,7 @@ impl App {
         }
         if let Some(job) = job {
             self.ai_image_mock(job);
+            self.usage_record_mock();
             self.ai_image_finish(self.ai_image.total.saturating_sub(remaining));
         }
         self.ai_image.busy()

@@ -1654,6 +1654,7 @@ impl App {
                 queue.jobs.push_back(job);
             } else {
                 self.ai_image_mock(job);
+                self.usage_record_mock();
             }
             return;
         }
@@ -1723,6 +1724,13 @@ impl App {
             }
         }
         self.ai_image.status = ImageStatus::Done(self.ai_image.made);
+    }
+
+    /// E136: the mock answered, so count it like any other answered
+    /// request, by how it ended.
+    fn usage_record_mock(&mut self) {
+        let ok = matches!(self.ai_image.status, ImageStatus::Done(_));
+        self.settings.connections.usage.record(ok);
     }
 
     /// The sample picture for `seed`, or records why none was made.
@@ -2313,6 +2321,9 @@ impl App {
             match got {
                 Some(result) => {
                     let p = self.ai_image.pending.remove(i);
+                    // E136: every answered request is counted locally, by
+                    // whether the service answered it successfully.
+                    self.settings.connections.usage.record(result.is_ok());
                     if matches!(p.job, Job::Models)
                         && p.model_scope
                             != self.ai_image_prefs().map(|prefs| (prefs.provider, prefs.endpoint()))

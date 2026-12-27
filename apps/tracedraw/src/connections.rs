@@ -173,6 +173,8 @@ pub fn key_ref_supported(key_ref: &str) -> bool {
 pub struct Connections {
     pub text: Connection,
     pub image: Connection,
+    /// E136: local usage counters (see [`Usage`]); never a bill.
+    pub usage: Usage,
 }
 
 impl Default for Connections {
@@ -191,6 +193,7 @@ impl Default for Connections {
                 images: true,
                 ..Connection::default()
             },
+            usage: Usage::default(),
         }
     }
 }
@@ -216,6 +219,40 @@ impl Connections {
             .into_iter()
             .filter_map(|c| self.channel(c).validate().err().map(|e| (c, e)))
             .collect()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// E136: local usage meter. A self-contained section so later merges of the
+// connection settings touch as little of this file as possible.
+// ---------------------------------------------------------------------------
+
+/// Local usage counters, saved with the connections on this device.
+/// `requests` counts the image-generation requests the panel sent and had
+/// answered; `ok` and `failed` how each one ended. This is a local
+/// statistic kept for orientation, never a bill.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Usage {
+    pub requests: u32,
+    pub ok: u32,
+    pub failed: u32,
+}
+
+impl Usage {
+    /// Count one answered request, by whether it succeeded.
+    pub fn record(&mut self, ok: bool) {
+        self.requests += 1;
+        if ok {
+            self.ok += 1;
+        } else {
+            self.failed += 1;
+        }
+    }
+
+    /// Back to zero; the next request starts a new count.
+    pub fn reset(&mut self) {
+        *self = Usage::default();
     }
 }
 
@@ -327,5 +364,34 @@ mod tests {
         assert!(c.resolve_key().is_none());
         c.key_ref = "credential:x".into();
         assert!(!key_ref_supported(&c.key_ref));
+    }
+
+    #[test]
+    fn usage_counts_each_answered_request_and_resets_to_zero() {
+        let mut usage = Usage::default();
+        usage.record(true);
+        usage.record(true);
+        usage.record(false);
+        assert_eq!((usage.requests, usage.ok, usage.failed), (3, 2, 1));
+        usage.record(false);
+        assert_eq!((usage.requests, usage.ok, usage.failed), (4, 2, 2));
+        usage.reset();
+        assert_eq!(usage, Usage::default());
+    }
+
+    #[test]
+    fn usage_is_saved_with_the_connections_and_defaults_when_absent() {
+        let mut conns = Connections::default();
+        conns.usage.record(true);
+        conns.usage.record(false);
+        conns.usage.record(false);
+
+        let json = serde_json::to_string(&conns).unwrap();
+        let back: Connections = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.usage, conns.usage);
+
+        // Settings written before E136 carry no usage at all.
+        let bare: Connections = serde_json::from_str(r#"{"text":{},"image":{}}"#).unwrap();
+        assert_eq!(bare.usage, Usage::default());
     }
 }
