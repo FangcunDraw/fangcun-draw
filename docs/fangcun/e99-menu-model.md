@@ -10,7 +10,7 @@
 
 为画布、图层、历史等面板的统一右键上下文菜单提供纯逻辑模型：菜单行（图标键、右对齐快捷键文本、分组分隔线、危险样式、禁用项及固定原因、子菜单箭头）、长菜单的有界滚动分段，以及键盘导航状态机（上、下、回车、Esc、左、右）。
 
-本模块不渲染、不注册界面、不新增 24 个语言包键、不改动任何已有菜单或 `ui/theme.rs` 等共享条目。调用方（画布、图层、历史面板）负责构建 `MenuModel`、绘制并接收按键，再把按键喂给 `MenuState`。选中或回车只返回菜单项的稳定 id，由调用方执行命令。界面接入、语言包键与截图留待后续 PR。本次 PR 保持 Draft，仅新增本纯逻辑模块、`lib.rs` 一行模块声明与本文档。
+画布和图层复用已有上下文菜单的动作、显示设置和快捷键导航。历史记录用 MenuModel 生成分组，点击只提交目标位置，由原历史面板完成跳转。
 
 ## 排序与危险项置末规则
 
@@ -146,28 +146,8 @@
 mod menu_model;
 ```
 
-后续 PR 的接入计划：
+画布、图层和历史面板共用菜单行、图标栏、快捷键、键盘焦点和长菜单滚动。危险项在同级操作的最后一组显示，使用当前主题的错误色。自定义顺序在各组内保持有效，隐藏命令和原有确认流程沿用原规则。窄窗口缩短标签，悬停时展示完整内容。历史面板支持回到所选步骤、撤销和重做，不新增删除历史记录的操作。
 
-- 画布、图层、历史面板各自用一个构建器把当前上下文转成 `Vec<MenuItem>`（画布：剪切、复制、粘贴、置于顶层、删除；图层：重命名、隐藏、锁定、删除；历史：撤销、重做、清空），用 `danger` 标注删除类操作。
-- 渲染层按 `groups()` 画行与分隔线，按 `separators()` 画分组线；`shortcut()` 右对齐显示；`disabled_reason()` 生成悬停提示；`is_submenu()` 画子菜单箭头；长菜单按 `scrolling(selected)` 的分段滚动，分段内含选中项时保证可见。
-- 键盘处理把按键喂给 `MenuState`：`open`、`move_up`、`move_down`、`move_right`（拿到子菜单 id 后打开对应子菜单模型）、`move_left`、`confirm`（拿到 id 后执行命令并 `close`）、`close`。
-- 24 个语言包键（菜单标签、禁用原因提示等）与截图在后续界面 PR 中补充；本次不新增语言包键、不渲染、不截图。
+## 验证与回退
 
-## 本地验证结果与未验证项
-
-本机没有 Rust 工具链（无 `cargo`、`rustfmt`、`clippy`、`rustc`），按任务约定未在本地编译、运行测试、运行 clippy 或截图，CI 为权威：
-
-- 已完成：逐行按编译器视角复核方法名、字段、类型与所有权；确认所有结构体字面量设置全部字段，无局部变量遮蔽同名辅助函数，借用处先绑定局部量避免 E0716，仅用 std 稳定接口；对照 `apps/tracedraw/src/ui/menus.rs` 的标签与快捷键视觉约定（快捷键形如 `Ctrl+Q`）但不复制无界字符串；确认非测试代码无 `unwrap` / `expect` / `panic!` / `todo!` / `unimplemented!`、无裸下标、无 `std::fs` / 时钟 / 网络 / 线程；模块内无长破折号；`git diff --check` 通过，改动仅 3 个文件。
-- 未验证：真实 `cargo test -p tracedraw --lib menu_model`、`cargo clippy --workspace --tests`、wasm32 编译与后续界面接入行为，需云端 CI 与集成 PR 验证。
-
-云端可运行：
-
-```sh
-cargo test -p tracedraw --lib menu_model
-cargo clippy --workspace --tests
-cargo build -p tracedraw
-```
-
-## 可回退方法
-
-本次改动仅新增一个纯逻辑模块、`lib.rs` 一行 `mod menu_model;` 与本文档，无数据迁移、无依赖或配置变化，模块自包含且未被其他模块引用。回退时删除 `apps/tracedraw/src/menu_model.rs`、删除 `lib.rs` 中的 `mod menu_model;` 一行并删除本文档即可，不影响任何已有菜单、界面或功能。
+用 `cargo test -p tracedraw --lib -- menu_model:: context_menu_order ui_pr337_shots` 检验模型、排序和窄窗。设置 `FANGCUN_SHOTS` 输出 100% 与 150% 两档模拟截图，使用离线示例。撤销接入提交即可恢复原菜单，不改变文档数据。

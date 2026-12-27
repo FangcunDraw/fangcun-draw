@@ -75,7 +75,7 @@ pub fn context_menu(app: &mut App, ui: &mut Ui, response: &Response) {
         &dynamic,
     )
     .show(|ui| {
-        ui.set_min_width(200.0);
+        ui.set_min_width(200.0_f32.min((ui.ctx().content_rect().width() - 12.0).max(1.0)));
         body(ui, |ui| menu_items(app, ui, &mut close))
     });
     if close || shown.is_none() {
@@ -419,6 +419,7 @@ pub(crate) fn text_edit_menu(app: &mut App, ui: &mut Ui, close: &mut bool) {
             }
         }
         "menu.edit.delete" => {
+            sep(ui);
             if ci(ui, close, "menu.edit.delete", "Delete", picked) {
                 app.text_delete_forward();
             }
@@ -1050,6 +1051,7 @@ fn object_menu_for(app: &mut App, ui: &mut Ui, close: &mut bool, source: Option<
             }
         }
         "menu.edit.delete" => {
+            sep(ui);
             if ci(ui, close, "menu.edit.delete", "Delete", true) {
                 app.delete_selection();
             }
@@ -1521,6 +1523,7 @@ pub(crate) fn node_menu(app: &mut App, ui: &mut Ui, close: &mut bool) {
             }
         }
         "context.node_delete" => {
+            sep(ui);
             // The chosen nodes go, the curve stays; with no node chosen the
             // selected object goes, as with the Delete key (#1982).
             if ci(
