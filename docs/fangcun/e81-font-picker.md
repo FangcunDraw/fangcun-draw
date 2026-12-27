@@ -3,7 +3,7 @@
 - 日期：2026-12-27
 - 基线：`origin/main` `0c1bd0f`
 - 分支：`feat/e81-font-picker`
-- 实现：`apps/tracedraw/src/font_picker.rs`（纯逻辑，不依赖界面、语言包、网络、时钟、线程或文件系统）
+- 模型在 `apps/tracedraw/src/font_picker.rs`，界面在 `apps/tracedraw/src/ui/font_list.rs` 和 `ui/font_list/picker.rs`。
 - 规格来源：Issue #298 与任务书
 
 ## 范围与边界
@@ -13,7 +13,7 @@
 `FontPicker`，再由它给出应当显示的列表；选中某个键后，由宿主自己把字体应用到
 文字上。
 
-本模块不读取系统字体，也不修改文字面板或文档。字体清单以 `FontFace` 的形式
+纯规则模块不读取系统字体，也不修改文档。字体清单以 `FontFace` 的形式
 由宿主提供。纯逻辑约束：不使用 `std::fs`、`std::env`、`std::process`、
 `SystemTime::now`、`Instant`、网络和线程，浏览器（wasm32）构建可直接编译；
 非测试代码没有 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，也没有
@@ -176,25 +176,20 @@ if let Some(first) = picker.faces().first() {
 
 ## 接入与验收
 
-接入文字面板时，宿主用自己的字体清单构建 `FontPicker`，把 `visible_rows(filter)`
-作为列表数据源，用 `search(query)` 驱动搜索框，用 `recent()`、`favourites()` 显示
-置顶区，用 `available(key)` 置灰不可用项，用 `preview_text()` 绘制预览行。选中
-`selected(key)` 后，由宿主把字体应用到文字，作为一次编辑、一步撤销。本模块不
-改动文字面板，也不接入界面或语言包；语言键与面板接线留待后续接入项。
+文字面板和属性面板的「字符」分区沿用同一个下拉框。点击字体框或箭头后输入中文或英文，按名称和字体元数据中的英文别名查找。完全匹配排在前缀和子串之前。关闭 EN 只隐藏英文副名，仍可搜索。展开已有筛选器可按字形、字重、文字系统等分类。在窄屏下，筛选器和列表在同一弹层中切换。
+
+「全部」按收藏、最近、其余字体去重排列。点星标会切换整个字体家族的收藏，复用字体管理器已有的 `favorites` 字形键。一个家族内已有部分收藏时，取消星标会移除这个家族已收藏的字形。最近使用的显示开关和条数沿用选项设置。没有新增持久化字段、接口或语言键。
+
+界面与纯模型共用名称匹配和 `FontPicker::grouped` 排序。界面直接使用宿主的完整目录引用，避免因模型单次目录和搜索上限而漏掉后面的字体。字体信息沿用现有缓存，按每批 24 个、每帧约 8 毫秒预算分批读取。列表使用 `show_rows` 虚拟滚动，只有可见行绘制字体预览。当前字体高亮，符号或无法预览的字体保留界面字体回退。
+
+上下键切换预览，Esc 取消，Enter 或点击确认。原有 `text_font_list` 结束临时预览后由字符面板调用 `apply_text_style` 更新选区，可一步撤销。无文字选区时仍询问是否修改新文字默认值。文档格式、缺字替代和嵌入字体策略不变。
 
 ```sh
-cargo test -p tracedraw --lib font_picker
+cargo test -p tracedraw --lib -- font_picker:: font_list:: --test-threads=1
 ```
 
-## CI 说明
-
-未在本机编译（本环境无 `cargo` / `rustfmt`）。提交后由 GitHub Actions 在固定
-工具链 1.97.0 上运行 `cargo test --workspace`、`cargo build -p tracedraw` 与
-`cargo clippy --workspace`（库 crate 以 `-D warnings` 运行），并覆盖 wasm32 构建。
-合并性检查以 `scripts/ci/check_merged_work.py` 为准。
+`picker_matches_both_names_and_keeps_the_full_catalogue` 检查中英文检索、收藏和最近去重以及 1,500 项离线目录的查找。`ui_pr396_shots` 在 180 与 320 点宽度下模拟点击星标和分组、键盘选择、查询替代字体与单步撤销。设置 `FANGCUN_SHOTS` 为输出目录可额外导出 100% 和 150% 软件渲染截图。实际结果记录在 PR 中。实机复核应覆盖输入法、长名称、缺字回退和高分屏。
 
 ## 回退
 
-回退时撤销本项的三个文件改动：删除 `apps/tracedraw/src/font_picker.rs`、从
-`apps/tracedraw/src/lib.rs` 移除 `mod font_picker;`、删除
-`docs/fangcun/e81-font-picker.md`；或直接回退本项的合并提交。
+回退本项合并提交即可。字体管理器收藏和最近使用保持已有设置格式，回退无需迁移文档。

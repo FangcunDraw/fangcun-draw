@@ -276,14 +276,14 @@ impl FontPicker {
     pub fn search(&self, query: &str) -> Vec<&FontFace> {
         let mut needle = String::with_capacity(query.len());
         for ch in query.chars().take(MAX_QUERY_CHARS) {
-            needle.push(ch.to_ascii_lowercase());
+            needle.extend(ch.to_lowercase());
         }
         let mut results: Vec<&FontFace> = Vec::new();
         for face in &self.faces {
             if results.len() >= MAX_RESULTS {
                 break;
             }
-            if name_matches(face.family(), &needle) {
+            if name_rank(face.family(), &needle).is_some() {
                 results.push(face);
             }
         }
@@ -408,56 +408,49 @@ impl FontPicker {
     /// catalogue, each key once. The other filters give just their own set, in
     /// the same per-set order.
     pub fn visible_rows(&self, filter: FontFilter) -> Vec<&FontFace> {
-        match filter {
-            FontFilter::All => self.all_rows(),
-            FontFilter::Recent => self.recent(),
-            FontFilter::Favourites => self.favourites(),
-            FontFilter::Available => self
-                .faces
-                .iter()
-                .filter(|face| face.available)
-                .collect(),
-        }
+        Self::grouped(
+            filter,
+            &self.faces.iter().collect::<Vec<_>>(),
+            &self.favourites(),
+            &self.recent(),
+            |face| face.available(),
+        )
     }
 
-    /// Favourites, then recent, then the rest of the catalogue, each key once.
-    fn all_rows(&self) -> Vec<&FontFace> {
-        let mut rows: Vec<&FontFace> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        for key in &self.favourites {
-            if let Some(face) = self.face_for(key) {
-                if seen.insert(key.clone()) {
-                    rows.push(face);
-                }
+    /// Share the ordering with a virtual list of borrowed family names. The
+    /// host can keep its own catalogue, including more than MAX_FONTS names,
+    /// without allocating a second copy of the installed font database.
+    pub(crate) fn grouped<T: Copy + Eq + std::hash::Hash>(
+        filter: FontFilter,
+        catalogue: &[T],
+        favourites: &[T],
+        recent: &[T],
+        available: impl Fn(T) -> bool,
+    ) -> Vec<T> {
+        match filter {
+            FontFilter::Recent => recent.to_vec(),
+            FontFilter::Favourites => favourites.to_vec(),
+            FontFilter::Available => catalogue.iter().copied().filter(|f| available(*f)).collect(),
+            FontFilter::All => {
+                let mut seen = HashSet::new();
+                favourites.iter().chain(recent).chain(catalogue).copied()
+                    .filter(|f| seen.insert(*f)).collect()
             }
         }
-        for key in &self.recent {
-            if let Some(face) = self.face_for(key) {
-                if seen.insert(key.clone()) {
-                    rows.push(face);
-                }
-            }
-        }
-        for face in &self.faces {
-            if seen.insert(face.key()) {
-                rows.push(face);
-            }
-        }
-        rows
     }
 }
 
-/// Whether `family` holds `needle`, ASCII case-insensitively and as a Chinese
-/// substring. An empty needle matches every family.
-fn name_matches(family: &str, needle: &str) -> bool {
-    if needle.is_empty() {
-        return true;
+/// Exact names first, then prefixes and substrings. Both the list and the
+/// model lower-case the query once and compare it to names in any script.
+pub(crate) fn name_rank(family: &str, needle: &str) -> Option<u8> {
+    let name = family.to_lowercase();
+    if name == needle {
+        Some(0)
+    } else if name.starts_with(needle) {
+        Some(1)
+    } else {
+        name.contains(needle).then_some(2)
     }
-    let mut lowered = String::with_capacity(family.len());
-    for ch in family.chars() {
-        lowered.push(ch.to_ascii_lowercase());
-    }
-    lowered.contains(needle)
 }
 
 /// Whether `sample` is a valid preview: not empty, at most

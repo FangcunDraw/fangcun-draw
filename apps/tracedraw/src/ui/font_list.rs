@@ -5,7 +5,10 @@
 //! preview of the family under the pointer. See docs/behavior/text.md,
 //! "Font list".
 
+mod picker;
+
 use crate::app::App;
+use crate::font_picker::FontFilter as Group;
 use crate::i18n::{tr, trf};
 use crate::theme::Tokens;
 use crate::ui::tips::RichTip;
@@ -178,24 +181,7 @@ impl FontPreviews {
         if filter.is_empty() {
             return (families.to_vec(), true);
         }
-        let missing: Vec<String> = families
-            .iter()
-            .filter(|f| !self.infos.contains_key(f.as_str()))
-            .cloned()
-            .collect();
-        let start = web_time::Instant::now();
-        let mut read = 0;
-        for chunk in missing.chunks(FILTER_CHUNK) {
-            let infos = tracedraw_text::fonts().family_infos(chunk);
-            for (f, info) in chunk.iter().zip(infos) {
-                self.infos.insert(f.clone(), info);
-            }
-            read += chunk.len();
-            if start.elapsed() >= FILTER_BUDGET {
-                break;
-            }
-        }
-        let complete = read == missing.len();
+        let complete = self.warm(families.iter());
         let shown = families
             .iter()
             .filter(|f| {
@@ -206,6 +192,25 @@ impl FontPreviews {
             .cloned()
             .collect();
         (shown, complete)
+    }
+
+    /// Load metadata for aliases and filters on the same frame budget.
+    fn warm<'a>(&mut self, families: impl Iterator<Item = &'a String>) -> bool {
+        let missing: Vec<_> = families
+            .filter(|f| !self.infos.contains_key(f.as_str()))
+            .collect();
+        let start = web_time::Instant::now();
+        let mut read = 0;
+        for chunk in missing.chunks(FILTER_CHUNK) {
+            let names: Vec<_> = chunk.iter().copied().cloned().collect();
+            let infos = tracedraw_text::fonts().family_infos(&names);
+            self.infos.extend(names.into_iter().zip(infos));
+            read += chunk.len();
+            if start.elapsed() >= FILTER_BUDGET {
+                break;
+            }
+        }
+        read == missing.len()
     }
 
     /// `text` in `family` at `em_px` pixels to the em, as a texture (cached);
@@ -377,6 +382,15 @@ fn listed_families(app: &App, show: Show, needed: bool) -> Vec<String> {
 /// holding the typed letters, ignoring case: the name itself first, then
 /// names starting with them, then the rest, each alphabetically.
 pub fn matching(families: &[String], typed: Option<&str>, current: &str) -> Vec<String> {
+    matching_names(families, typed, current, |_| None)
+}
+
+fn matching_names<'a>(
+    families: &[String],
+    typed: Option<&str>,
+    current: &str,
+    alias: impl Fn(&str) -> Option<&'a str>,
+) -> Vec<String> {
     let typed = typed.map(str::trim).unwrap_or("");
     if typed.is_empty() || typed == current {
         return families.to_vec();
@@ -386,13 +400,12 @@ pub fn matching(families: &[String], typed: Option<&str>, current: &str) -> Vec<
     let mut starts = Vec::new();
     let mut inside = Vec::new();
     for f in families {
-        let l = f.to_lowercase();
-        if l == t {
-            exact.push(f.clone());
-        } else if l.starts_with(&t) {
-            starts.push(f.clone());
-        } else if l.contains(&t) {
-            inside.push(f.clone());
+        let rank = |name: &str| crate::font_picker::name_rank(name, &t);
+        match rank(f).into_iter().chain(alias(f).and_then(rank)).min() {
+            Some(0) => exact.push(f.clone()),
+            Some(1) => starts.push(f.clone()),
+            Some(_) => inside.push(f.clone()),
+            None => {}
         }
     }
     exact.extend(starts);
@@ -439,6 +452,10 @@ struct ListState {
     /// Bring the highlighted row into view.
     scroll: bool,
     show: Show,
+    /// The character panel's quick filters share the Font Manager's stars.
+    group: Option<Group>,
+    /// Keep the same family or face through reordering and alias loading.
+    pending_row: Option<Row>,
     /// The family (and style) last under the pointer.
     hovered: Option<(String, (bool, bool))>,
     /// The keys or typing moved the highlight since the pointer last
@@ -523,6 +540,25 @@ fn font_list_with(
     // The filter's choices show as they were left, in every font list
     // and the next time TraceDraw starts (#867).
     st.filter_open = app.settings.font_filter_open;
+    // Both the Text and Properties character panels use <salt>_text_font.
+    if id_salt.ends_with("_text_font") {
+        if !app.settings.show_recent_fonts && st.group == Some(Group::Recent) {
+            st.group = Some(Group::All);
+        }
+        st.group.get_or_insert(Group::All);
+        if !st.filter.collections.is_empty() {
+            let saved = &app.settings.font_manager.favorites;
+            let group = tr("font_manager.favorites");
+            for (name, keys) in &mut st.filter.collections {
+                if *name == group && keys != saved {
+                    keys.clone_from(saved);
+                }
+            }
+        }
+    }
+    let room = (ctx.content_rect().width() - 24.0).max(100.0);
+    let list_w = (POPUP_W + grow(app).x).min(room);
+    let compact = st.filter_open && list_w + FILTER_W + 16.0 > room;
     app.font_previews.refresh();
     let mut pick: Option<FontPick> = None;
     // The family was taken with Enter (the field then lets the keyboard
@@ -536,7 +572,12 @@ fn font_list_with(
     // its own Down, Up, Home and End would move the cursor and drop the
     // selection of the name, so that typing added to it (#1839). Home and
     // End go to the ends of the list unless a name is being typed.
-    let list_keys = (egui::Popup::is_id_open(&ctx, popup_id)
+    // Never confirm a font behind the compact filter sheet or accept the
+    // Enter key that confirms Chinese input as a second, document edit.
+    let composing = st.group.is_some() && ctx.input(|i| {
+        i.events.iter().any(|e| matches!(e, egui::Event::Ime(_)))
+    });
+    let list_keys = (!compact && !composing && egui::Popup::is_id_open(&ctx, popup_id)
         && (ctx.memory(|m| m.has_focus(field_id)) || !ctx.text_edit_focused()))
     .then(|| {
         let ends = st.typed.is_none();
@@ -640,6 +681,7 @@ fn font_list_with(
     }
     if field.changed() {
         st.typed = Some(text.clone());
+        st.pending_row = None;
         st.highlight = Some(0);
         st.scroll = true;
         st.keyed = true;
@@ -689,11 +731,16 @@ fn font_list_with(
         let (shown, complete) = app.font_previews.filtered(&all, &st.filter);
         all = shown;
         st.reading = !complete;
-        if st.reading {
-            ctx.request_repaint();
-        }
     }
-    let families = matching(&all, st.typed.as_deref(), current);
+    let open = egui::Popup::is_id_open(&ctx, popup_id);
+    let families = if let Some(group) = st.group.filter(|_| open) {
+        picker::families(app, &mut st, group, all, current)
+    } else {
+        matching(&all, st.typed.as_deref(), current)
+    };
+    if st.reading {
+        ctx.request_repaint();
+    }
     let mut rows: Vec<Row> = Vec::with_capacity(families.len());
     for f in &families {
         rows.push(Row::Family(f.clone()));
@@ -727,9 +774,23 @@ fn font_list_with(
             });
     }
 
+    if st.group.is_some() && open {
+        if let Some(previous) = st.pending_row.take() {
+            if st.highlight.and_then(|i| rows.get(i)) != Some(&previous) {
+                st.highlight = rows.iter().position(|row| *row == previous);
+                st.scroll |= st.highlight.is_some();
+            }
+        }
+        if st.highlight.is_none_or(|i| i >= rows.len()) {
+            // Enter on an absent family must not replace the document's
+            // font. Only a search or an explicit move chooses a new row.
+            let searching = typing && st.typed.as_deref().is_some_and(|s| !s.trim().is_empty());
+            st.highlight = (searching && !rows.is_empty()).then_some(0);
+        }
+    }
+
     // The wheel over the closed list: the family after (down) or before
     // (up) the current one, as the list orders them (#665).
-    let open = egui::Popup::is_id_open(&ctx, popup_id);
     let mut stepped = false;
     if wheel && !open && ui.rect_contains_pointer(anchor) {
         let step = ui.input(|i| {
@@ -782,7 +843,7 @@ fn font_list_with(
     }
     // Keys while the field has the focus, or while the list is open and
     // no other field has it (a filter box of the list was clicked).
-    if open && (field.has_focus() || !ctx.text_edit_focused()) {
+    if open && !compact && !composing && (field.has_focus() || !ctx.text_edit_focused()) {
         if !field.has_focus() {
             ctx.memory_mut(|m| m.request_focus(field_id));
         }
@@ -824,7 +885,7 @@ fn font_list_with(
             st.typed = None;
             field.surrender_focus();
         }
-    } else if field.lost_focus() && ctx.input(|i| i.key_pressed(Key::Enter)) {
+    } else if !compact && !composing && field.lost_focus() && ctx.input(|i| i.key_pressed(Key::Enter)) {
         pick = st.highlight.and_then(|h| rows.get(h)).map(row_pick);
         by_enter = pick.is_some();
     }
@@ -836,16 +897,30 @@ fn font_list_with(
     } else {
         None
     };
-    let list_w = POPUP_W + grow(app).x;
+    st.pending_row = if st.group.is_some() && open {
+        st.highlight.and_then(|i| rows.get(i).cloned())
+    } else {
+        None
+    };
     let shown = egui::Popup::new(popup_id, ctx.clone(), anchor, ui.layer_id())
         .open_memory(None)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .width(if st.filter_open {
+        .width(if st.filter_open && !compact {
             list_w + FILTER_W + 8.0
         } else {
             list_w
         })
         .show(|ui| {
+            // A narrow screen switches between filters and families instead
+            // of pushing either side off screen.
+            if compact {
+                ui.set_width(list_w);
+                filter_button(ui, &mut st);
+                let folders = app.font_previews.folders().to_vec();
+                let lib = collections_of(&app.settings.font_manager);
+                filter_panel(ui, &mut st, &folders, &lib);
+                return;
+            }
             ui.horizontal_top(|ui| {
                 let list = ui.vertical(|ui| {
                     ui.set_width(list_w);
@@ -863,7 +938,7 @@ fn font_list_with(
                 });
                 st.list_height = list.response.rect.height();
                 // The filter's choices beside the list (#867).
-                if st.filter_open {
+                if st.filter_open && list_w + FILTER_W + 16.0 <= room {
                     ui.separator();
                     ui.vertical(|ui| {
                         ui.set_width(FILTER_W);
@@ -878,12 +953,14 @@ fn font_list_with(
         st.typed = None;
         st.rest = None;
         st.hovered = None;
+        st.pending_row = None;
+        st.keyed = false;
     }
     if hovered_now.is_some() {
         st.hovered = hovered_now;
         st.keyed = false;
     }
-    let live = if shown.is_none() {
+    let live = if shown.is_none() || compact {
         None
     } else if st.keyed {
         st.highlight.and_then(|h| rows.get(h)).map(row_pick)
@@ -899,6 +976,7 @@ fn font_list_with(
         egui::Popup::close_id(&ctx, popup_id);
         st.typed = None;
         st.expanded = None;
+        st.pending_row = None;
         if by_enter {
             field.surrender_focus();
         } else {
@@ -1030,7 +1108,7 @@ fn list_body(
 ) {
     let ctx = ui.ctx().clone();
     ui.spacing_mut().item_spacing.y = 2.0;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(
             egui::RichText::new(trf(
                 "font_list.count",
@@ -1039,7 +1117,7 @@ fn list_body(
             .color(Tokens::text_dim())
             .size(11.5),
         );
-        if st.reading {
+        if st.reading && ui.available_width() > 200.0 {
             ui.label(
                 egui::RichText::new(tr("font_list.reading"))
                     .color(Tokens::text_dim())
@@ -1051,6 +1129,9 @@ fn list_body(
             english_button(ui, st, &mut app.settings.font_english_names);
         });
     });
+    if let Some(group) = st.group {
+        picker::groups(ui, st, group, app.settings.show_recent_fonts);
+    }
     let sample = app
         .settings
         .font_sample_px
@@ -1064,7 +1145,7 @@ fn list_body(
         .recent_fonts
         .iter()
         .filter(|f| app.font_families.contains(f))
-        .take(if app.settings.show_recent_fonts {
+        .take(if st.group.is_none() && app.settings.show_recent_fonts {
             app.settings.recent_font_count.clamp(1, RECENT_MAX)
         } else {
             0
@@ -1548,6 +1629,7 @@ fn filter_panel(
         });
     if (st.filter.clone(), st.show) != before {
         st.highlight = None;
+        st.pending_row = None;
         st.scroll = true;
     }
 }
@@ -1617,6 +1699,15 @@ fn draw_row(
     }
     // The styles, for a family with more than one.
     let mut right = rect.right() - 4.0;
+    let mut over_star = false;
+    if st.group.is_some() && matches!(row, Row::Family(_)) {
+        if let Some(info) = info.as_ref().filter(|i| !i.face_keys.is_empty()) {
+            let star = Rect::from_min_size(egui::pos2(left, rect.center().y - 10.0), Vec2::splat(20.0));
+            over_star = picker::star(app, ui, star, family, info);
+            out.hovered &= !over_star;
+            left = star.right() + 4.0;
+        }
+    }
     let faces = info.as_ref().map_or(0, |i| i.faces.len());
     if matches!(row, Row::Family(_)) && faces > 1 {
         let arrow = Rect::from_min_max(
@@ -1653,7 +1744,7 @@ fn draw_row(
         }
         right = arrow.left() - 2.0;
     }
-    if resp.clicked() && !out.toggled {
+    if resp.clicked() && !out.toggled && !over_star {
         out.clicked = true;
     }
     // "Embedded" at the end of a family that came with the drawing.
