@@ -25,6 +25,10 @@ pub(super) fn save(app: &mut App, text: &str, ticket: bool) {
     );
 }
 
+pub(super) fn delivery(app: &mut App, text: &str) {
+    sheet(app, text, "fc_ship.sign", "delivery-slip.html");
+}
+
 pub(super) fn statement(app: &mut App, text: &str) {
     sheet(app, text, "fc_print.accept", "customer-statement.html");
 }

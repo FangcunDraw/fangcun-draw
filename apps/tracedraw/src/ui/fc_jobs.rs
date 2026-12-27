@@ -8,6 +8,12 @@ struct Job {
     text: String,
     stage: u8,
     #[serde(default)]
+    due: String,
+    #[serde(default)]
+    copies: Option<u32>,
+    #[serde(default)]
+    dispatch: super::fc_dispatch::Dispatch,
+    #[serde(default)]
     account: super::fc_account::Account,
 }
 
@@ -19,6 +25,10 @@ pub(crate) struct Register {
     query: String,
     #[serde(skip)]
     balance: u8,
+    #[serde(skip)]
+    deadline: u8,
+    #[serde(skip)]
+    unchecked: bool,
     #[serde(skip)]
     filter: Option<u8>,
     #[serde(skip)]
@@ -33,7 +43,14 @@ impl Register {
     }
 }
 
-pub(super) fn record(app: &mut App, ui: &mut egui::Ui, number: &str, text: &str) {
+pub(super) fn record(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    number: &str,
+    text: &str,
+    due: &str,
+    copies: u32,
+) {
     let number = number.trim();
     let book = &app.settings.fc_jobs;
     if book.contains(number) {
@@ -52,11 +69,16 @@ pub(super) fn record(app: &mut App, ui: &mut egui::Ui, number: &str, text: &str)
             number: number.to_owned(),
             text: text.to_owned(),
             stage: 0,
+            due: due.to_owned(),
+            copies: Some(copies),
+            dispatch: Default::default(),
             account: Default::default(),
         });
         book.query.clear();
         book.filter = None;
         book.balance = 0;
+        book.deadline = 0;
+        book.unchecked = false;
         if !app.settings.try_save() {
             app.settings.fc_jobs.jobs.pop();
             app.status = tr("fc_print.storage");
@@ -77,6 +99,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         tr("fc_jobs.ready"),
         tr("fc_jobs.done"),
     ];
+    let mut delivery = None;
+    let mut due_change = None;
+    let mut dispatch_change = None;
     let mut account_change = None;
     let mut update = None;
     let mut print = None;
@@ -96,6 +121,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                     ui.selectable_value(&mut book.filter, Some(i as u8), format!("{label} {n}"));
                 }
             });
+            let today = jiff::Zoned::now().date();
+            let state = |job: &Job| super::fc_deadline::classify(&job.due, job.stage, today);
+            super::fc_deadline::filter(ui, &mut book.deadline, book.jobs.iter().map(state));
+            ui.checkbox(&mut book.unchecked, tr("fc_ship.unchecked"));
             let filters = [
                 tr("fc_pay.all"),
                 tr("fc_pay.open"),
@@ -116,6 +145,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 .rev()
                 .filter(|(_, job)| {
                     book.filter.is_none_or(|s| s == job.stage)
+                        && (book.deadline == 0 || state(job) == book.deadline)
+                        && (!book.unchecked || (job.stage != 3 && !job.dispatch.ready()))
                         && match book.balance {
                             1 => job.account.due().is_some_and(|n| n > 0),
                             2 => job.account.due() == Some(0),
@@ -187,10 +218,51 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                     .map(String::as_str)
                     .unwrap_or("?");
                 ui.push_id(&job.number, |ui| {
-                    egui::CollapsingHeader::new(format!("{} · {label}", job.number))
+                    let deadline = super::fc_deadline::label(state(job));
+                    let mut heading = format!("{} · {label}", job.number);
+                    if !deadline.is_empty() {
+                        heading.push_str(&format!(" · {deadline}"));
+                    }
+                    if job.dispatch.ready() {
+                        heading.push_str(&format!(" · {}", tr("fc_ship.checked")));
+                    }
+                    egui::CollapsingHeader::new(heading)
                         .id_salt("job")
                         .show(ui, |ui| {
                             ui.label(job.text.as_str());
+                            if job.stage != 3 {
+                                if let Some(date) = super::fc_deadline::edit(ui, &job.due, today) {
+                                    due_change = Some((index, date));
+                                }
+                            }
+                            let mut dispatch = job.dispatch.clone();
+                            if super::fc_dispatch::show(ui, &mut dispatch) {
+                                dispatch_change = Some((index, dispatch));
+                            }
+                            if job.stage == 2 && !job.dispatch.ready() {
+                                ui.small(tr("fc_ship.warning"));
+                            }
+                            ui.horizontal_wrapped(|ui| {
+                                let copy = ui
+                                    .add(Ib::with_text("menu.edit.copy", tr("fc_ship.copy")))
+                                    .clicked();
+                                let export = ui
+                                    .add(Ib::with_text("menu.file.print", tr("fc_ship.print")))
+                                    .clicked();
+                                if copy || export {
+                                    let slip = job.dispatch.slip(
+                                        &job.number,
+                                        &job.account.customer,
+                                        job.copies,
+                                    );
+                                    if copy {
+                                        ui.ctx().copy_text(slip.clone());
+                                    }
+                                    if export {
+                                        delivery = Some(slip);
+                                    }
+                                }
+                            });
                             let mut account = job.account.clone();
                             if super::fc_receipt::show(ui, &mut account) {
                                 account_change = Some((index, account));
@@ -251,7 +323,24 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 });
             }
         });
-    if let Some((index, account)) = account_change {
+    if let Some((index, date)) = due_change {
+        let old = std::mem::replace(&mut book.jobs[index].due, date);
+        if !app.settings.try_save() {
+            app.settings.fc_jobs.jobs[index].due = old;
+            app.status = tr("fc_print.storage");
+        } else {
+            app.status = tr("fc_due.saved");
+        }
+    } else if let Some((index, dispatch)) = dispatch_change {
+        book.pending = None;
+        let old = std::mem::replace(&mut book.jobs[index].dispatch, dispatch);
+        if !app.settings.try_save() {
+            app.settings.fc_jobs.jobs[index].dispatch = old;
+            app.status = tr("fc_print.storage");
+        } else {
+            app.status = tr("fc_ship.saved");
+        }
+    } else if let Some((index, account)) = account_change {
         book.pending = None;
         let old = std::mem::replace(&mut book.jobs[index].account, account);
         if !app.settings.try_save() {
@@ -277,6 +366,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     if let Some((title, items)) = handover {
         super::fc_print::handover(app, &title, &items);
+    }
+    if let Some(text) = delivery {
+        super::fc_print::delivery(app, &text);
     }
     if let Some(text) = statement {
         super::fc_print::statement(app, &text);
