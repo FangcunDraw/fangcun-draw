@@ -1109,6 +1109,25 @@ fn report_box(ui: &mut Ui, size: Vec2, r: &crate::tracecut_nest::Report) {
                         .wrap(),
                     );
                 }
+                if let Some(text) = &r.customer_text {
+                    ui.add_space(6.0);
+                    let copy = crate::ui::btn_icons::Ib::with_text(
+                        "menu.edit.copy",
+                        tr("tracecut.quote_copy"),
+                    );
+                    let response = ui.add(copy);
+                    let ui_quote_time = ui.input(|i| i.time);
+                    let feedback = response.id.with(text);
+                    if response.clicked() {
+                        ui.ctx().copy_text(text.clone());
+                        ui.data_mut(|d| d.insert_temp(feedback, ui_quote_time));
+                    }
+                    let sent = ui.data(|d| d.get_temp::<f64>(feedback));
+                    if sent.is_some_and(|t| ui_quote_time - t < 2.0) {
+                        ui.small(tr("tracecut.quote_sent"));
+                        ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
+                    }
+                }
             });
     });
 }
