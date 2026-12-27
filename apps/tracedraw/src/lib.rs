@@ -172,6 +172,7 @@ mod frame_gen;
 mod frame_type;
 mod fx;
 mod gather_pages;
+mod generation_controls;
 mod github;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu;
