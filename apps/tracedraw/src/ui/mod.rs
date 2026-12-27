@@ -1133,13 +1133,32 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Reserve the tab strips and default palette that have yet to be drawn.
+/// Reserve the tab strips and palettes that have yet to be drawn.
 /// The edge and inner columns on either side share one canvas allowance.
 fn column_room(app: &App, ui: &Ui, after: Option<crate::app::DockerPlace>) -> egui::Rect {
     use crate::app::DockerPlace;
+    use crate::settings::BarSlot;
     use bars::{Dock, PaletteSpot};
     let mut room = ui.available_rect_before_wrap();
     let (palette, spot) = app.settings.bars.palette_place();
+    // Keep in step with palette_bars::docked. The toolbox comes before
+    // AfterToolbox, while the dockers already exclude those bars.
+    for (k, bar) in app.settings.palette_bars.iter().take(app.extra_palettes.len()).enumerate() {
+        if !matches!(bar.dock, Dock::Left | Dock::Right) || bar.among_toolbars() {
+            continue;
+        }
+        let slot = bar.slot_or_default();
+        if matches!(slot, BarSlot::Inner | BarSlot::Drawing)
+            || (slot == BarSlot::AfterToolbox && after.is_none())
+        {
+            let width = palette::thickness(app, palette::Row::Extra(k));
+            if bar.dock == Dock::Left {
+                room.min.x += width;
+            } else {
+                room.max.x -= width;
+            }
+        }
+    }
     let mut pending = after.is_none();
     for edge in [DockerPlace::Right, DockerPlace::Left] {
         let left = dockers::strip_at_left(edge);
@@ -2476,6 +2495,39 @@ mod tests {
                 assert!(rect.width() >= 180.0);
             }
         }
+    }
+
+    #[test]
+    fn panel_widths_reserve_extra_palette_columns_only_until_drawn() {
+        use crate::app::DockerPlace;
+        use crate::settings::{BarSlot, DOCUMENT_PALETTE};
+        use crate::ui::bars::Dock;
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.settings.palette.show_palette = false;
+        app.open_palette_bar(DOCUMENT_PALETTE);
+        let k = app.extra_palettes.iter().position(|row| row.document).unwrap();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            for (dock, slot) in [
+                (Dock::Left, BarSlot::Inner),
+                (Dock::Right, BarSlot::Drawing),
+                (Dock::Right, BarSlot::AfterToolbox),
+            ] {
+                app.settings.palette_bars[k].dock = dock;
+                app.settings.palette_bars[k].slot = Some(BarSlot::Outer);
+                let toolbox = super::column_room(&app, ui, None);
+                let column = super::column_room(&app, ui, Some(DockerPlace::Right));
+                app.settings.palette_bars[k].slot = Some(slot);
+                let width = crate::ui::palette::thickness(&app, crate::ui::palette::Row::Extra(k));
+                assert!(width > 0.);
+                assert_eq!(super::column_room(&app, ui, None).width(), toolbox.width() - width);
+                let remaining = if slot == BarSlot::AfterToolbox { 0. } else { width };
+                assert_eq!(
+                    super::column_room(&app, ui, Some(DockerPlace::Right)).width(),
+                    column.width() - remaining,
+                );
+            }
+        });
     }
 
     #[test]
