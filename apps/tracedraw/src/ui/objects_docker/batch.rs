@@ -659,6 +659,7 @@ mod tests {
         let ctx = crate::theme::ui_context();
         let frame = |app: &mut App, query: &str, events| {
             let id = selection_id(app).with(Delete.key());
+            let mut delete = None;
             let mut out = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -673,10 +674,13 @@ mod tests {
                         d.insert_temp(egui::Id::new(super::super::LAYER_FILTER), query.to_owned())
                     });
                     super::super::objects_docker(app, ui);
+                    // end_pass swaps the widget tables. Inspect this frame's
+                    // button before a reused id can read the previous frame.
+                    delete = ui.ctx().viewport(|v| v.this_pass.widgets.get(id).copied());
                 },
             );
             out.textures_delta.clear();
-            ctx.read_response(id).expect("batch delete")
+            delete.expect("batch delete in the current frame")
         };
         let steps = app.engine.undo_len();
         assert!(frame(&mut app, "", vec![]).sense.senses_click());
