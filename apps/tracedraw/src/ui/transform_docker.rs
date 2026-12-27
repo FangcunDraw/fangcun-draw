@@ -145,8 +145,9 @@ fn iso_faces(app: &mut App, ui: &mut Ui) {
         .rich_tip(tr("docker.iso_faces_tip"));
     let has = !app.selection.is_empty();
     ui.add_enabled_ui(has, |ui| {
-        egui::Grid::new("iso_faces")
-            .num_columns(3)
+        let columns = if ui.available_width() < 218.0 { 2 } else { 3 };
+        egui::Grid::new(("iso_faces", columns))
+            .num_columns(columns)
             .spacing([4.0, 4.0])
             .show(ui, |ui| {
                 for (i, face) in IsoFace::ALL.into_iter().enumerate() {
@@ -157,7 +158,7 @@ fn iso_faces(app: &mut App, ui: &mut Ui) {
                     {
                         app.set_iso_face(Some(face));
                     }
-                    if i % 3 == 2 {
+                    if (i + 1) % columns == 0 {
                         ui.end_row();
                     }
                 }
@@ -439,6 +440,28 @@ fn target_bounds(app: &App) -> Option<PageRect> {
     })
 }
 
+/// Position shortcuts act immediately on the originals, regardless of
+/// the offset and copy count left in the form. Use the same centre as
+/// the menu, and the same ruler origin as an absolute Apply.
+fn position_shortcut(app: &mut App, center: bool) {
+    let Some(b) = target_bounds(app) else { return };
+    if center && !app.selection.is_empty() {
+        app.align_with(crate::ops::Align::CenterPage, crate::ops2::AlignTo::PageCenter);
+    } else {
+        let delta = if center {
+            app.page_rect().center() - b.center()
+        } else {
+            app.ruler_origin() - origin_point(b, app.transform.anchor)
+        };
+        if delta.hypot() > 1e-9 {
+            app.nudge(delta);
+        }
+    }
+    app.transform.typed_position();
+    app.transform.position = [0.0; 2];
+    app.transform.resync();
+}
+
 /// Apply the docker's page to the selection (see the module notes), or
 /// with no objects selected to the selected guidelines.
 pub fn apply(app: &mut App) {
@@ -563,6 +586,7 @@ fn length(ui: &mut Ui, id: &str, units: Units, decimals: usize, mm: &mut f64) ->
     let v = *mm / unit;
     let got = spin_with_unit(ui, id, v, decimals.min(3), step, units.short());
     match got {
+        Some(n) if n <= 0.0 && matches!(id, "tf_w" | "tf_h" | "tf_measure" | "tf_measure_to") => false,
         Some(n) if (n * unit).is_finite() && (n * unit - *mm).abs() > 1e-12 => {
             *mm = n * unit;
             true
@@ -596,6 +620,8 @@ fn field_tip(id: &str) -> String {
         "tf_sy" => keyed("toolbar.scale_y"),
         "tf_w" => pair("toolbar.object_width", "docker.tf_width_desc"),
         "tf_h" => pair("toolbar.object_height", "docker.tf_height_desc"),
+        "tf_measure" => pair("docker.measure", "docker.measure_tip"),
+        "tf_measure_to" => pair("docker.measure_to", "docker.measure_tip"),
         "tf_kx" => pair("docker.tf_skew_x", "docker.tf_skew_desc"),
         _ => pair("docker.tf_skew_y", "docker.tf_skew_desc"),
     }
@@ -613,10 +639,15 @@ fn spin_with_unit(
     let font = egui::TextStyle::Body.resolve(ui.style());
     let ink = ui.visuals().text_color();
     let unit_width = ui.painter().layout_no_wrap(unit.to_owned(), font.clone(), ink).size().x;
-    let (cell, _) = ui.allocate_exact_size(Vec2::new(FIELD_W + 6.0 + unit_width, 22.0), Sense::hover());
-    let rect = Rect::from_min_size(cell.min, Vec2::new(FIELD_W, 22.0));
-    let got =
-        crate::ui::chrome::spin_field(ui, id, rect, value, decimals, "", step, -1.0e6..=1.0e6);
+    // Reserve the same room for the label and unit on every row. The
+    // spin field's internal put must not consume a third grid cell.
+    let width = (ui.max_rect().width() - 98.0).clamp(60.0, FIELD_W);
+    let (cell, _) = ui.allocate_exact_size(Vec2::new(width + 6.0 + unit_width, 22.0), Sense::hover());
+    let rect = Rect::from_min_size(cell.min, Vec2::new(width, 22.0));
+    let mut field = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let got = crate::ui::chrome::spin_field(
+        &mut field, id, rect, value, decimals, "", step, -1.0e6..=1.0e6,
+    );
     crate::ui::tips::cover(ui, cell, egui::Id::new((id, "tip")), field_tip(id));
     ui.painter().text(
         egui::pos2(rect.right() + 6.0, rect.center().y),
@@ -759,6 +790,41 @@ fn label(ui: &mut Ui, key: &str) {
     ui.label(tr(key));
 }
 
+/// The picture shows the current state, as on the property bar.
+fn ratio_lock(ui: &mut Ui, locked: &mut bool, description: &str) -> bool {
+    let icon = if *locked { "guides.lock" } else { "guides.unlock" };
+    let button = crate::ui::btn_icons::Ib::with_text(icon, tr("docker.proportional"));
+    let response = ui
+        .add(button.selected(*locked))
+        .rich_tip(crate::ui::tips::pair("docker.proportional", description));
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new("tf_ratio_lock"), response.rect));
+    if response.clicked() {
+        *locked = !*locked;
+        return true;
+    }
+    false
+}
+
+/// Keep even the extra-large toolbar setting on one line in a narrow docker.
+fn tab_button(ui: &mut Ui, pic: Pic, tip: &str, selected: bool, side: f32) -> bool {
+    if side >= Tokens::prop_button() {
+        return pic_button(ui, pic, tip, true, selected).clicked();
+    }
+    use crate::ui::propbar;
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
+    propbar::frame(ui, rect, response.hovered(), selected);
+    let icon = Tokens::prop_icon().min(side - 2.0);
+    propbar::draw_pic(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), Vec2::splat(icon)),
+        pic,
+        propbar::icon_color(true),
+    );
+    propbar::bar_command_asked(&propbar::pic_command(pic), tip, true)
+        | response.rich_tip(tip).clicked()
+}
+
 /// Draw the docker.
 pub fn transformations(app: &mut App, ui: &mut Ui) {
     let bounds = target_bounds(app);
@@ -771,9 +837,10 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
     let has = bounds.is_some();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
+        let side = ((ui.available_width() + 2.0) / TABS.len() as f32 - 2.0).floor().max(8.0);
         for tab in TABS {
             let (pic, key, _) = tab_info(tab);
-            if pic_button(ui, pic, &tr(key), true, app.transform.tab == tab).clicked() {
+            if tab_button(ui, pic, &tr(key), app.transform.tab == tab, side) {
                 app.transform.tab = tab;
             }
         }
@@ -815,8 +882,10 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
     let mut reset_pivot = false;
     {
         {
-            egui::Grid::new("transform_fields")
+            egui::Grid::new(("transform_fields", key, form.by_measure))
                 .num_columns(2)
+                .min_col_width(20.0)
+                .max_col_width(62.0)
                 .spacing([4.0, 6.0])
                 .show(ui, |ui| match form.tab {
                     TransformTab::Position => {
@@ -888,8 +957,10 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
                         // group) and the length it is to become.
                         if form.by_measure {
                             label(ui, "docker.measure");
+                            length(ui, "tf_measure", units, decimals, &mut form.measure);
+                            ui.end_row();
+                            ui.label("");
                             ui.horizontal(|ui| {
-                                length(ui, "tf_measure", units, decimals, &mut form.measure);
                                 for (key, side) in [("docker.w", 0), ("docker.h", 1)] {
                                     let Some(b) = bounds else { continue };
                                     let tip = crate::ui::tips::pair(
@@ -903,12 +974,7 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
                                         }
                                     }
                                 }
-                            })
-                            .response
-                            .rich_tip(crate::ui::tips::pair(
-                                "docker.measure",
-                                "docker.measure_tip",
-                            ));
+                            });
                             ui.end_row();
                             label(ui, "docker.measure_to");
                             length(ui, "tf_measure_to", units, decimals, &mut form.measure_to);
@@ -935,14 +1001,6 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
                         form.position = [0.0; 2];
                         form.typed_position();
                     }
-                    if ui.add(crate::ui::btn_icons::Ib::with_text("docker.reset", "0, 0"))
-                        .rich_tip(tr("docker.reset"))
-                        .clicked()
-                    {
-                        form.position = [0.0; 2];
-                        form.typed_position();
-                        resync = false;
-                    }
                 }
                 TransformTab::Rotate => {
                     resync |= ui
@@ -965,24 +1023,14 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
                             }
                         }
                     });
-                    if ui
-                        .checkbox(&mut form.scale_proportional, tr("docker.proportional"))
-                        .rich_tip(crate::ui::tips::pair(
-                            "docker.proportional",
-                            "docker.scale_proportional_desc",
-                        ))
-                        .changed()
+                    if ratio_lock(ui, &mut form.scale_proportional, "docker.scale_proportional_desc")
                         && form.scale_proportional
                     {
                         form.scale[1] = form.scale[0];
                     }
                 }
                 TransformTab::Size => {
-                    ui.checkbox(&mut form.size_proportional, tr("docker.proportional"))
-                        .rich_tip(crate::ui::tips::pair(
-                            "docker.proportional",
-                            "docker.size_proportional_desc",
-                        ));
+                    ratio_lock(ui, &mut form.size_proportional, "docker.size_proportional_desc");
                     // Off at first (#5880).
                     ui.checkbox(&mut form.by_measure, tr("docker.size_by_measure"))
                         .rich_tip(crate::ui::tips::pair(
@@ -1003,7 +1051,8 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
         let anchor_matters = !matches!(form.tab, TransformTab::Skew) || form.use_anchor;
         let direction = form.picks_direction();
         ui.horizontal(|ui| {
-            ui.add_space(14.0);
+            let compact = ui.available_width() < 190.0;
+            ui.add_space(if compact { 4.0 } else { 14.0 });
             ui.add_enabled_ui(anchor_matters, |ui| {
                 if anchor_grid(ui, &mut form.anchor, direction) {
                     resync = true;
@@ -1014,7 +1063,7 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
                 }
             });
             if direction {
-                ui.add_space(22.0);
+                ui.add_space(if compact { 4.0 } else { 22.0 });
                 direction_pic(ui);
             }
         });
@@ -1028,7 +1077,8 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.label(tr("dialog.copies"));
         ui.add_space(6.0);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(FIELD_W, 22.0), Sense::hover());
+        let width = crate::ui::docker_form::fit_w(ui, FIELD_W);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
         if let Some(n) = crate::ui::chrome::spin_field(
             ui,
             "tf_copies",
@@ -1068,12 +1118,21 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
     if clicked {
         apply(app);
     }
-    if has && app.transform.tab == TransformTab::Position
-        && ui.add(crate::ui::btn_icons::Ib::new("menu.object.center_to_page"))
-            .rich_tip(crate::ui::tips::keyed("menu.object.center_to_page"))
-            .clicked()
-    {
-        app.align_with(crate::ops::Align::CenterPage, crate::ops2::AlignTo::PageCenter);
+    if app.transform.tab == TransformTab::Position {
+        use crate::ui::btn_icons::Ib;
+        for (center, button, key) in [
+            (false, Ib::with_text("docker.reset", "0, 0"), "docker.reset"),
+            (true, Ib::new("menu.object.center_to_page"), "menu.object.center_to_page"),
+        ] {
+            let response = ui.add_sized([width, 22.0], button).rich_tip(tr(key));
+            #[cfg(test)]
+            ui.data_mut(|d| {
+                d.insert_temp(egui::Id::new(("tf_position_shortcut", center)), response.rect)
+            });
+            if has && response.clicked() {
+                position_shortcut(app, center);
+            }
+        }
     }
     if app.transform.tab == TransformTab::Skew {
         ui.add_space(8.0);
@@ -1461,6 +1520,96 @@ mod tests {
         app.rotate_mode = false;
         open(&mut app, TransformTab::Rotate, false);
         assert!(!app.rotate_mode);
+    }
+
+    #[test]
+    fn ui_pr364_shots() {
+        use egui::{Event, Id, PointerButton, Pos2};
+        let ctx = crate::theme::ui_context();
+        App::setup_context(&ctx);
+        let mut app = App::headless();
+        let id = square(&mut app);
+        app.units = Units::Millimeters;
+        let frame = |app: &mut App, width: f32, events: Vec<Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 640.0))),
+                events,
+                ..Default::default()
+            };
+            let mut used = 0.0;
+            let mut output = ctx.run_ui(input, |ui| {
+                transformations(app, ui);
+                used = ui.min_rect().width();
+            });
+            output.textures_delta.clear();
+            used
+        };
+        crate::ui::tips::start_recording();
+        for width in [180.0, 240.0, 340.0] {
+            for tab in TABS {
+                app.transform.tab = tab;
+                app.settings.size_by_measure = tab == TransformTab::Size;
+                frame(&mut app, width, vec![]);
+                let used = frame(&mut app, width, vec![]);
+                assert!(used <= width + 1.0, "{tab:?} used {used} at {width}");
+            }
+        }
+        assert!(crate::ui::tips::recorded().contains(&crate::ui::tips::keyed("toolbar.units")));
+        let click = |app: &mut App, rect: Rect| {
+            let pos = rect.center();
+            for pressed in [true, false] {
+                frame(app, 180.0, vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos, button: PointerButton::Primary, pressed, modifiers: Default::default(),
+                    },
+                ]);
+            }
+        };
+        let control = |id| ctx.data(|d| d.get_temp::<Rect>(id)).expect("button");
+        let arrow = |name: &str, index: i32| {
+            ctx.read_response(Id::new((name, "spin", index))).expect("spin").rect
+        };
+        app.transform.tab = TransformTab::Size;
+        app.settings.size_by_measure = false;
+        frame(&mut app, 180.0, vec![]);
+        frame(&mut app, 180.0, vec![]);
+        assert_eq!(arrow("tf_w", 0).left(), arrow("tf_h", 0).left());
+        click(&mut app, arrow("tf_w", 0));
+        assert_eq!(app.transform.size, [21.0, 10.5]);
+        click(&mut app, arrow("tf_h", 0));
+        assert_eq!(app.transform.size, [23.0, 11.5]);
+        click(&mut app, control(Id::new("tf_ratio_lock")));
+        assert!(!app.transform.size_proportional);
+        click(&mut app, arrow("tf_h", 0));
+        assert_eq!(app.transform.size, [23.0, 12.5]);
+        app.transform.size[0] = 1.0;
+        click(&mut app, arrow("tf_w", 1));
+        assert_eq!(app.transform.size, [1.0, 12.5], "zero width rejected");
+
+        app.transform.tab = TransformTab::Position;
+        app.transform.anchor = (0, 2);
+        app.transform.copies = 3;
+        let origin = Point::new(8.0, 9.0);
+        app.set_ruler_origin(origin);
+        for center in [false, true] {
+            frame(&mut app, 180.0, vec![]);
+            frame(&mut app, 180.0, vec![]);
+            click(&mut app, control(Id::new(("tf_position_shortcut", center))));
+            let b = bounds(&app);
+            if center {
+                assert!((b.center() - app.page_rect().center()).hypot() < 1e-6);
+            } else {
+                close(b, (8.0, 9.0, 28.0, 19.0));
+            }
+            assert_eq!(app.selection, vec![id]);
+            assert_eq!(app.transform.copies, 3);
+            app.undo();
+            close(bounds(&app), (10.0, 10.0, 30.0, 20.0));
+        }
+        app.transform = TransformForm::default();
+        app.transform.tab = TransformTab::Size;
+        crate::batch_shot::render("364", 220.0, 380.0, |ui| transformations(&mut app, ui));
     }
 
     #[test]
