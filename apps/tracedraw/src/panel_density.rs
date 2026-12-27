@@ -20,10 +20,6 @@
 //! row height bounds, so the returned number is always finite and at least
 //! [`MIN_ROW_HEIGHT`].
 //!
-//! This build wires no interface to the module yet (a later pull request
-//! adds the settings entry, the language keys and the screenshots), so the
-//! items below are not used elsewhere in the crate.
-//!
 //! See `docs/fangcun/e57-panel-density.md`.
 
 #![allow(dead_code)]
@@ -92,7 +88,8 @@ pub const MAX_FONT_SCALE: f64 = 2.0;
 const ALLOWED_FIELDS: [&str; 4] = ["version", "density", "row_height", "font_scale"];
 
 /// A panel density level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case", from = "serde_json::Value")]
 pub enum Density {
     /// Tighter rows, smaller controls and text.
     Compact,
@@ -101,6 +98,14 @@ pub enum Density {
     Standard,
     /// Looser rows, larger controls and text.
     Comfortable,
+}
+
+// A bad preference must not discard the rest of the user's settings.
+// The separate, versioned DensitySettings importer remains strict.
+impl From<Value> for Density {
+    fn from(value: Value) -> Self {
+        value.as_str().and_then(Self::parse).unwrap_or_default()
+    }
 }
 
 impl Density {

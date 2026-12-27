@@ -5646,6 +5646,7 @@ impl App {
     /// Dockers' own choices now (see [`crate::settings::PanelPrefs`]).
     pub fn panel_prefs(&self) -> crate::settings::PanelPrefs {
         crate::settings::PanelPrefs {
+            density: self.settings.panels.density,
             color_model: if crate::ui::color_docker::hex_view(self) {
                 crate::ui::color_picker::HEX
             } else {
@@ -5672,6 +5673,7 @@ impl App {
     }
 
     pub fn apply_panel_prefs(&mut self, p: &crate::settings::PanelPrefs) {
+        self.settings.panels.density = p.density;
         // HEX is RGB shown by its code (#2606).
         let hex = p.color_model == crate::ui::color_picker::HEX;
         let model = if hex { "RGB" } else { p.color_model.as_str() };

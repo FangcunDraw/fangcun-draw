@@ -859,9 +859,7 @@ pub fn floating_dockers(app: &mut App, ctx: &egui::Context) {
             ui.set_min_size(ui.available_size());
             docker_title(app, ui, tab, DockerPlace::Floating);
             let content = ui.available_rect_before_wrap();
-            let inner = content.shrink2(egui::vec2(8.0, 6.0));
-            let mut page = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-            page.set_clip_rect(content.intersect(ui.clip_rect()));
+            let mut page = crate::ui::docker_form::page_ui(ui, content, app.settings.panels.density);
             ui.advance_cursor_after_rect(content);
             docker_page(app, &mut page, tab);
         });
@@ -950,9 +948,7 @@ fn own_window(app: &mut App, ctx: &egui::Context, tab: DockerTab) {
                 ui.set_min_size(ui.available_size());
                 docker_title(app, ui, tab, DockerPlace::Floating);
                 let content = ui.available_rect_before_wrap();
-                let inner = content.shrink2(egui::vec2(8.0, 6.0));
-                let mut page = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-                page.set_clip_rect(content.intersect(ui.clip_rect()));
+                let mut page = crate::ui::docker_form::page_ui(ui, content, app.settings.panels.density);
                 ui.advance_cursor_after_rect(content);
                 docker_page(app, &mut page, tab);
             });
@@ -1514,9 +1510,9 @@ fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace)
     // The docker keeps the width it was given (its default or the one the
     // user dragged it to): the page lies in a child that never widens the
     // panel, clipped to the docker, so no section can push it wider.
-    let inner = content.shrink2(egui::vec2(8.0, 6.0));
-    let mut page = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-    page.set_clip_rect(content.intersect(ui.clip_rect()));
+    let mut page = crate::ui::docker_form::page_ui(ui, content, app.settings.panels.density);
+    #[cfg(test)]
+    let initial_width = page.max_rect().width();
     ui.advance_cursor_after_rect(content);
     // Another program's window covers the whole page (external_panel.rs).
     if front == DockerTab::External {
@@ -1540,7 +1536,7 @@ fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace)
     // that every section keeps to the docker.
     #[cfg(test)]
     {
-        let need = page.min_rect().width() - inner.width();
+        let need = page.min_rect().width() - initial_width;
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::new("docker_overflow"), need));
     }

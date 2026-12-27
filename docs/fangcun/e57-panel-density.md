@@ -17,9 +17,9 @@
 （不使用 `SystemTime::now`、`Instant`），不联网，不起线程，
 因此浏览器（wasm32）构建可以直接编译运行。
 
-本次不做界面，因此没有截图、没有 24 种语言包键，也没有改 `ui/theme.rs`、
-`settings.rs`、`docs/features.md` 或其他模块行为；该 PR 保持 Draft，只新增逻辑模块。
-模块自包含，不引用其他模块的 API。
+在「选项 → 自定义 → 外观」选择面板密度。选中后下一帧重排，取消设置会恢复原档位。
+停靠、浮动与独立窗口的面板内容共用布局；标题栏、画布、工具栏不跟着缩放。
+窄面板会限制增加的横向间距，保留末尾控件的位置。默认档保持原有界面尺寸。
 
 ## 档位与记号表
 
@@ -167,43 +167,20 @@ restored.import_json(&text)?;
 | `extreme_and_malformed_inputs_never_panic` | 20 种畸形文档与极端数值都不 panic；嵌套扫描只计字符串之外的括号 |
 | `an_override_never_leaves_the_tokens_outside_the_bounds` | 取边界值的自定义值经导出导入后仍在边界内且 `validate()` 通过 |
 
-## 接入方式（后续 PR）
+## 界面与偏好设置
 
-本次不接界面。后续 PR 计划：
+应用在现有偏好中保存 `panels.density`，取值为上表的档位名。旧版缺失此项或值无效
+时使用标准档，其余偏好保留。独立的版本化导入导出格式仍然可用。
 
-1. 在 `settings.rs` 增加一项设置条目，保存时用 `export_json()`，
-   读取时用 `import_json()`；导入失败时保留原值并提示用户。
-2. 面板绘制时改为读取 `DensitySettings::tokens()`，切换档位后立即生效
-   （下一帧即重排，不等待重启）。
-3. 高对比度主题与窄面板下的检查：三档都要在窄面板里不出现截断或重叠，
-   高对比度下控件边框与间距仍然可辨。
-4. 24 种语言包键与截图放到更后面的 PR，本次不提供。
-5. 届时再更新 `docs/features.md` 的对应行。
-
-云端可运行以下命令验证：
+表单使用 18、24、30 点的基础行高；面板内部各控件按原有尺寸乘上档位系数。
+显示比例仍由全局界面大小控制。三项单选支持键盘操作，窄窗可换行。文案使用
+`options.panel_density` 及其三个档位键。
 
 ```sh
 cargo test -p tracedraw --lib panel_density
-cargo build -p tracedraw
-cargo build --target wasm32-unknown-unknown --profile web -p tracedraw
+cargo test -p tracedraw --lib ui_pr331_shots
 ```
 
-## 本地验证结果与未验证项
-
-本地环境没有 Rust 工具链（无 `cargo`、`rustc`、`rustfmt`、`clippy`），
-**以云端 CI 为准**。
-
-- 已完成：对照真实源码复核 `apps/tracedraw/src/lib.rs` 的模块声明风格与插入位置，
-  以及 `serde_json` 在 `apps/tracedraw` 中的既有用法（与 `assistant/plugin_manifest.rs`
-  相同的 `Value` / `Map` 严格解析方式）；逐段按编译器视角检查了所有权、借用、类型、
-  结构体字面量字段完整性和测试断言；确认非测试代码没有 `unwrap`、`expect`、
-  `panic!`、`todo!`、`unimplemented!` 或对外部数据的裸索引，没有 `std::fs`、时钟、
-  环境、进程、线程或网络调用，没有新增依赖，没有 em dash，未改动其他模块。
-- 未验证：真实编译与 `cargo test` 运行结果、`cargo clippy` 告警、`rustfmt` 格式检查、
-  wasm32 构建；需要云端 CI 运行上面的命令确认。
-
-## 可回退方法
-
-删除 `apps/tracedraw/src/panel_density.rs`、`docs/fangcun/e57-panel-density.md`，
-并移除 `apps/tracedraw/src/lib.rs` 中的 `mod panel_density;` 一行即可。
-该模块自包含，没有其他模块引用，也没有界面或语言包改动，回退不影响任何现有功能。
+布局测试覆盖窄宽、高对比度、各档控件尺寸变化和对父界面样式的隔离；
+设置测试覆盖保存、重读、未知档位及取消。截图在指定输出目录时生成。
+真实桌面操作和浏览器构建需另行验证。回退时撤销本项合并提交即可。

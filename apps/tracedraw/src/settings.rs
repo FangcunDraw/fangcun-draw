@@ -3464,6 +3464,8 @@ impl Default for ViewPrefs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelPrefs {
+    /// Customization > Appearance. Applies to the panel body only.
+    pub density: crate::panel_density::Density,
     /// The Color docker's slider model (`Color::convert_to` names) and
     /// its viewer, sliders and palette views.
     pub color_model: String,
@@ -3497,6 +3499,7 @@ pub struct PanelPrefs {
 impl Default for PanelPrefs {
     fn default() -> Self {
         PanelPrefs {
+            density: Default::default(),
             color_model: "CMYK".into(),
             color_views: [true, true, false],
             color_lock: false,
