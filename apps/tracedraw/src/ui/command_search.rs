@@ -768,10 +768,17 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             // Taken before the text box sees them: Enter would end its
             // editing, the arrows move its caret.
             let (down, up, enter) = ui.input_mut(|i| {
+                // A held Enter may repeat after the language changes.
+                // Consume repeats too, but only a fresh press can activate a row.
+                let fresh_enter = i.events.iter().any(|event| {
+                    matches!(event, egui::Event::Key {
+                        key: Key::Enter, pressed: true, repeat: false, modifiers, ..
+                    } if modifiers.matches_logically(Modifiers::NONE))
+                });
                 (
                     i.consume_key(Modifiers::NONE, Key::ArrowDown),
                     i.consume_key(Modifiers::NONE, Key::ArrowUp),
-                    i.consume_key(Modifiers::NONE, Key::Enter),
+                    i.consume_key(Modifiers::NONE, Key::Enter) && fresh_enter,
                 )
             });
             // The key or click came from the old screen. Show the new
@@ -1115,25 +1122,26 @@ mod tests {
         let mut app = App::headless();
         app.command_search.open();
         app.command_search.query = "f".into();
-        let frame = |app: &mut App, enter: bool| {
+        let frame = |app: &mut App, enter: Option<bool>| {
             let mut input = egui::RawInput::default();
-            if enter {
-                for pressed in [true, false] {
-                    input.events.push(egui::Event::Key {
-                        key: Key::Enter,
-                        physical_key: None,
-                        pressed,
-                        repeat: false,
-                        modifiers: Modifiers::NONE,
-                    });
-                }
+            if let Some(pressed) = enter {
+                input.events.push(egui::Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                });
             }
-            let mut out = ctx.run_ui(input, |ui| show(app, ui.ctx()));
+            let mut out = ctx.run_ui(input, |ui| {
+                show(app, ui.ctx());
+                assert!(!ui.input(|i| i.key_pressed(Key::Enter)));
+            });
             out.textures_delta.clear();
         };
         let find = "menu.edit.find_and_replace";
         crate::i18n::with_thread_language("en", || {
-            frame(&mut app, false);
+            frame(&mut app, None);
             let st = &mut app.command_search;
             st.selected = rows(&st.entries, &st.query, &[], &[])
                 .into_iter()
@@ -1146,14 +1154,19 @@ mod tests {
         });
         let old = app.command_search.selected;
         crate::i18n::with_thread_language("fr", || {
-            frame(&mut app, true);
+            frame(&mut app, Some(true));
             let st = &app.command_search;
             assert!(st.open);
             assert_eq!(st.query, "f");
             assert!(app.pending_command.is_none());
             assert_ne!(st.selected, old);
             assert_eq!(st.highlighted_id(&[], &[]).as_deref(), Some(find));
-            frame(&mut app, true);
+            // egui marks the next press as a repeat until the key is released.
+            frame(&mut app, Some(true));
+            assert!(app.command_search.open && app.pending_command.is_none());
+            frame(&mut app, Some(false));
+            assert!(app.command_search.open && app.pending_command.is_none());
+            frame(&mut app, Some(true));
             assert_eq!(app.pending_command.as_deref(), Some(find));
         });
     }
