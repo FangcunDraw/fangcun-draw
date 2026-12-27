@@ -203,47 +203,71 @@ fn tile_columns(available: f32, most: usize) -> (usize, f32) {
 /// How many quick presets show under the prompt before "More".
 const PRESETS_SHOWN: usize = 3;
 
-/// The prompt: the first thing in the panel, a large box with its
-/// character count and Reset above it.
+fn prompt_fraction(chars: usize) -> f32 {
+    chars.min(MAX_PROMPT) as f32 / MAX_PROMPT as f32
+}
+
+#[cfg(test)]
+#[test]
+fn prompt_meter_clamps_the_ring_without_hiding_overflow() {
+    assert_eq!(prompt_fraction(0), 0.0);
+    assert_eq!(prompt_fraction(MAX_PROMPT / 2), (MAX_PROMPT / 2) as f32 / MAX_PROMPT as f32);
+    assert_eq!(prompt_fraction(MAX_PROMPT + 1), 1.0);
+}
+
+/// The prompt card stays above the presets in every mode.
 fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
-    let reset = heading(ui, "aigen.prompt", true);
-    let text = match mode {
-        Mode::Remix => &mut app.ai_image.remix_prompt,
-        _ => &mut app.ai_image.prompt,
-    };
-    if reset {
-        text.clear();
-    }
-    ui.add(
-        egui::TextEdit::multiline(text)
-            .id(egui::Id::new("aigen_prompt"))
-            .hint_text(tr(match mode {
-                Mode::Remix => "aigen.remix_hint",
-                _ => "aigen.prompt_hint",
-            }))
-            .font(egui::FontId::proportional(15.0))
-            .char_limit(MAX_PROMPT)
-            .desired_rows(7)
-            .desired_width(f32::INFINITY),
-    );
-    // Characters typed, against the most that is sent. Over the limit
-    // the count turns red (the prompt is cut at the limit when sent).
-    let chars = text.chars().count();
-    let count = trf(
-        "aigen.chars",
-        &[
-            ("n", &chars.to_string()),
-            ("max", &MAX_PROMPT.to_string()),
-        ],
-    );
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let colour = if chars > MAX_PROMPT {
-            ERROR
-        } else {
-            Tokens::text_dim()
-        };
-        ui.label(RichText::new(count).color(colour).size(11.0));
-    });
+    let text_id = egui::Id::new("aigen_prompt");
+    let focused = ui.memory(|m| m.has_focus(text_id));
+    let accent = if focused && ui.is_enabled() { Tokens::ACCENT } else { Tokens::border() };
+    egui::Frame::new()
+        .fill(Tokens::panel())
+        .stroke(egui::Stroke::new(1.0, accent))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::same(6))
+        .show(ui, |ui| {
+            let reset = heading(ui, "aigen.prompt", true);
+            let text = match mode {
+                Mode::Remix => &mut app.ai_image.remix_prompt,
+                _ => &mut app.ai_image.prompt,
+            };
+            if reset {
+                text.clear();
+            }
+            ui.add(
+                egui::TextEdit::multiline(text)
+                    .id(text_id)
+                    .hint_text(tr(match mode {
+                        Mode::Remix => "aigen.remix_hint",
+                        _ => "aigen.prompt_hint",
+                    }))
+                    .font(egui::FontId::proportional(15.0))
+                    .char_limit(MAX_PROMPT)
+                    .desired_rows(7)
+                    .desired_width(f32::INFINITY),
+            );
+            let chars = text.chars().count();
+            let count = trf(
+                "aigen.chars",
+                &[("n", &chars.to_string()), ("max", &MAX_PROMPT.to_string())],
+            );
+            let colour = if chars > MAX_PROMPT { ERROR } else { Tokens::text_dim() };
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                let center = rect.center();
+                ui.painter().circle_stroke(center, 6.0, egui::Stroke::new(1.0, Tokens::border()));
+                if chars > 0 {
+                    let points = (0..=24).map(|step| {
+                        let angle = std::f32::consts::TAU * prompt_fraction(chars)
+                            * step as f32 / 24.0 - std::f32::consts::FRAC_PI_2;
+                        center + Vec2::new(angle.cos(), angle.sin()) * 6.0
+                    }).collect();
+                    let ink = if chars > MAX_PROMPT { ERROR } else { Tokens::ACCENT };
+                    ui.painter().add(egui::Shape::line(points, egui::Stroke::new(1.5, ink)));
+                }
+                ui.add(egui::Label::new(RichText::new(count).color(colour).size(11.0)).truncate());
+            });
+        });
 }
 
 /// One quick preset's button; its response carries the `clicked` state
