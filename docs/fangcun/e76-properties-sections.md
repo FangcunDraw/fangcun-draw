@@ -19,15 +19,7 @@
 - 按分区计算的“重置范围”，宿主据此执行一次编辑、产生一步撤销；
 - 全部输入有界，任何调用都不会 panic。
 
-本 PR 为 Draft，只新增逻辑模块，因此没有界面、没有截图、没有 24 种语言包，
-也未改动 `ui/theme.rs`、`settings.rs`、`ui/dockers.rs`。卡片渲染、搜索框、
-语言键与窄面板截图留待后续 PR（见“接入方式”）。
-
-允许改动的文件恰好三个：
-
-1. 新增 `apps/tracedraw/src/properties_sections.rs`
-2. 编辑 `apps/tracedraw/src/lib.rs`，只增加一行 `mod properties_sections;`
-3. 新增本文档 `docs/fangcun/e76-properties-sections.md`
+对象选中时，分组版属性面板接入 `ui/properties_cards.rs`。经典版保留单页签编辑。搜索临时显示并展开匹配分组，标题下标出命中的本地化属性名，清除后还原既有折叠设置。重置按钮与折叠按钮分开，窄面板把宽编辑器放入可水平滚动的区域，标题和重置按钮留在面板内。
 
 ## 分区与属性表
 
@@ -52,7 +44,7 @@
 ### 属性（`PropertyId`）
 
 属性目录为有界静态表 `PropertyId::ALL`（31 项，`MAX_PROPERTIES = 64`）。
-每项给出机读名 `name()`、显示标签 `label()`、语言键占位 `label_key()` 与
+每项给出机读名 `name()`、显示标签 `label()`、语言键 `label_key()` 与
 所属分区 `section()`。机读名唯一。
 
 | 分区 | `name()` | `label_key()` |
@@ -89,9 +81,7 @@
 | Qr | `qr_pixel_size` | `qr.pixel_size` |
 | Qr | `qr_dark_fill` | `qr.dark_fill` |
 
-`label()` 里的文字是本模块为测试提供的占位标签（中英文并列），真实显示文本
-将来由 `label_key()` 对应的语言键提供。`label_key()` 只是占位字符串，需要
-在后续 PR 中补入 i18n 表。
+`label()` 提供中英文检索别名。分组卡片优先使用已有控件的本地化名称，其余属性从 `label_key()` 对应的语言包读取。筛选命中时高亮本地化标签。
 
 ## 折叠记忆
 
@@ -200,44 +190,10 @@
 | `error_codes_and_messages_are_unique` | 三个错误码唯一非空，`Display` 非空，实现 `Error` |
 | `extreme_input_does_not_panic` | 巨长查询、混合文字、组合符、控制字符、垃圾 id、逐分区重置切换均不 panic |
 
-## 接入方式
+## 交互与验证
 
-后续 PR 把本模块接到界面，步骤如下（本 PR 不做）：
+分组折叠沿用已有面板偏好 `properties_closed`，搜索词仅在当前会话中保存。外观恢复对象不透明度，变换清除旋转、倾斜与缩放并保留对象中心。文字还原字符和段落格式，保留文本、布局位置和颜色。填充与轮廓按各对象的文档默认值重置，并分别清除对应附加画笔。透明度与其他效果分组还原，二维码仅恢复纠错、边距、像素与前景颜色，保留有效载荷。摘要不提供重置。停止编辑并选择本页可编辑对象后才允许重置。
 
-- 卡片渲染：用 `SectionId::ALL` 顺序绘制卡片，`is_collapsed`/`toggle` 决定
-  展开与点击折叠，`collapsed_sections()` 可用于持久化到面板状态。
-- 搜索框：界面输入经 `search` 得到 `SearchResult`，按 `groups` 定位分区卡片，
-  用 `SectionMatch.highlight` 在标签内绘制高亮；空结果用 `is_empty` 提示。
-- 重置按钮：按分区调用 `reset_scope` 取属性列表，交给宿主**一次编辑、一步撤销**。
-- 24 种语言键：把上表 `label_key()` 与分区标题键补入 i18n 表（本 PR 仅占位）。
-- 窄面板截图：在接入后用 `scripts/visual/` 在窄宽度下截图，确认卡片与搜索框
-  不越界（本 PR 无界面，故无截图）。
+`cargo test -p tracedraw --lib ui_pr339_shots` 检查 220 点窄面板的中英文搜索、定位、临时展开与重置按钮边界；设置 `FANGCUN_SHOTS` 可输出两档截图。`cargo test -p tracedraw --lib properties_cards_resets` 检查分组重置范围、单次撤销与锁定失败。另运行 `cargo test -p tracedraw --lib properties_sections` 和 `cargo test -p tracedraw --lib ui::dockers::tests` 检查原有布局和交互。
 
-云端可运行以下命令验证：
-
-```sh
-cargo test -p tracedraw --lib properties_sections
-cargo clippy --workspace --tests
-cargo build -p tracedraw
-```
-
-## 本地验证结果与未验证项
-
-本地环境没有 Rust 工具链（无 `cargo`、`rustfmt`、`clippy`、`rustc`），因此：
-
-- 已完成：对照真实源码（`ui/dockers.rs` 的 `PROPERTIES_SECTIONS` 及属性
-  语言键）核对分区与属性命名；按编译器视角逐段检查所有权、借用、类型与
-  测试断言；确认非测试代码没有 `unwrap`、`expect`、`panic!`、`todo!`，
-  没有对用户/文件数据的裸索引；没有 `std::fs`、`std::env`、`std::process`、
-  时钟、网络或线程调用；没有 em dash；未改动其他模块或现有行为。
-- 未验证：真实编译与 `cargo test` 运行结果、`cargo clippy --tests` 告警、
-  `rustfmt` 格式检查、wasm32 构建；需云端 CI（pinned 1.97.0）运行上面的
-  命令确认，CI 为权威结论。
-
-## 可回退方法
-
-删除 `apps/tracedraw/src/properties_sections.rs` 与
-`docs/fangcun/e76-properties-sections.md`，并移除
-`apps/tracedraw/src/lib.rs` 中的 `mod properties_sections;` 一行即可。该模块
-自包含，没有其他模块引用，也没有界面或语言包改动，回退不影响属性面板、
-其他 docker 或任何现有功能。
+回退时撤销对应合并提交，保留原有面板与偏好。
