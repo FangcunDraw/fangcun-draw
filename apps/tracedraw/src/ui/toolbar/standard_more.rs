@@ -12,15 +12,40 @@ use egui::{Id, Popup, Rect, Response, Sense, Ui, Vec2};
 
 const BAR: &str = "standard_more";
 
-pub(super) fn shortcut_tip(id: &str, key: &str) -> String {
-    let Some(command) = bar_items::menu_command(id) else { return super::tip(key) };
+/// Use the menu's resolved binding, including explicitly removed keys.
+/// A translated title may omit the key, spell it differently, or put it
+/// in parentheses without a space. Only use that suffix to find the name.
+pub(super) fn shortcut_title(id: &str, key: &str) -> String {
     let title = tr(key);
-    let (name, default) = title.strip_suffix(')')
-        .and_then(|s| s.rsplit_once(" ("))
-        .unwrap_or((&title, ""));
+    let command = match id {
+        "options" => "menu.tools.options_app",
+        _ => match bar_items::menu_command(id) {
+            Some(command) => command,
+            None => return crate::shortcuts::shown_in(title),
+        },
+    };
+    let source = crate::i18n::english(key).unwrap_or_default();
+    let suffix = source.strip_suffix(')').and_then(|s| s.rsplit_once('('));
+    let default = match id {
+        "grid" => "Ctrl+'",
+        "guidelines" => "Ctrl+;",
+        "zoom_in" => "Ctrl++",
+        "zoom_out" => "Ctrl+-",
+        "zoom_fit" => "F4",
+        _ => suffix.map_or("", |(_, key)| key),
+    };
+    let name = if suffix.is_some() {
+        title.strip_suffix(')').and_then(|s| s.rsplit_once('('))
+            .map_or(title.as_str(), |(s, _)| s.trim_end())
+    } else {
+        &title
+    };
     let keys = crate::ui::menus::invoke::shown_shortcut(command, default);
-    let help = tr(&format!("{key}_desc"));
-    if keys.is_empty() { format!("{name}\n{help}") } else { format!("{name} ({keys})\n{help}") }
+    if keys.is_empty() { name.to_owned() } else { format!("{name} ({keys})") }
+}
+
+pub(super) fn shortcut_tip(id: &str, key: &str) -> String {
+    format!("{}\n{}", shortcut_title(id, key), tr(&format!("{key}_desc")))
 }
 
 /// Width before the next gap. A split button and its arrow always move
@@ -114,6 +139,7 @@ pub(super) fn action(
     let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     std_frame(ui, rect, enabled && response.hovered(), pressed);
     describe_toolbar_button(ui, &response, tip, enabled);
+    super::describe_toggle(&response, action, pressed);
     let center = egui::pos2(rect.left() + std_btn() * 0.5, rect.center().y);
     let icon = Rect::from_center_size(center, Vec2::splat(std_icon()));
     let ink = if enabled { Tokens::text() } else { Tokens::text_dim() };
@@ -210,6 +236,41 @@ fn more(app: &mut App, ui: &mut Ui, items: &[&str], width: f32) {
 mod tests {
     use super::*;
     use egui::{Event, Key, Modifiers, Pos2};
+
+    #[test]
+    fn toolbar_shortcuts_follow_menu_defaults_and_reassignments() {
+        crate::i18n::with_thread_language("en", check_menu_bindings);
+    }
+
+    fn check_menu_bindings() {
+        use crate::ui::menus::invoke;
+        invoke::set_bindings(&[]);
+        for (id, key, command, default) in [
+            ("grid", "toolbar.show_grid", "menu.view.document_grid", "Ctrl+'"),
+            ("guidelines", "toolbar.show_guidelines", "menu.view.guidelines", "Ctrl+;"),
+            ("options", "toolbar.options", "menu.tools.options_app", "Ctrl+J"),
+            ("zoom_fit", "toolbar.zoom_to_fit", "menu.view.zoom_to_fit", "F4"),
+            ("save", "toolbar.save", "menu.file.save", "Ctrl+S"),
+        ] {
+            let keys = invoke::shown_shortcut(command, default);
+            assert!(shortcut_title(id, key).ends_with(&format!("({keys})")), "{id}");
+        }
+        // Reassign Save to the grid and remove the old Options binding.
+        invoke::set_bindings(&[
+            ("menu.file.save".into(), String::new()),
+            ("menu.view.document_grid".into(), "Ctrl+S".into()),
+            ("menu.tools.options_app".into(), "Alt+F3".into()),
+        ]);
+        assert_eq!(shortcut_title("save", "toolbar.save"), "Save");
+        let moved = invoke::shown_shortcut("menu.view.document_grid", "");
+        assert_eq!(shortcut_title("grid", "toolbar.show_grid"), format!("Show Grid ({moved})"));
+        let options = invoke::shown_shortcut("menu.tools.options_app", "");
+        assert_eq!(shortcut_title("options", "toolbar.options"), format!("Options ({options})"));
+        crate::i18n::with_thread_language("ko", || {
+            assert!(!shortcut_title("save", "toolbar.save").contains('('));
+        });
+        invoke::set_bindings(&[]);
+    }
 
     fn bar(app: &mut App, ui: &mut Ui) {
         app.bar_slots.clear();
