@@ -183,6 +183,7 @@ pub mod tracecut_nest;
 pub(crate) mod fc_materials;
 pub(crate) mod fc_history;
 mod fc_print;
+pub(crate) mod fc_jobs;
 mod fc_ticket;
 pub mod update_card;
 pub mod update_progress;
