@@ -1001,23 +1001,24 @@ fn results(app: &mut App, ui: &mut Ui) {
     }
     if app.ai_image.result_index < app.ai_image.results.len() {
         let can_replace = app.ai_source_bitmap().is_some() && !app.ai_image.busy();
-        let (insert, replace, make_again) = ui.horizontal_wrapped(|ui| {
-            let insert = ui
-                .add_enabled_ui(!app.ai_image.busy(), |ui| ui.ibutton("aigen.place_again"))
-                .inner
-                .clicked();
-            let replace = ui
-                .add_enabled_ui(can_replace, |ui| ui.ibutton("toolbar.replace_bitmap"))
-                .inner
-                .rich_tip(tr("aigen.candidate_note"))
-                .clicked();
-            let make_again = ui
-                .add_enabled_ui(!app.ai_image.busy(), |ui| ui.ibutton("aigen.make_again"))
-                .inner
-                .rich_tip(tr("aigen.make_again_note"))
-                .clicked();
-            (insert, replace, make_again)
-        }).inner;
+        // Keep each button in the wrapping row. A nested enabled UI starts
+        // at the remaining width and cannot move its first item to a new line.
+        let (insert, replace, make_again) = ui
+            .horizontal_wrapped(|ui| {
+                use crate::ui::btn_icons::Ib;
+                let idle = !app.ai_image.busy();
+                let insert = ui.add_enabled(idle, Ib::new("aigen.place_again")).clicked();
+                let replace = ui
+                    .add_enabled(can_replace, Ib::new("toolbar.replace_bitmap"))
+                    .rich_tip(tr("aigen.candidate_note"))
+                    .clicked();
+                let make_again = ui
+                    .add_enabled(idle, Ib::new("aigen.make_again"))
+                    .rich_tip(tr("aigen.make_again_note"))
+                    .clicked();
+                (insert, replace, make_again)
+            })
+            .inner;
         if make_again {
             // Making the picture again fills the panel only: nothing is
             // sent and nothing is billed until the user presses
@@ -1964,15 +1965,43 @@ mod tests {
     fn click_label(ctx: &egui::Context, app: &mut App, w: f32, h: f32, label: &str) -> bool {
         // A settling frame first, so the buttons lie where they stay.
         widgets(ctx, app, w, h, Vec::new());
-        let found = widgets(ctx, app, w, h, Vec::new())
-            .into_iter()
-            .find(|(role, text, _)| {
-                *role == egui::accesskit::Role::Button && text.as_str() == label
-            });
-        let Some((_, _, r)) = found else {
+        let button_rect = |app: &mut App| {
+            widgets(ctx, app, w, h, Vec::new())
+                .into_iter()
+                .find(|(role, text, _)| {
+                    *role == egui::accesskit::Role::Button && text.as_str() == label
+                })
+                .map(|(_, _, rect)| rect)
+        };
+        let Some(rect) = button_rect(app) else {
             return false;
         };
-        let at = r.center();
+        // AccessKit also reports controls outside the scroll area's clip.
+        // Bring the requested control into view, then read its new position.
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
+            ..Default::default()
+        };
+        // The floating preview is independent of the settings scroll area.
+        let mut scrolled = label == "Close window";
+        let _ = ctx.run_ui(input, |ui| {
+            if !scrolled {
+                let id = ui.make_persistent_id(egui::IdSalt::new("aigen_scroll"));
+                if let Some(mut state) = egui::scroll_area::State::load(ctx, id) {
+                    state.offset.y = (state.offset.y + rect.center().y - h / 2.0).max(0.0);
+                    state.store(ctx, id);
+                }
+                scrolled = true;
+            }
+            ai_generate(app, ui);
+        });
+        let Some(rect) = button_rect(app) else {
+            return false;
+        };
+        let at = rect.center();
+        if !ctx.content_rect().contains(at) {
+            return false;
+        }
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -2183,6 +2212,9 @@ mod tests {
                 &tr("aigen.gallery_enlarge")
             ));
             assert!(crate::ai_gallery::gallery(|g| g.enlarged));
+            // Dismiss the floating preview before clicking the panel underneath.
+            assert!(click_label(&ctx, &mut app, 360.0, 900.0, "Close window"));
+            assert!(!crate::ai_gallery::gallery(|g| g.enlarged));
             // Making the picture again: the panel takes the settings of
             // the pictures, and nothing is sent and nothing is billed
             // until the user presses Generate.
