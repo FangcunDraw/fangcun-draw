@@ -158,6 +158,7 @@ mod weave;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod font_folder;
 mod font_install;
+mod font_picker;
 #[cfg(not(target_arch = "wasm32"))]
 mod frame_stats;
 #[cfg(not(target_arch = "wasm32"))]
