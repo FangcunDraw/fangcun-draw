@@ -69,6 +69,7 @@ mod common_shapes;
 mod connectors;
 mod content_link;
 mod contour_tool;
+mod contrast;
 mod coords;
 mod copy_effect;
 mod copy_props;

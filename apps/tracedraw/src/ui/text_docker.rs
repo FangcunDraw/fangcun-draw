@@ -1017,6 +1017,13 @@ pub(crate) fn character_panel(
         }
         row_check_when(app, ui, "background", show_checks);
     });
+    if let Some(Fill::Solid(foreground)) = text_fill.as_ref() {
+        if let Some(color) =
+            crate::ui::color_docker::contrast_row(app, ui, *foreground, bg.as_ref())
+        {
+            apply_text_contrast(app, color);
+        }
+    }
     if more_fill || more_bg {
         app.open_fill_editor();
     }
@@ -1808,6 +1815,14 @@ pub(crate) fn cells_outline_color(app: &mut App, color: Color) {
     });
 }
 
+/// The picker may clear span overrides before setting the shape fill.
+/// Both changes belong to a single click on the suggestion.
+fn apply_text_contrast(app: &mut App, color: Color) {
+    let mark = app.engine.begin_group();
+    set_text_fill(app, Some(Fill::Solid(color)), false);
+    app.engine.end_group(mark, "Fill");
+}
+
 /// The text fill: the selected characters' colour while editing (or the
 /// characters chosen with the Shape tool), else the text objects' fill
 /// (span colours give way to it).
@@ -2466,6 +2481,35 @@ mod tests {
         for v in [101.0, 125.0, 300.0] {
             assert_eq!(after_shown(after_kept(v, 100.0), 100.0), v);
         }
+    }
+
+    #[test]
+    fn contrast_suggestion_restores_the_span_and_fill_in_one_undo() {
+        let mut app = App::headless();
+        let mut span = TextSpan::new("Test", "Sans", 24.0);
+        span.fill = Some(Fill::Solid(Color::rgb8(180, 180, 180)));
+        span.background = Some(Fill::Solid(Color::WHITE));
+        let id = app.new_shape(ShapeKind::Text {
+            spans: vec![span],
+            origin: tracedraw_core::geometry::Point::new(10.0, 10.0),
+            frame: None,
+            align: TextAlign::Left,
+            para: Default::default(),
+            on_path: None,
+        }).unwrap();
+        app.select(vec![id]);
+        let before = app.doc().find_shape(id).unwrap().clone();
+        let steps = app.engine.undo_len();
+        let color = Color::rgb8(110, 110, 110);
+        apply_text_contrast(&mut app, color);
+        let after = app.doc().find_shape(id).unwrap();
+        assert_eq!(after.fill, Fill::Solid(color));
+        assert!(app.shown_span(after).unwrap().fill.is_none());
+        assert_eq!(app.engine.undo_len(), steps + 1);
+        app.undo();
+        let restored = app.doc().find_shape(id).unwrap();
+        assert_eq!(restored.fill, before.fill);
+        assert_eq!(app.shown_span(restored), app.shown_span(&before));
     }
 
     /// #4869: dragging in the text's fill picker adds only the colour let
