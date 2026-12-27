@@ -82,6 +82,11 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
             }
         });
     });
+    if (app.ai_image.info || app.ai_image.mode == Mode::Draw || app.ai_image.results.is_empty())
+        && crate::ai_gallery::gallery(|g| g.enlarged)
+    {
+        close_enlarged(ui.ctx());
+    }
     if app.ai_image.info {
         egui::ScrollArea::vertical()
             .id_salt("aigen_info")
@@ -1168,7 +1173,7 @@ fn enlarged_window(app: &mut App, ctx: &egui::Context) {
     let count = app.ai_image.results.len();
     let shown = app.ai_image.result_index;
     if count == 0 || shown >= count {
-        crate::ai_gallery::gallery_mut(|g| g.enlarged = false);
+        close_enlarged(ctx);
         return;
     }
     let id = egui::Id::new("aigen_enlarged");
@@ -1243,7 +1248,7 @@ fn enlarged_window(app: &mut App, ctx: &egui::Context) {
         app.ai_image.result_index = next;
     }
     if !open {
-        crate::ai_gallery::gallery_mut(|g| g.enlarged = false);
+        close_enlarged(ctx);
     }
 }
 
@@ -1567,6 +1572,18 @@ fn texture(ctx: &egui::Context, png: &[u8]) -> Option<egui::TextureHandle> {
     Some(t)
 }
 
+// The optional slot lets the last handle leave the context before it drops.
+type PreviewSlot = Option<((u64, u32), egui::TextureHandle)>;
+
+fn preview_key() -> egui::Id {
+    egui::Id::new("aigen_large_texture")
+}
+
+fn close_enlarged(ctx: &egui::Context) {
+    crate::ai_gallery::gallery_mut(|g| g.enlarged = false);
+    drop(ctx.data_mut(|d| d.remove_temp::<PreviewSlot>(preview_key())));
+}
+
 /// Keep just one larger texture. Switching candidates replaces this slot
 /// without retaining a high-resolution copy of every result.
 fn enlarged_texture(ctx: &egui::Context, png: &[u8]) -> Option<egui::TextureHandle> {
@@ -1575,16 +1592,20 @@ fn enlarged_texture(ctx: &egui::Context, png: &[u8]) -> Option<egui::TextureHand
     let mut h = std::collections::hash_map::DefaultHasher::new();
     png.hash(&mut h);
     let signature = (h.finish(), limit);
-    let key = egui::Id::new("aigen_large_texture");
-    type Cached = ((u64, u32), egui::TextureHandle);
+    let key = preview_key();
     if let Some((_, texture)) = ctx
-        .data(|d| d.get_temp::<Cached>(key))
+        .data(|d| d.get_temp::<PreviewSlot>(key).flatten())
         .filter(|(cached, _)| *cached == signature)
     {
         return Some(texture);
     }
     let texture = load_gallery_texture(ctx, png, limit)?;
-    ctx.data_mut(|d| d.insert_temp(key, (signature, texture.clone())));
+    let old = ctx.data_mut(|d| {
+        let old = d.remove_temp::<PreviewSlot>(key);
+        d.insert_temp(key, Some((signature, texture.clone())));
+        old
+    });
+    drop(old);
     Some(texture)
 }
 
@@ -2398,9 +2419,12 @@ mod tests {
                 &tr("aigen.gallery_enlarge")
             ));
             assert!(crate::ai_gallery::gallery(|g| g.enlarged));
+            let cached = || ctx.data(|d| d.get_temp::<PreviewSlot>(preview_key()).flatten().is_some());
+            assert!(cached());
             // Dismiss the floating preview before clicking the panel underneath.
             assert!(click_label(&ctx, &mut app, 360.0, 900.0, "Close window"));
             assert!(!crate::ai_gallery::gallery(|g| g.enlarged));
+            assert!(!cached());
             // Making the picture again: the panel takes the settings of
             // the pictures, and nothing is sent and nothing is billed
             // until the user presses Generate.
