@@ -145,7 +145,7 @@ pub fn tool_tooltip(ui: &mut Ui, tool: Tool, keys: &str) {
             keys
         )
     };
-    ui.set_max_width(260.0);
+    ui.set_max_width((ui.ctx().content_rect().width() - 16.0).clamp(1.0, 260.0));
     ui.label(egui::RichText::new(head).font(theme::bold(12.0)));
     ui.label(egui::RichText::new(tr(&format!("tooldesc.{}", tool.id()))).size(12.0));
 }
@@ -779,15 +779,19 @@ fn tool_button(
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let has_flyout = listed.len() > 1;
     let keyboard_group = egui::Id::new("toolbox_keyboard_flyout");
-    let keyboard_start = has_flyout && resp.has_focus() && ui.input_mut(|input| {
-        input.modifiers.matches_exact(egui::Modifiers::ALT)
-            && input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown)
-    });
+    let keyboard_start = has_flyout
+        && resp.enabled()
+        && resp.has_focus()
+        && ui.input_mut(|input| {
+            input.modifiers.matches_exact(egui::Modifiers::ALT)
+                && input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown)
+        });
     if keyboard_start {
         app.flyout_open = Some(gi);
         ui.data_mut(|d| d.insert_temp(keyboard_group, gi));
     }
-    let keyboard_open = ui.data(|d| d.get_temp::<usize>(keyboard_group)) == Some(gi);
+    let keyboard_open =
+        ui.data(|d| d.get_temp::<usize>(keyboard_group)) == Some(gi) && app.flyout_open == Some(gi);
     let name = shown.name();
     let keys = tool_keys(app, shown);
     let accessible_name = if keys.is_empty() { name } else { format!("{name} ({keys})") };
@@ -925,7 +929,7 @@ fn tool_button(
         && ui
             .ctx()
             .data(|d| d.get_temp::<bool>(flyout_press_id).unwrap_or(false));
-    if resp.clicked() && !(has_flyout && on_arrow) && !opened_by_press {
+    if resp.clicked() && !keyboard_start && !(has_flyout && on_arrow) && !opened_by_press {
         app.flyout_open = None;
         if crate::ui::bar_items::customization_open(app) {
             crate::ui::options::pick_bar_item(app, shown.id());
@@ -937,7 +941,7 @@ fn tool_button(
     // every node, Text every text object (with Shift, added to the
     // selection), Zoom fits the drawing, Rectangle adds a frame around
     // the page (with Shift, around the selection).
-    if resp.double_clicked() {
+    if resp.double_clicked() && !(has_flyout && on_arrow) {
         match shown {
             Tool::Pick => app.select_all(),
             Tool::Zoom => app.zoom_to_fit(),
@@ -948,13 +952,18 @@ fn tool_button(
             // The Text tool selects every text object in reach; with
             // Shift it adds them to the selection (#4575).
             Tool::Text => app.select_all_text(ui.input(|i| i.modifiers.shift)),
+            // Preserve the special actions above. Else double-clicking
+            // the icon is an alternative to holding it down.
+            _ if has_flyout && !crate::ui::bar_items::customization_open(app) => {
+                app.flyout_open = Some(gi);
+            }
             _ => {}
         }
     }
     if app.flyout_open == Some(gi) {
         flyout(app, ui, gi, &resp, dock, keyboard_start, keyboard_open);
     }
-    if keyboard_open && app.flyout_open != Some(gi) {
+    if app.flyout_open != Some(gi) && ui.data(|d| d.get_temp::<usize>(keyboard_group)) == Some(gi) {
         ui.data_mut(|d| d.remove::<usize>(keyboard_group));
     }
     if primary_released {
@@ -1017,7 +1026,60 @@ fn flyout(
         .filter(|t| listed.contains(t))
         .unwrap_or(listed[0]);
     let (fly_icon, fly_row) = flyout_metrics();
+    let screen = ui.ctx().content_rect();
     let mut close = false;
+    let mut confirm = false;
+    let mut escape = false;
+    let mut moved = keyboard_start;
+    let cursor_id = trigger.id.with("variant");
+    let mut cursor = shown;
+    if keyboard_open {
+        if !keyboard_start {
+            cursor = ui
+                .data(|d| d.get_temp::<Tool>(cursor_id))
+                .filter(|t| listed.contains(t))
+                .unwrap_or(shown);
+        }
+        // Navigate only the visible variants. Consume events in order so
+        // an arrow and Enter in one frame pick the newly highlighted row.
+        let mut index = listed.iter().position(|t| *t == cursor).unwrap_or_default();
+        let n = listed.len();
+        ui.input_mut(|input| {
+            input.events.retain(|event| {
+                use egui::Key;
+                let egui::Event::Key {
+                    key,
+                    modifiers,
+                    pressed: true,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                if confirm || escape {
+                    return true;
+                }
+                match key {
+                    Key::Tab if modifiers.shift_only() => index = (index + n - 1) % n,
+                    _ if modifiers.any() => return true,
+                    Key::ArrowDown | Key::Tab => index = (index + 1) % n,
+                    Key::ArrowUp => index = (index + n - 1) % n,
+                    Key::Home => index = 0,
+                    Key::End => index = n - 1,
+                    Key::Enter | Key::Space => confirm = true,
+                    Key::Escape => escape = true,
+                    _ => return true,
+                }
+                moved = true;
+                false
+            })
+        });
+        if moved {
+            ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            cursor = listed.get(index).copied().unwrap_or(shown);
+            ui.data_mut(|d| d.insert_temp(cursor_id, cursor));
+        }
+    }
     let area = egui::Area::new(egui::Id::new(("flyout", gi)))
         .pivot(pivot)
         .fixed_pos(pos)
@@ -1041,79 +1103,107 @@ fn flyout(
                         .fold(0.0_f32, f32::max)
                         + 98.0
                         + fly_icon;
-                    for (i, t) in listed.iter().enumerate() {
-                        let (r, rr) =
-                            ui.allocate_exact_size(Vec2::new(row_w, fly_row), Sense::click());
-                        let tool_now = app.toolbox_tool();
-                        let current =
-                            *t == tool_now || (*t == shown && !group.tools.contains(&tool_now));
-                        rr.widget_info(|| egui::WidgetInfo::selected(
-                            egui::WidgetType::SelectableLabel, true, current, t.name(),
-                        ));
-                        if keyboard_start && *t == shown {
-                            rr.request_focus();
-                        }
-                        if rr.hovered() || rr.has_focus() {
-                            ui.painter().rect_filled(r, 0.0, Tokens::tool_hover());
-                        }
-                        // A check mark beside the tool the button shows.
-                        if current {
-                            let c = Pos2::new(r.min.x + 9.0, r.center().y);
-                            let s = Stroke::new(1.4, Tokens::icon());
-                            ui.painter().line_segment(
-                                [c + Vec2::new(-3.5, 0.0), c + Vec2::new(-1.0, 3.0)],
-                                s,
-                            );
-                            ui.painter().line_segment(
-                                [c + Vec2::new(-1.0, 3.0), c + Vec2::new(4.0, -3.5)],
-                                s,
-                            );
-                        }
-                        let icon = Rect::from_center_size(
-                            Pos2::new(r.min.x + 21.0 + fly_icon / 2.0, r.center().y),
-                            Vec2::splat(fly_icon),
-                        );
-                        icons::draw(
-                            ui.painter(),
-                            icon,
-                            *t,
-                            icons::tool_color(*t, Tokens::icon()),
-                        );
-                        ui.painter().text(
-                            Pos2::new(r.min.x + 28.0 + fly_icon, r.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            t.name(),
-                            egui::FontId::proportional(12.0),
-                            Tokens::text(),
-                        );
-                        let keys = tool_keys(app, *t);
-                        if !keys.is_empty() {
-                            ui.painter().text(
-                                Pos2::new(r.max.x - 8.0, r.center().y),
-                                egui::Align2::RIGHT_CENTER,
-                                &keys,
-                                egui::FontId::proportional(12.0),
-                                Tokens::text(),
-                            );
-                        }
-                        if rr.on_hover_ui(|ui| tool_tooltip(ui, *t, &keys)).clicked() {
-                            if crate::ui::bar_items::customization_open(app) {
-                                crate::ui::options::pick_bar_item(app, t.id());
-                            } else {
-                                app.choose_tool(*t);
+                    let row_w = row_w.min((screen.width() - 18.0).max(1.0));
+                    ui.set_width(row_w);
+                    egui::ScrollArea::vertical()
+                        .max_height((screen.height() - 12.0).max(1.0))
+                        .min_scrolled_height(0.0)
+                        .show(ui, |ui| {
+                            for (i, t) in listed.iter().enumerate() {
+                                let (r, rr) = ui
+                                    .allocate_exact_size(Vec2::new(row_w, fly_row), Sense::click());
+                                let tool_now = app.toolbox_tool();
+                                let current = *t == tool_now
+                                    || (*t == shown && !group.tools.contains(&tool_now));
+                                let keys = tool_keys(app, *t);
+                                rr.widget_info(|| {
+                                    egui::WidgetInfo::selected(
+                                        egui::WidgetType::SelectableLabel,
+                                        true,
+                                        current,
+                                        if keys.is_empty() {
+                                            t.name()
+                                        } else {
+                                            format!("{} ({keys})", t.name())
+                                        },
+                                    )
+                                });
+                                if keyboard_open
+                                    && *t == cursor
+                                    && (moved || ui.memory(|m| m.focused().is_none()))
+                                {
+                                    rr.request_focus();
+                                    rr.scroll_to_me(None);
+                                }
+                                if keyboard_open && rr.has_focus() {
+                                    ui.memory_mut(|m| {
+                                        m.set_focus_lock_filter(
+                                            rr.id,
+                                            egui::EventFilter {
+                                                escape: true,
+                                                tab: true,
+                                                vertical_arrows: true,
+                                                ..Default::default()
+                                            },
+                                        );
+                                    });
+                                }
+                                if rr.hovered() || rr.has_focus() {
+                                    ui.painter().rect_filled(r, 0.0, Tokens::tool_hover());
+                                }
+                                // A check mark beside the tool the button shows.
+                                if current {
+                                    let c = Pos2::new(r.min.x + 9.0, r.center().y);
+                                    let s = Stroke::new(1.4, Tokens::icon());
+                                    ui.painter().line_segment(
+                                        [c + Vec2::new(-3.5, 0.0), c + Vec2::new(-1.0, 3.0)],
+                                        s,
+                                    );
+                                    ui.painter().line_segment(
+                                        [c + Vec2::new(-1.0, 3.0), c + Vec2::new(4.0, -3.5)],
+                                        s,
+                                    );
+                                }
+                                let icon = Rect::from_center_size(
+                                    Pos2::new(r.min.x + 21.0 + fly_icon / 2.0, r.center().y),
+                                    Vec2::splat(fly_icon),
+                                );
+                                icons::draw(
+                                    ui.painter(),
+                                    icon,
+                                    *t,
+                                    icons::tool_color(*t, Tokens::icon()),
+                                );
+                                paint_tool_label(
+                                    ui,
+                                    r,
+                                    r.min.x + 28.0 + fly_icon,
+                                    &t.name(),
+                                    &keys,
+                                    false,
+                                    Tokens::text(),
+                                );
+                                let clicked =
+                                    rr.on_hover_ui(|ui| tool_tooltip(ui, *t, &keys)).clicked();
+                                if (clicked || (confirm && *t == cursor)) && !escape {
+                                    if crate::ui::bar_items::customization_open(app) {
+                                        crate::ui::options::pick_bar_item(app, t.id());
+                                    } else {
+                                        app.choose_tool(*t);
+                                    }
+                                    close = true;
+                                }
+                                if SEPARATE_AFTER.contains(t) && i + 1 < listed.len() {
+                                    let (sr, _) = ui
+                                        .allocate_exact_size(Vec2::new(row_w, 7.0), Sense::hover());
+                                    ui.painter().hline(
+                                        sr.x_range().shrink(6.0),
+                                        sr.center().y,
+                                        Stroke::new(1.0, Tokens::border()),
+                                    );
+                                }
                             }
-                            close = true;
-                        }
-                        if SEPARATE_AFTER.contains(t) && i + 1 < listed.len() {
-                            let (sr, _) =
-                                ui.allocate_exact_size(Vec2::new(row_w, 7.0), Sense::hover());
-                            ui.painter().hline(
-                                sr.x_range().shrink(6.0),
-                                sr.center().y,
-                                Stroke::new(1.0, Tokens::border()),
-                            );
-                        }
-                    }
+                        });
                 });
         });
     // Close when the pointer wanders away from the flyout and its button
@@ -1137,8 +1227,6 @@ fn flyout(
             p.x <= button.max.x + 2.0 && p.x >= button.min.x - 4.0
         }
     });
-    let escape = keyboard_open
-        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     if escape || (close && keyboard_open) {
         trigger.request_focus();
     }
@@ -1237,6 +1325,43 @@ fn quick_customize_button(app: &mut App, ui: &mut Ui) {
     .rich_tip(tr("toolbox.quick_customize"));
 }
 
+/// Use the same docking path as the bar menu, leaving a side dock
+/// where it is. Keep the last tool, the hidden rows and the floating
+/// grid size, so moving back to a floating grid still works.
+fn single_column_button(app: &mut App, ui: &mut Ui) -> egui::Response {
+    use crate::settings::Captions;
+    use crate::ui::bars::{self, Bar, Dock};
+    let side = matches!(
+        app.settings.bars.dock(Bar::Toolbox),
+        Dock::Left | Dock::Right
+    );
+    let enabled = if side {
+        app.settings.toolbox_captions != Captions::ImageOnly
+            || app.settings.panel_widths.contains_key("toolbox")
+    } else {
+        !app.settings.bars.locked
+    };
+    let response = ui
+        .add_enabled(
+            enabled,
+            crate::ui::btn_icons::Ib::with_text(
+                "bars.property_keep_rows",
+                tr("toolbox.single_column"),
+            ),
+        )
+        .rich_tip(tr("toolbox.single_column_tip"));
+    if response.clicked() {
+        if !side {
+            bars::move_bar(app, Bar::Toolbox, Dock::Left, None);
+        }
+        app.settings.toolbox_captions = Captions::ImageOnly;
+        // A manually resized column otherwise keeps its old width.
+        app.settings.panel_widths.remove("toolbox");
+        ui.close();
+    }
+    response
+}
+
 /// The "+" menu: a section per flyout, its header (a check box, the
 /// flyout's picture and name) showing or hiding the flyout, then a row
 /// per tool of a flyout of several (a check box, the tool's picture,
@@ -1266,9 +1391,12 @@ pub(crate) fn quick_customize_menu(app: &mut App, ui: &mut Ui) {
         }
         widest + 2.0 * QC_PAD
     });
+    let width = width.min((ui.ctx().content_rect().width() - 28.0).max(1.0));
     ui.set_width(width);
     ui.spacing_mut().item_spacing.y = 0.0;
-    let max_h = (ui.ctx().content_rect().height() - 140.0).clamp(200.0, 640.0);
+    single_column_button(app, ui);
+    ui.separator();
+    let max_h = (ui.ctx().content_rect().height() - 164.0).clamp(24.0, 640.0);
     egui::ScrollArea::vertical()
         .max_height(max_h)
         .auto_shrink([false, true])
@@ -1425,28 +1553,50 @@ fn qc_row(ui: &mut Ui, row: QcRow) -> egui::Response {
     };
     icons::draw(p, ir, row.tool, tint);
     x += icon + QC_GAP;
-    let font = if row.bold {
+    paint_tool_label(ui, r, x, &row.name, &row.keys, row.bold, text);
+    resp
+}
+
+/// Give the name and the user-defined shortcuts separate space. Full
+/// names and bindings remain in the tooltip even at narrow widths.
+fn paint_tool_label(
+    ui: &Ui,
+    rect: Rect,
+    left: f32,
+    name: &str,
+    keys: &str,
+    bold: bool,
+    text: egui::Color32,
+) {
+    let right = rect.right() - 8.0;
+    let room = (right - left).max(0.0);
+    let layout = |label: &str, width: f32, font, color| {
+        let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+        ui.painter().layout_job(job)
+    };
+    let mut name_room = room;
+    if !keys.is_empty() {
+        let hint = Tokens::text_dim();
+        let galley = layout(keys, room * 0.45, caption_font(), hint);
+        let pos = Pos2::new(
+            right - galley.size().x,
+            rect.center().y - galley.size().y / 2.0,
+        );
+        name_room = pos.x - left - 6.0;
+        ui.painter().galley(pos, galley, hint);
+    }
+    let font = if bold {
         theme::bold(12.0)
     } else {
-        egui::FontId::proportional(12.0)
+        caption_font()
     };
-    p.text(
-        Pos2::new(x, r.center().y),
-        egui::Align2::LEFT_CENTER,
-        &row.name,
-        font,
+    let galley = layout(name, name_room, font, text);
+    ui.painter().galley(
+        Pos2::new(left, rect.center().y - galley.size().y / 2.0),
+        galley,
         text,
     );
-    if !row.keys.is_empty() {
-        p.text(
-            Pos2::new(r.max.x - QC_PAD - 4.0, r.center().y),
-            egui::Align2::RIGHT_CENTER,
-            &row.keys,
-            egui::FontId::proportional(12.0),
-            Tokens::text_dim(),
-        );
-    }
-    resp
 }
 
 /// The "+" menu > Customize...: Options > Customization > Commands on
@@ -1608,6 +1758,170 @@ mod tests {
         flyout_pointer_frame(ctx, app, vec![egui::Event::PointerMoved(pos)], 0.5);
         flyout_pointer_frame(ctx, app, vec![flyout_press(pos, true)], 0.02);
         flyout_pointer_frame(ctx, app, vec![flyout_press(pos, false)], 0.02);
+    }
+
+    #[test]
+    fn double_click_opens_variants_without_replacing_special_actions() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.choose_tool(Tool::Pan);
+        app.choose_tool(Tool::Pick);
+        let zoom = flyout_pointer_frame(&ctx, &mut app, vec![], 0.1)[1].center();
+        click_flyout_button(&ctx, &mut app, zoom);
+        assert_eq!(app.toolbox_tool(), Tool::Pan);
+        assert_eq!(app.flyout_open, None);
+        flyout_pointer_frame(&ctx, &mut app, vec![flyout_press(zoom, true)], 0.04);
+        flyout_pointer_frame(&ctx, &mut app, vec![flyout_press(zoom, false)], 0.04);
+        assert_eq!(app.flyout_open, Some(group_of(Tool::Pan)));
+    }
+
+    #[test]
+    fn single_icon_column_keeps_the_side_lock_and_remembered_variants() {
+        use crate::settings::Captions;
+        use crate::ui::bars::{Bar, Dock};
+
+        for (dock, locked, expected) in [
+            (Dock::Right, true, Dock::Right),
+            (Dock::Left, false, Dock::Left),
+            (Dock::Floating, false, Dock::Left),
+            (Dock::Top, false, Dock::Left),
+            (Dock::Top, true, Dock::Top),
+        ] {
+            let mut app = App::headless();
+            let ctx = crate::theme::ui_context();
+            app.settings.bars.set_dock(Bar::Toolbox, dock);
+            app.settings.bars.locked = locked;
+            app.settings.bars.toolbox_size = Some([4., 7.]);
+            app.settings.panel_widths.insert("toolbox".into(), 196);
+            app.settings.panel_widths.insert("layers".into(), 285);
+            app.settings.toolbox_captions = if dock == Dock::Left {
+                Captions::ImageOnly
+            } else {
+                Captions::CaptionRight
+            };
+            app.toolbox_caption_w = 160.;
+            app.choose_tool(Tool::Pan);
+            app.choose_tool(Tool::Pick);
+            let mut frame = |events| {
+                let mut button = Rect::NOTHING;
+                let _ = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(180., 200.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ui.scope_builder(egui::UiBuilder::new().closable(), |ui| {
+                            button = single_column_button(&mut app, ui).rect;
+                        });
+                    },
+                );
+                button
+            };
+            let button = frame(vec![]);
+            assert!(button.right() <= 180.);
+            let pos = button.center();
+            frame(vec![
+                egui::Event::PointerMoved(pos),
+                flyout_press(pos, true),
+            ]);
+            frame(vec![flyout_press(pos, false)]);
+            assert_eq!(app.settings.bars.dock(Bar::Toolbox), expected);
+            if dock == Dock::Top && locked {
+                assert_eq!(app.settings.toolbox_captions, Captions::CaptionRight);
+                assert_eq!(app.settings.panel_widths.get("toolbox"), Some(&196));
+            } else {
+                assert_eq!(column_width(&app), Tokens::tool_button() + 6.);
+                assert!(!app.settings.panel_widths.contains_key("toolbox"));
+            }
+            assert_eq!(app.settings.panel_widths.get("layers"), Some(&285));
+            assert_eq!(app.settings.bars.toolbox_size, Some([4., 7.]));
+            assert_eq!(app.toolbox_last[group_of(Tool::Zoom)], Tool::Pan);
+            assert_eq!(app.toolbox_tool(), Tool::Pick);
+        }
+    }
+
+    #[test]
+    fn ui_pr382_shots() {
+        use crate::settings::Captions;
+        use crate::ui::bars::Dock;
+        use egui::{Key, Modifiers};
+
+        let gi = group_of(Tool::Zoom);
+        for width in [180., 240., 340.] {
+            let mut app = App::headless();
+            let ctx = crate::theme::ui_context();
+            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 180.));
+            let frame = |app: &mut App, keys: &[Key], modifiers| {
+                let mut id = egui::Id::NULL;
+                let events = std::iter::once(egui::Event::ModifiersChanged(modifiers))
+                    .chain(keys.iter().map(|&key| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    }))
+                    .collect();
+                let _ = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        id = ui.next_auto_id();
+                        tool_button(
+                            app,
+                            ui,
+                            gi,
+                            Tokens::tool_button(),
+                            Captions::ImageOnly,
+                            Dock::Left,
+                        );
+                    },
+                );
+                id
+            };
+            let id = frame(&mut app, &[], Modifiers::NONE);
+            ctx.memory_mut(|m| m.request_focus(id));
+            frame(&mut app, &[Key::ArrowDown], Modifiers::ALT);
+            frame(&mut app, &[], Modifiers::NONE);
+            assert_eq!(app.flyout_open, Some(gi));
+            let list = ctx
+                .data(|d| d.get_temp::<FlyoutAim>(flyout_aim_id()))
+                .unwrap()
+                .list;
+            assert!(
+                list.is_positive() && screen.expand(0.5).contains_rect(list),
+                "{list:?}"
+            );
+            frame(&mut app, &[Key::ArrowDown, Key::Enter], Modifiers::NONE);
+            assert_eq!(app.tool, Tool::Pan);
+            assert_eq!(app.toolbox_tool(), Tool::Pan);
+            assert_eq!(app.toolbox_last[gi], Tool::Pan);
+            assert_eq!(app.flyout_open, None);
+            assert!(ctx.memory(|m| m.has_focus(id)));
+            app.choose_tool(Tool::Pick);
+            frame(&mut app, &[Key::ArrowDown], Modifiers::ALT);
+            frame(&mut app, &[Key::ArrowUp], Modifiers::NONE);
+            frame(&mut app, &[Key::Escape], Modifiers::NONE);
+            assert_eq!(app.flyout_open, None);
+            assert_eq!(app.toolbox_tool(), Tool::Pick);
+            assert_eq!(app.toolbox_last[gi], Tool::Pan);
+            assert!(ctx.memory(|m| m.has_focus(id)));
+        }
+
+        if std::env::var_os("FANGCUN_SHOTS").is_some() {
+            let mut app = App::headless();
+            app.settings.toolbox_captions = Captions::ImageOnly;
+            app.choose_tool(Tool::Bezier);
+            app.flyout_open = Some(group_of(Tool::Bezier));
+            crate::batch_shot::render("382", 260., 590., |ui| {
+                ui.set_width(column_width(&app));
+                toolbox(&mut app, ui, Dock::Left);
+            });
+        }
     }
 
     /// Hovering switches the list; a click on its button chooses the
