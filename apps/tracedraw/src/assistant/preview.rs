@@ -45,6 +45,8 @@ pub struct PreviewState {
     pub after: Rect,
     /// true shows the old box, false the previewed new box.
     pub show_before: bool,
+    /// A precise move is a single, optional step in the comparison card.
+    pub(crate) checked: bool,
 }
 
 impl PreviewState {
@@ -77,7 +79,7 @@ impl PreviewState {
     /// The box shown now: the original box in the before view, the
     /// previewed box in the after view.
     pub fn shown_bounds(&self) -> Rect {
-        if self.show_before {
+        if self.show_before || !self.checked {
             self.before
         } else {
             self.after
@@ -136,6 +138,7 @@ pub fn build(
         before,
         after,
         show_before: false,
+        checked: true,
     })
 }
 
@@ -144,6 +147,9 @@ pub fn build(
 /// or the target guard refuses the selection now; in either case the
 /// original drawing is unchanged when `None` is returned.
 pub fn apply(app: &mut App) -> Option<usize> {
+    if !app.assistant_preview.as_ref()?.checked {
+        return None;
+    }
     let preview = app.assistant_preview.take()?;
     if !preview.is_valid(app) {
         super::history::failed(app);

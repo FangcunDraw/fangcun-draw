@@ -8,20 +8,15 @@
 
 ## 范围与边界
 
-本模块为助手的「预览 / 已应用变更对比卡」提供纯逻辑模型：把多步预览
-（`sequence::SequencePreview`）的每一步渲染成一行，每行带一个勾选框，由勾选
-决定宿主是否应用该步。模块只负责数据与少量操作：行的生成、勾选、计数、
-应用范围、提示状态、窄宽度布局阈值与类型化错误；不做界面渲染，不含 24 种
-语言包键，也不改动现有的助手面板。
+助手的指令预览、本地离线解析预览和精确移动预览共用一张对比卡。
+卡片常驻「尚未修改原稿」提示，列出勾选的步骤数和将应用的对象数。选区原始框
+与预览框同时显示位置、宽高。包含字号调整时还显示前后最大字号。可用宽度
+不足 480 时上下排列，达到 480 后左右并排。
 
-模块本身不持有 `&mut App`，因此不会修改文档；真正的改动由宿主用
-`apply_scope()` 返回的步骤下标交给现有的 `sequence` / `batch` 执行器完成。整段
-预览在一个批次里执行，一次撤销即可恢复原图，未勾选的行不进入应用范围，因而
-不会被应用。
-
-本次不做界面，因此没有截图、没有语言包键，也未改 `docs/features.md`、
-`DesignTasks-v1.1.csv` 或其他模块行为。对比卡界面、24 种语言键与截图在后续
-PR 完成。
+纯逻辑模型只管理行、勾选和范围，不持有文档。勾选变化时，宿主先核对原始
+快照，再按原顺序把选中的指令重新模拟在文档副本上。去掉前一步后，余下步骤
+从正确的位置和字号开始。全部取消勾选时，预览框恢复为原始框，应用按钮不可用，
+可以重新勾选。取消或关闭不写入文档、历史或保存状态。
 
 ## 接口
 
@@ -161,41 +156,38 @@ let _ = diff.cancel();
 
 ## 接入方式
 
-`apps/tracedraw/src/assistant/mod.rs` 在 `preview` 之后注册一行：
+- `ui/assistant_docker/comparison.rs` 负责共享卡片与按钮。指令入口和精确移动入口由
+  `ui/assistant_docker.rs` 调用，离线解析入口由 `assistant/panel.rs` 调用，各自持有独立预览。
+- `assistant/sequence.rs` 保存初始步骤和可恢复的勾选状态。
+  `with_checked` 校验原始快照后，利用 `apply_scope()` 选择指令并重新构建实际执行计划。
+  未勾选的步骤不进入批次，后续追加指令沿用当前生效的步骤。
+- `assistant/panel_input.rs` 与 `assistant/preview.rs` 拦截空选应用。
+  文档、页面或选区变化后原预览只允许取消。应用继续使用既有的目标校验和批次执行器，
+  对象锁定或计划过期时拒绝修改。一次撤销可恢复整个已应用批次。
+- 新增文案为 `assistant.diff_unchanged`、`assistant.diff_selected`、`assistant.diff_include`
+  和 `assistant.diff_font`，使用项目的 24 个语言包。
 
-```rust
-pub mod preview_diff;
-```
+## 验证方法
 
-后续 PR 在助手面板绘制对比卡：对每行显示标签、变换前后框与勾选框；用户取消
-勾选时调用 `set_checked`；点「应用」时把 `apply_scope()` 的步骤下标交给现有
-执行器，成功后调用 `mark_applied()`；点「取消 / 关闭」时调用 `cancel()`。宽度
-变化时用 `layout(width)` 选择左右并排或上下堆叠。多语言键与截图在后续 PR 补齐。
-
-云端可运行以下命令验证：
+在仓库根目录执行以下离线测试。
 
 ```sh
-cargo test -p tracedraw --lib assistant::preview_diff
-cargo clippy --workspace --tests
-cargo build -p tracedraw
+cargo test -p tracedraw --lib preview_diff
+cargo test -p tracedraw --lib ui_pr356_shots
+cargo test -p tracedraw --lib assistant::panel
+cargo test -p tracedraw --lib assistant::sequence
+cargo test -p tracedraw --lib ui::assistant_docker
 ```
 
-## 本地验证结果与未验证项
+`ui_pr356_shots` 使用虚构矩形，模拟鼠标取消第一项，核对后两步的实际位置，
+再点应用并撤销。测试还检查 180、320、479、480 和 560 宽度时前后文本的位置、
+控件边界与原稿未改动提示。截图可在 320 宽度以 100% 和 150% 比例记录。
+其余集成测试覆盖全不选、重新勾选、取消、选区过期、精确移动和混选文字的后续指令。
 
-本地环境没有 Rust 工具链（无 `cargo`、`rustfmt`、`clippy`、`rustc`），因此：
+手工验收时，可在空白文档中画一个矩形，选中后提交「上移 3 毫米，右移 4 毫米，
+下移 2 毫米」。取消勾选第一项后，预览应仅右移 4 毫米并下移 2 毫米。点击取消应保持
+矩形位置与保存状态。再次提交并按同样方式勾选，点击应用后一次撤销应回到初始位置。
 
-- 已完成：对照真实源码逐项复核 `sequence::SequencePreview`、`StepPreview`、
-  `Intent`、`MoveDirection`、`Rect` 的字段与导入路径，以及 `batch::MAX_STEPS`
-  的取值；按编译器视角检查所有权、借用、类型与全部测试断言；确认非测试代码
-  没有 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，没有对用户或
-  文件数据的裸索引，没有 `std::fs`、`std::env`、`std::process`、时钟、网络或
-  线程调用，无 em dash，未改动其他模块，仅新增本文件、`mod.rs` 一行与本文档。
-- 未验证：真实编译与 `cargo test` 运行结果、`cargo clippy --tests` 告警、
-  `rustfmt` 格式检查、wasm32 构建；需要云端 CI 运行上面的命令确认。
+## 回退
 
-## 可回退方法
-
-删除 `apps/tracedraw/src/assistant/preview_diff.rs`、`docs/fangcun/e68-preview-diff.md`，
-并移除 `apps/tracedraw/src/assistant/mod.rs` 中的 `pub mod preview_diff;` 一行即可。
-该模块自包含，没有其他模块引用，也没有界面或语言包改动，回退不影响预览、
-批次执行或其他功能。
+按提交整体回退模型、助手预览入口、语言包及相关测试和文档。本功能不改动文件格式或用户配置。

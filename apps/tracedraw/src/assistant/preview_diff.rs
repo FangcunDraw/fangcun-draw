@@ -208,9 +208,13 @@ impl PreviewDiff {
     /// A preview longer than [`MAX_ROWS`] has its tail truncated and the
     /// flag set (a real preview never exceeds the limit).
     pub fn from_preview(preview: &SequencePreview) -> PreviewDiff {
+        Self::from_steps(&preview.steps)
+    }
+
+    pub(super) fn from_steps(steps: &[StepPreview]) -> PreviewDiff {
         let mut rows: Vec<DiffRow> = Vec::new();
         let mut truncated = false;
-        for (index, step) in preview.steps.iter().enumerate() {
+        for (index, step) in steps.iter().enumerate() {
             if index >= MAX_ROWS {
                 truncated = true;
                 break;

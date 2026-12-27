@@ -492,7 +492,7 @@ pub fn status(app: &App) -> PanelStatus {
     if let Some(preview) = app.assistant_sequence.as_ref() {
         if preview.is_valid(app) {
             return PanelStatus::WaitingForApply {
-                count: preview.snapshot.len(),
+                count: preview.target_count(),
             };
         }
         return PanelStatus::PreviewStale;
@@ -500,7 +500,7 @@ pub fn status(app: &App) -> PanelStatus {
     if let Some(preview) = app.assistant_preview.as_ref() {
         if preview.is_valid(app) {
             return PanelStatus::WaitingForApply {
-                count: preview.len(),
+                count: if preview.checked { preview.len() } else { 0 },
             };
         }
         return PanelStatus::PreviewStale;
@@ -782,6 +782,43 @@ pub fn submit(app: &mut App) -> SubmitOutcome {
     }
 }
 
+/// Rebuild only on an explicit change, never on repaint. Replaying the
+/// remaining intents on a copy gives later steps the correct starting
+/// point. A stale card must never rebind itself to the current selection.
+pub(crate) fn check_step(app: &mut App, index: usize, checked: bool) -> Result<(), SequenceError> {
+    let intents = if let Some(plan) = app.assistant_sequence.as_ref() {
+        let rebuilt = plan.with_checked(app, index, checked)?;
+        let selected = rebuilt.steps.iter().map(|step| step.intent).collect();
+        app.assistant_sequence = Some(rebuilt);
+        selected
+    } else {
+        let preview = app.assistant_preview.as_ref().ok_or(SequenceError::Empty)?;
+        if index != 0 || !preview.is_valid(app) {
+            return Err(SequenceError::Blocked);
+        }
+        let preview = app.assistant_preview.as_mut().ok_or(SequenceError::Empty)?;
+        preview.checked = checked;
+        if checked {
+            vec![Intent::Move {
+                direction: preview.direction,
+                distance_mm: preview.distance_mm,
+            }]
+        } else {
+            Vec::new()
+        }
+    };
+    // A pending follow-up must not silently restore a discarded step.
+    if let Some(last) = app
+        .assistant_panel
+        .last_batch
+        .as_mut()
+        .filter(|last| !last.applied)
+    {
+        last.intents = intents;
+    }
+    Ok(())
+}
+
 /// What `apply_current` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyOutcome {
@@ -797,6 +834,14 @@ pub enum ApplyOutcome {
 /// exact-move preview), consuming it. The applied batch's targets stay
 /// remembered for a follow-up.
 pub fn apply_current(app: &mut App) -> ApplyOutcome {
+    if app
+        .assistant_sequence
+        .as_ref()
+        .is_some_and(SequencePreview::is_empty)
+        || app.assistant_preview.as_ref().is_some_and(|p| !p.checked)
+    {
+        return ApplyOutcome::Nothing;
+    }
     if let Some(preview) = app.assistant_sequence.take() {
         let steps = preview.len();
         let plan_id = app.assistant_panel.next_plan_id();
@@ -837,7 +882,9 @@ fn mark_applied(app: &mut App, count: usize) {
 /// Cancel the pending preview and any clarification. An applied batch is
 /// kept for follow-ups; an unapplied one is forgotten.
 pub fn cancel_pending(app: &mut App) {
-    app.assistant_sequence = None;
+    if let Some(mut preview) = app.assistant_sequence.take() {
+        preview.choices.diff.cancel();
+    }
     app.assistant_preview = None;
     app.assistant_panel.clarification = None;
     if let Some(last) = app.assistant_panel.last_batch.as_ref() {
