@@ -403,6 +403,9 @@ fn section_in(
         }
     });
     if toggled {
+        if open && id == SectionId::Connections {
+            app.assistant_capabilities.cancel_queued();
+        }
         app.assistant_panel.toggle_section(id);
         return;
     }

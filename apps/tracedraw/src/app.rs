@@ -6604,6 +6604,7 @@ impl App {
     /// its window closes.
     pub fn close_docker(&mut self, tab: DockerTab) {
         if tab == DockerTab::Assistant {
+            self.assistant_capabilities.cancel_queued();
             self.assistant_panel_state.cancel(&mut self.assistant_requests);
             crate::assistant::teaching::exit(self);
             if self.assistant_sequence.is_some() || self.assistant_preview.is_some() {

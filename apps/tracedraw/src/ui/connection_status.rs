@@ -1,0 +1,443 @@
+//! The live E69 dashboard. Only an explicit button press queues probes.
+use super::{
+    accent_ink, capability_declared, connection_for, error_ink, error_key, key_ref_supported,
+    ok_ink, section_icon, session_key_for, status_dot, tile, tr, trf, App, Channel,
+    CheckCapability as Cap, Color32, Id, Outcome, Tokens, Ui, SESSION_KEYS,
+};
+use crate::assistant::capability_check::Failure;
+use crate::connection_overview::{
+    channel_status, ChannelId, ChannelStatus, OfflineReason, OverviewState, PanelArea,
+};
+use crate::ui::btn_icons::Ib;
+use crate::ui::tips::{self, RichTip};
+use egui::RichText;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Jump {
+    #[default]
+    Enable,
+    Field(Channel, PanelArea),
+    Checks,
+}
+
+#[derive(Clone, Copy)]
+struct Row {
+    channel: Channel,
+    configured: bool,
+    status: ChannelStatus,
+    probe: Option<Cap>,
+    issue: Option<(&'static str, Jump)>,
+}
+
+fn failure(channel: Channel, problem: &Failure) -> (&'static str, Jump) {
+    let reason = match problem {
+        Failure::Config(error) => error_key(*error),
+        _ => problem.key(),
+    };
+    let target = OfflineReason::from_failure(problem).fix_target();
+    (reason, Jump::Field(channel, target))
+}
+
+fn row(app: &App, channel: Channel, configured: bool) -> Row {
+    let (id, cap) = match channel {
+        Channel::Text => (ChannelId::Text, Cap::Text),
+        Channel::Image => (ChannelId::Image, Cap::Image),
+    };
+    let panel = &app.assistant_capabilities;
+    let enabled = app.ai_features_on();
+    let probe = (enabled && configured && capability_declared(app, cap)).then_some(cap);
+    let status = if probe.is_some() {
+        channel_status(panel.checks(), id)
+    } else {
+        ChannelStatus::NotConfigured
+    };
+    // Never interpolate connection fields, service replies or transport details.
+    let issue = if !enabled {
+        None
+    } else if !configured {
+        let conn = app.settings.connections.channel(channel);
+        if !key_ref_supported(&conn.key_ref) {
+            Some((
+                "conn.key_ref_unsupported",
+                Jump::Field(channel, PanelArea::Key),
+            ))
+        } else {
+            conn.validate()
+                .err()
+                .map(|e| failure(channel, &Failure::Config(e)))
+        }
+    } else if probe.is_none() {
+        Some(("conn.cap_unsupported_not_declared", Jump::Checks))
+    } else if status == ChannelStatus::Offline {
+        id.capabilities()
+            .into_iter()
+            .find_map(|cap| match panel.outcome(cap) {
+                Outcome::Failed(problem) => Some(failure(channel, problem)),
+                _ => None,
+            })
+    } else {
+        None
+    };
+    Row {
+        channel,
+        configured,
+        status,
+        probe,
+        issue,
+    }
+}
+
+fn summary(status: [ChannelStatus; 2]) -> (&'static str, Color32) {
+    match OverviewState::from_channels(status) {
+        OverviewState::AllAvailable => ("conn.overview_all", ok_ink()),
+        OverviewState::PartiallyAvailable => ("conn.overview_partial", accent_ink()),
+        OverviewState::Offline => ("conn.overview_offline", error_ink()),
+        OverviewState::NotConfigured if status.contains(&ChannelStatus::Pending) => {
+            ("conn.cap_state_unchecked", Tokens::text_dim())
+        }
+        OverviewState::NotConfigured => ("conn.overview_none", Tokens::text_dim()),
+    }
+}
+
+fn repair(ui: &mut Ui, target: Jump, jump: &mut Option<Jump>) {
+    if ui
+        .add(Ib::with_text("preflight.show_settings", tr("conn.overview_fix")).small())
+        .rich_tip_always(tips::pair("conn.overview_fix", "conn.overview_fix_desc"))
+        .clicked()
+    {
+        *jump = Some(target);
+    }
+}
+
+fn channel_card(ui: &mut Ui, row: Row, running: Option<Cap>, jump: &mut Option<Jump>) {
+    let name = match row.channel {
+        Channel::Text => "conn.overview_text",
+        Channel::Image => "conn.cap_image",
+    };
+    let (key, ink) = if running.is_some() && running == row.probe {
+        ("conn.cap_checking", accent_ink())
+    } else {
+        match row.status {
+            ChannelStatus::Online => ("conn.overview_online", ok_ink()),
+            ChannelStatus::Offline => ("conn.overview_offline", error_ink()),
+            ChannelStatus::Pending => ("conn.cap_state_unchecked", Tokens::text_dim()),
+            ChannelStatus::NotConfigured if row.configured => {
+                ("conn.overview_ready", Tokens::text_dim())
+            }
+            ChannelStatus::NotConfigured => ("conn.overview_setup", Tokens::text_dim()),
+        }
+    };
+    tile().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            status_dot(ui, ink);
+            ui.label(RichText::new(tr(name)).size(12.).strong());
+            ui.label(RichText::new(tr(key)).size(11.).strong().color(ink));
+            if row.configured && key != "conn.overview_ready" {
+                ui.label(
+                    RichText::new(tr("conn.overview_ready"))
+                        .size(11.)
+                        .color(Tokens::text_dim()),
+                );
+            }
+        });
+        if let Some((reason, target)) = row.issue {
+            ui.label(RichText::new(tr(reason)).size(11.).color(error_ink()));
+            repair(ui, target, jump);
+        }
+    });
+}
+
+pub(super) fn show(app: &mut App, ui: &mut Ui, ready: [(Channel, bool); 2]) -> Option<Jump> {
+    let rows = ready.map(|(channel, valid)| row(app, channel, valid));
+    let enabled = app.ai_features_on();
+    let status = rows.map(|row| row.status);
+    let online = status.iter().filter(|s| s.online()).count();
+    let (key, ink) = if enabled {
+        summary(status)
+    } else {
+        ("conn.overview_off", error_ink())
+    };
+    let panel = &mut app.assistant_capabilities;
+    let mut jump = None;
+    ui.horizontal_wrapped(|ui| {
+        section_icon(ui);
+        ui.label(
+            RichText::new(tr("conn.overview"))
+                .strong()
+                .size(13.)
+                .color(Tokens::text()),
+        );
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(tr(key)).size(12.).strong().color(ink));
+        ui.label(
+            RichText::new(format!("{online}/{}", rows.len()))
+                .size(12.)
+                .strong()
+                .color(ink),
+        );
+        if !enabled {
+            repair(ui, Jump::Enable, &mut jump);
+        }
+    });
+    let size = egui::vec2(ui.available_width(), 5.);
+    let (bar, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter().rect_filled(bar, 2., Tokens::border());
+    if online > 0 {
+        let fill = egui::vec2(size.x * online as f32 / rows.len() as f32, size.y);
+        ui.painter()
+            .rect_filled(egui::Rect::from_min_size(bar.min, fill), 2., ink);
+    }
+    for row in rows {
+        ui.add_space(4.);
+        channel_card(ui, row, panel.running(), &mut jump);
+    }
+    ui.add_space(4.);
+    ui.horizontal_wrapped(|ui| {
+        let busy = panel.busy();
+        let key = if busy {
+            "conn.cap_checking"
+        } else {
+            "conn.overview_check"
+        };
+        let can_check = !busy && rows.iter().any(|row| row.probe.is_some());
+        if ui
+            .add_enabled(can_check, Ib::with_text("aiui.test", tr(key)).small())
+            .rich_tip_always(tips::pair(
+                "conn.overview_check",
+                "conn.overview_check_desc",
+            ))
+            .clicked()
+            && can_check
+        {
+            panel.queue_overview(rows.into_iter().filter_map(|row| row.probe));
+        }
+        if let Some(age) = panel.last_check_age() {
+            let seconds = age.as_secs();
+            let (text, delay) = if seconds < 60 {
+                (trf("conn.overview_ago", &[("s", &seconds.to_string())]), 1)
+            } else {
+                (
+                    trf(
+                        "conn.overview_ago_min",
+                        &[("m", &(seconds / 60).to_string())],
+                    ),
+                    60 - seconds % 60,
+                )
+            };
+            let stamp = ui.label(RichText::new(text).size(11.).color(Tokens::text_dim()));
+            if ui.is_rect_visible(stamp.rect) {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs(delay));
+            }
+        }
+    });
+    jump
+}
+
+pub(super) fn advance(app: &mut App, ui: &mut Ui) {
+    if !app.ai_features_on() {
+        app.assistant_capabilities.stop_checks();
+        return;
+    }
+    if let Some(cap) = app.assistant_capabilities.next_overview() {
+        let keys = ui
+            .data(|data| data.get_temp::<(String, String)>(Id::new(SESSION_KEYS)))
+            .unwrap_or_default();
+        let conn = connection_for(app, cap);
+        app.assistant_capabilities
+            .advance_overview(&conn, session_key_for(cap, &keys));
+        ui.ctx().request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::overview;
+    use super::*;
+    use crate::assistant::capability_check::CapabilityChecks;
+    use crate::assistant::capability_panel::CapabilityPanel;
+
+    fn configured() -> App {
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        for channel in Channel::ALL {
+            let conn = app.settings.connections.channel_mut(channel);
+            conn.base_url = "https://example.invalid/private-service".into();
+            conn.key_ref = "env:PRIVATE_TEST".into();
+            conn.model = "private-model".into();
+        }
+        app
+    }
+
+    fn passed() -> Outcome {
+        Outcome::Passed {
+            text: true,
+            tools: false,
+            model: Some("private-reply".into()),
+        }
+    }
+
+    fn sample() -> App {
+        let mut app = configured();
+        let mut checks = CapabilityChecks::new();
+        checks.record(Cap::Text, passed());
+        checks.record(Cap::Image, Outcome::Failed(Failure::Unauthorized));
+        app.assistant_capabilities = CapabilityPanel::with_checks(checks);
+        app
+    }
+
+    // Deliberately omit dispatch at the end of section. Even a successful
+    // synthetic click can only leave capability IDs in the queue.
+    fn frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        width: f32,
+        events: Vec<egui::Event>,
+    ) -> (Vec<(String, egui::Pos2)>, Option<Jump>) {
+        let mut jump = None;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 1200.),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let (_, target) = overview(app, ui);
+            jump = jump.or(target);
+            assert!(ui.min_rect().width() <= width + 1., "{:?}", ui.min_rect());
+        });
+        out.textures_delta.clear();
+        let labels = out
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::Shape::Text(text) => Some((
+                    text.galley.text().to_owned(),
+                    text.pos + text.galley.rect.center().to_vec2(),
+                )),
+                _ => None,
+            })
+            .collect();
+        (labels, jump)
+    }
+
+    fn click(app: &mut App, ctx: &egui::Context, key: &str) -> Option<Jump> {
+        let _ = frame(app, ctx, 320., vec![]);
+        let (labels, _) = frame(app, ctx, 320., vec![]);
+        let pos = labels
+            .iter()
+            .find(|(text, _)| *text == tr(key))
+            .expect("button label")
+            .1;
+        let mut jump = None;
+        for pressed in [true, false] {
+            let events = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
+            let (_, target) = frame(app, ctx, 320., events);
+            jump = jump.or(target);
+        }
+        jump
+    }
+
+    #[test]
+    fn overview_buttons_route_repairs_and_queue_declared_connections_only_on_click() {
+        let ctx = crate::theme::ui_context();
+        let mut app = sample();
+        assert_eq!(
+            click(&mut app, &ctx, "conn.overview_fix"),
+            Some(Jump::Field(Channel::Image, PanelArea::Key))
+        );
+        assert!(!app.assistant_capabilities.busy());
+        app.settings.connections.text.model.clear();
+        assert_eq!(
+            click(&mut app, &ctx, "conn.overview_fix"),
+            Some(Jump::Field(Channel::Text, PanelArea::Model))
+        );
+        assert_eq!(click(&mut app, &ctx, "conn.overview_check"), None);
+        assert_eq!(app.assistant_capabilities.next_overview(), Some(Cap::Image));
+        let (busy, _) = frame(&mut app, &ctx, 320., vec![]);
+        assert!(busy
+            .iter()
+            .any(|(text, _)| *text == tr("conn.cap_checking")));
+        app.settings.ai_enabled = false;
+        let _ = frame(&mut app, &ctx, 320., vec![]);
+        assert!(!app.assistant_capabilities.busy());
+        assert_eq!(click(&mut app, &ctx, "conn.overview_check"), None);
+        assert!(!app.assistant_capabilities.busy());
+        assert_eq!(
+            click(&mut app, &ctx, "conn.overview_fix"),
+            Some(Jump::Enable)
+        );
+        app.settings.ai_enabled = true;
+        app.settings.connections.image.images = false;
+        let _ = click(&mut app, &ctx, "conn.overview_check");
+        assert!(!app.assistant_capabilities.busy());
+    }
+
+    #[test]
+    fn ui_pr354_shots() {
+        for language in ["en", "zh-CN"] {
+            crate::i18n::with_thread_language(language, || {
+                let ctx = crate::theme::ui_context();
+                let mut app = configured();
+                for (state, count) in [
+                    ("conn.cap_state_unchecked", "0/2"),
+                    ("conn.overview_none", "0/2"),
+                    ("conn.overview_partial", "1/2"),
+                    ("conn.overview_all", "2/2"),
+                    ("conn.overview_offline", "0/2"),
+                ] {
+                    match state {
+                        "conn.overview_none" => {
+                            app.settings.connections.text.model.clear();
+                            app.settings.connections.image.model.clear();
+                        }
+                        "conn.overview_partial" => app = sample(),
+                        "conn.overview_all" | "conn.overview_offline" => {
+                            let mut checks = CapabilityChecks::new();
+                            for cap in [Cap::Text, Cap::Image] {
+                                let outcome = if count == "2/2" {
+                                    passed()
+                                } else {
+                                    Outcome::Failed(Failure::Transport("private-data".into()))
+                                };
+                                checks.record(cap, outcome);
+                            }
+                            app.assistant_capabilities = CapabilityPanel::with_checks(checks);
+                        }
+                        _ => {}
+                    }
+                    for width in [180., 260., 340.] {
+                        let (labels, _) = frame(&mut app, &ctx, width, vec![]);
+                        assert!(
+                            labels.iter().any(|(text, _)| *text == tr(state)),
+                            "{state} {labels:?}"
+                        );
+                        assert!(labels.iter().any(|(text, _)| text == count));
+                        assert!(!labels
+                            .iter()
+                            .any(|(text, _)| text.to_lowercase().contains("private")));
+                        assert!(!app.assistant_capabilities.busy());
+                    }
+                }
+            });
+        }
+        if std::env::var_os("FANGCUN_SHOTS").is_some() {
+            let mut app = sample();
+            crate::batch_shot::render("354", 320., 425., |ui| {
+                let _ = overview(&mut app, ui);
+            });
+        }
+    }
+}

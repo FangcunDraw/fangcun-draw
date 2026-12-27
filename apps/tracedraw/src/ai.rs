@@ -1015,6 +1015,7 @@ impl App {
             self.cancel_online_upscale();
             crate::upscale::cancel_download();
             self.assistant_requests.cancel_all();
+            self.assistant_capabilities.stop_checks();
         }
     }
 
