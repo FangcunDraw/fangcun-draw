@@ -280,6 +280,7 @@ pub mod panel_header;
 mod parallel_lines;
 mod pen;
 mod pen_look;
+pub mod panel_tabs;
 mod perspective_draw;
 mod pieces;
 mod cut_tools;
