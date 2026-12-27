@@ -61,6 +61,8 @@ pub struct PrintPreview {
     options_need: f32,
     built: Option<(String, Document)>,
     texture: Option<(String, egui::TextureHandle)>,
+    /// Proofing display only. This never changes PrintState or the rendered output.
+    high_contrast: bool,
     /// What a drag on the sheet does: the Pick tool's moves, zooming or
     /// panning.
     pub tool: PreviewTool,
@@ -143,6 +145,7 @@ impl PrintPreview {
             options_need: 0.0,
             built: None,
             texture: None,
+            high_contrast: false,
             tool: PreviewTool::Pick,
             pan: egui::Vec2::ZERO,
             marquee: None,
@@ -721,6 +724,12 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                             .rich_tip(tr("print.show_strip_tip"));
                         ui.checkbox(&mut pv.options, tr("print.show_options"))
                             .rich_tip(tr("print.show_options_tip"));
+                        ui.checkbox(&mut pv.high_contrast, tr("options.theme_high_contrast"))
+                            .rich_tip(format!(
+                                "{} · {}",
+                                tr("print.view"),
+                                tr("options.theme_high_contrast")
+                            ));
                     });
                     // Kept for the next Print Preview (#3603).
                     app.settings.print_preview_rulers = pv.rulers;
@@ -1288,7 +1297,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             let base_px = (fit * ppp * 1.5)
                 .min(BASE_MAX_PX / page.size.width.max(page.size.height).max(1e-6))
                 .max(0.01);
-            let key = format!("{built_key}|{sheet}|{plate}|{base_px:.4}");
+            let key = format!("{built_key}|{sheet}|{plate}|{base_px:.4}|{}", pv.high_contrast);
             if pv.texture.as_ref().map(|(k, _)| k != &key).unwrap_or(true) {
                 let whole = tracedraw_core::geometry::Rect::new(
                     0.0,
@@ -1297,7 +1306,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     page.size.height,
                 );
                 if let Some(img) = render_part(&page, whole, base_px) {
-                    let tex = ctx.load_texture("print_preview", img, egui::TextureOptions::LINEAR);
+                    let tex = ctx.load_texture(
+                        "print_preview",
+                        preview_contrast(img, pv.high_contrast),
+                        egui::TextureOptions::LINEAR,
+                    );
                     pv.texture = Some((key.clone(), tex));
                 }
                 pv.detail = None;
@@ -1642,7 +1655,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                             if let Some(img) = render_part(&page, part, screen_px) {
                                 let tex = ctx.load_texture(
                                     "print_preview_detail",
-                                    img,
+                                    preview_contrast(img, pv.high_contrast),
                                     egui::TextureOptions::LINEAR,
                                 );
                                 pv.detail = Some((dkey, tex, part));
@@ -1965,11 +1978,8 @@ fn thumb_frame(shown: bool) -> (egui::Stroke, egui::StrokeKind) {
 fn strip_panel(app: &App, ui: &mut Ui, pv: &mut PrintPreview) {
     let sizes: Vec<tracedraw_core::geometry::Size> =
         sheets(app, pv).pages.iter().map(|p| p.size).collect();
-    let key = pv
-        .built
-        .as_ref()
-        .map(|(k, _)| k.clone())
-        .unwrap_or_default();
+    let built = pv.built.as_ref().map_or("", |(k, _)| k.as_str());
+    let key = format!("{built}|{}", pv.high_contrast);
     if pv.thumbs.0 != key || pv.thumbs.1.len() != sizes.len() {
         pv.thumbs = (key, vec![None; sizes.len()]);
     }
@@ -2013,7 +2023,7 @@ fn strip_panel(app: &App, ui: &mut Ui, pv: &mut PrintPreview) {
                                     {
                                         pv.thumbs.1[i] = Some(ui.ctx().load_texture(
                                             format!("print_preview_thumb_{i}"),
-                                            img,
+                                            preview_contrast(img, pv.high_contrast),
                                             egui::TextureOptions::LINEAR,
                                         ));
                                     }
@@ -2395,6 +2405,32 @@ pub fn inline_preview(app: &mut App, ui: &mut Ui, st: &PrintState) {
 
 /// The part `part` (mm, y up) of the sheet as a bitmap of `px_per_mm`
 /// pixels per millimetre on white paper.
+fn preview_contrast(mut image: egui::ColorImage, enabled: bool) -> egui::ColorImage {
+    if enabled {
+        for pixel in &mut image.pixels {
+            let [r, g, b, a] = pixel.to_array();
+            // Color32 is premultiplied. Composite against white paper before
+            // picking the nearer of black and white by perceived brightness.
+            let paper = 255 - u32::from(a);
+            let luma = 54 * u32::from(r) + 183 * u32::from(g) + 19 * u32::from(b)
+                + 256 * paper;
+            *pixel = if luma < 128 * 256 { egui::Color32::BLACK } else { egui::Color32::WHITE };
+        }
+    }
+    image
+}
+
+#[cfg(test)]
+#[test]
+fn high_contrast_preview_uses_paper_white_and_preserves_default_pixels() {
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [3, 1], &[0, 0, 255, 255, 255, 255, 0, 255, 0, 0, 0, 20],
+    );
+    assert_eq!(preview_contrast(image.clone(), false).pixels, image.pixels);
+    use egui::Color32;
+    assert_eq!(preview_contrast(image, true).pixels, [Color32::BLACK, Color32::WHITE, Color32::WHITE]);
+}
+
 fn render_part(
     page: &tracedraw_core::document::Page,
     part: tracedraw_core::geometry::Rect,
