@@ -372,6 +372,8 @@ impl Default for CostSettings {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Report {
     pub lines: Vec<String>,
+    /// Only the customer-facing estimate may supply clipboard text.
+    pub customer_text: Option<String>,
 }
 
 /// An area in the document's units, squared.
@@ -966,6 +968,7 @@ impl App {
         let m = measure::measure(&outlines);
         let u = self.units;
         Report {
+            customer_text: None,
             lines: vec![
                 trf("tracecut.measure_length", &[("v", &fmt_len(u, m.length))]),
                 trf("tracecut.measure_area", &[("v", &fmt_area(u, m.area))]),
@@ -1009,6 +1012,7 @@ impl App {
         let est = time::estimate(job.measurement.length, &job.travel, &s.profile());
         let u = self.units;
         let report = Report {
+            customer_text: None,
             lines: vec![
                 trf("tracecut.time_total", &[("t", &fmt_time(est.total_s))]),
                 trf(
@@ -1077,7 +1081,7 @@ impl App {
         let r = cost::cost(&q, Some(&material), &services, &spec);
         if s.customer_quote {
             if outlines.is_empty() || !r.total.is_finite() {
-                return Report { lines: vec![tr("tracecut.quote_empty")] };
+                return Report { lines: vec![tr("tracecut.quote_empty")], customer_text: None };
             }
             // The cost engine already accounts for copies. Charge the setup fee once.
             let copies = s.copies.clamp(1, cost::MAX_COPIES);
@@ -1085,14 +1089,23 @@ impl App {
             let sale = base * (1.0 + s.markup_percent.clamp(0.0, 1000.0) / 100.0);
             let total = (sale.max(s.minimum_charge.clamp(0.0, 1e9)) * 100.0).round() / 100.0;
             if !sale.is_finite() || !total.is_finite() || !s.minimum_charge.is_finite() {
-                return Report { lines: vec![tr("tracecut.quote_empty")] };
+                return Report { lines: vec![tr("tracecut.quote_empty")], customer_text: None };
             }
+            let currency = s.currency.split_whitespace().collect::<Vec<_>>().join(" ");
+            let lines = vec![
+                trf("tracecut.quote_total", &[("v", &fmt_money(total, &currency))]),
+                trf("tracecut.quote_count", &[("n", &copies.to_string())]),
+                trf(
+                    "tracecut.quote_unit",
+                    &[("v", &fmt_money(total / f64::from(copies), &currency))],
+                ),
+            ];
+            let text = format!("{}
+{}", tr("tracecut.quote_mode"), lines.join("
+"));
             return Report {
-                lines: vec![
-                    trf("tracecut.quote_total", &[("v", &fmt_money(total, &s.currency))]),
-                    trf("tracecut.quote_count", &[("n", &copies.to_string())]),
-                    trf("tracecut.quote_unit", &[("v", &fmt_money(total / f64::from(copies), &s.currency))]),
-                ],
+                lines,
+                customer_text: Some(text),
             };
         }
         let unit = |u: cost::QtyUnit| match u {
@@ -1115,7 +1128,7 @@ impl App {
                 fmt_money(l.amount, &s.currency)
             ));
         }
-        Report { lines }
+        Report { lines, customer_text: None }
     }
 }
 
