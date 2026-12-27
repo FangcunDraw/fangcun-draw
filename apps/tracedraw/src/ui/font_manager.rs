@@ -1558,20 +1558,7 @@ fn icon_button(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool, on: bool) -> e
         },
     );
     let p = ui.painter();
-    if on || (enabled && resp.hovered()) {
-        p.rect(
-            rect.shrink(1.0),
-            2.0,
-            Tokens::tool_hover(),
-            Stroke::new(1.0, Tokens::ACCENT),
-            egui::StrokeKind::Inside,
-        );
-    }
-    let c = if enabled {
-        Tokens::icon()
-    } else {
-        Tokens::icon_off()
-    };
+    let c = crate::theme::panel_button(ui, &resp, enabled, on);
     let s = Stroke::new(1.4, c);
     let r = rect.shrink(7.0);
     let letter = |p: &egui::Painter, at: egui::Pos2| {

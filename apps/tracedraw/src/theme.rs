@@ -713,6 +713,61 @@ pub fn paint_icon_button(painter: &egui::Painter, rect: egui::Rect, hovered: boo
     }
 }
 
+/// Custom controls use the same theme visuals as standard and small buttons.
+/// The selected state persists when the pointer leaves the button.
+pub fn panel_button(ui: &egui::Ui, response: &egui::Response, enabled: bool, selected: bool) -> Color32 {
+    let enabled = enabled && response.enabled();
+    let widgets = &ui.visuals().widgets;
+    let visual = if !enabled {
+        &widgets.inactive
+    } else if response.is_pointer_button_down_on() || selected {
+        &widgets.active
+    } else if response.hovered() || response.has_focus() {
+        &widgets.hovered
+    } else {
+        &widgets.inactive
+    };
+    let rect = response.rect.shrink(1.);
+    ui.painter().rect(
+        rect, visual.corner_radius,
+        if enabled { visual.weak_bg_fill } else { Tokens::panel() },
+        if selected && !enabled { widgets.active.bg_stroke } else { visual.bg_stroke },
+        egui::StrokeKind::Inside,
+    );
+    if enabled { visual.fg_stroke.color } else { Tokens::icon_off() }
+}
+
+#[test]
+fn panel_button_renders_four_states() {
+    use egui::{Event, PointerButton, RawInput, Sense, Vec2};
+    let ctx = ui_context();
+    ctx.set_visuals(visuals());
+    let pos = egui::pos2(10., 10.);
+    for (enabled, hover, down) in [(true, false, false), (true, true, false),
+                                   (true, true, true), (false, true, false)] {
+        let mut input = RawInput::default();
+        if hover {
+            input.events.push(Event::PointerMoved(pos));
+            input.events.push(Event::PointerButton {
+                pos, button: PointerButton::Primary, pressed: down, modifiers: Default::default(),
+            });
+        }
+        let mut expected = Color32::TRANSPARENT;
+        let mut out = ctx.run_ui(input, |ui| {
+            let (_, response) = ui.allocate_exact_size(Vec2::splat(24.), Sense::click());
+            let ink = panel_button(ui, &response, enabled, false);
+            expected = if !enabled {
+                assert_eq!(ink, Tokens::icon_off());
+                Tokens::panel()
+            } else if down { Tokens::tool_active() }
+              else if hover { Tokens::tool_hover() }
+              else { Tokens::button() };
+        });
+        out.textures_delta.clear();
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == expected)));
+    }
+}
+
 /// The icon box for a button of side `side` whose full size is `button`
 /// with an icon box `icon`: the full icon in a full button, shrunk in the
 /// same proportion (to whole pixels) in a button squeezed to fit, as the
@@ -827,6 +882,7 @@ pub fn visuals() -> Visuals {
     v.error_fg_color = Tokens::error();
     v.code_bg_color = Tokens::panel_dark();
     v.override_text_color = None;
+    v.disabled_alpha = if theme() == Theme::HighContrast { 0.8 } else { 0.55 };
     v.widgets.noninteractive.bg_fill = Tokens::panel();
     v.widgets.noninteractive.weak_bg_fill = Tokens::panel();
     v.widgets.noninteractive.fg_stroke.color = Tokens::text();
