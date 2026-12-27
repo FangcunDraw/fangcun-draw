@@ -203,47 +203,124 @@ fn tile_columns(available: f32, most: usize) -> (usize, f32) {
 /// How many quick presets show under the prompt before "More".
 const PRESETS_SHOWN: usize = 3;
 
-/// The prompt: the first thing in the panel, a large box with its
-/// character count and Reset above it.
+fn prompt_fraction(chars: usize) -> f32 {
+    chars.min(MAX_PROMPT) as f32 / MAX_PROMPT as f32
+}
+
+#[cfg(test)]
+#[test]
+fn prompt_meter_clamps_the_ring_without_hiding_overflow() {
+    assert_eq!(prompt_fraction(0), 0.0);
+    assert_eq!(
+        prompt_fraction(MAX_PROMPT / 2),
+        (MAX_PROMPT / 2) as f32 / MAX_PROMPT as f32
+    );
+    assert_eq!(prompt_fraction(MAX_PROMPT + 1), 1.0);
+}
+
+/// The prompt card stays above the presets in every mode.
 fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
-    let reset = heading(ui, "aigen.prompt", true);
+    let text_id = egui::Id::new("aigen_prompt");
+    let mut card = egui::Frame::new()
+        .fill(Tokens::panel())
+        .stroke(egui::Stroke::new(1.0, Tokens::border()))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::same(6))
+        .begin(ui);
+    let body = &mut card.content_ui;
+    body.set_width(body.available_width());
     let text = match mode {
         Mode::Remix => &mut app.ai_image.remix_prompt,
         _ => &mut app.ai_image.prompt,
     };
-    if reset {
-        text.clear();
-    }
-    ui.add(
-        egui::TextEdit::multiline(text)
-            .id(egui::Id::new("aigen_prompt"))
-            .hint_text(tr(match mode {
-                Mode::Remix => "aigen.remix_hint",
-                _ => "aigen.prompt_hint",
-            }))
-            .font(egui::FontId::proportional(15.0))
-            .char_limit(MAX_PROMPT)
-            .desired_rows(7)
-            .desired_width(f32::INFINITY),
-    );
-    // Characters typed, against the most that is sent. Over the limit
-    // the count turns red (the prompt is cut at the limit when sent).
+    body.horizontal(|ui| {
+        let w = (ui.available_width() - 26. - ui.spacing().item_spacing.x).max(1.);
+        ui.add_sized(
+            [w, 24.],
+            egui::Label::new(RichText::new(tr("aigen.prompt")).strong()).truncate(),
+        );
+        let id = text_id.with("clear");
+        let (_, rect) = ui.allocate_space(Vec2::splat(24.));
+        let clear = ui.interact(rect, id, Sense::click());
+        let ink = ui.style().interact(&clear);
+        ui.painter().rect_filled(rect, 4., ink.weak_bg_fill);
+        crate::ui::btn_icons::draw(
+            ui.painter(),
+            rect.shrink(5.),
+            "pixel.batch.clear",
+            ink.text_color(),
+        );
+        crate::ui::keyboard_actions::mark(ui, &clear);
+        clear.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, clear.enabled(), tr("aigen.reset"))
+        });
+        if clear.rich_tip_always(tr("aigen.reset")).clicked() {
+            text.clear();
+        }
+    });
+    // Keep the meter and the clear action visible even on a long paste.
+    let edit = egui::ScrollArea::vertical()
+        .id_salt(("aigen_prompt_scroll", mode == Mode::Remix))
+        .auto_shrink([false, true])
+        .max_height(152.)
+        .show(body, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(text)
+                    .id(text_id)
+                    .hint_text(tr(match mode {
+                        Mode::Remix => "aigen.remix_hint",
+                        _ => "aigen.prompt_hint",
+                    }))
+                    .font(egui::FontId::proportional(15.0))
+                    // One overflow character marks a clipped paste. Both
+                    // Generate and Retry reject it until it is edited.
+                    .char_limit(MAX_PROMPT + 1)
+                    .desired_rows(7)
+                    .desired_width(f32::INFINITY),
+            )
+        })
+        .inner;
     let chars = text.chars().count();
     let count = trf(
         "aigen.chars",
-        &[
-            ("n", &chars.to_string()),
-            ("max", &MAX_PROMPT.to_string()),
-        ],
+        &[("n", &chars.to_string()), ("max", &MAX_PROMPT.to_string())],
     );
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let colour = if chars > MAX_PROMPT {
-            ERROR
-        } else {
-            Tokens::text_dim()
-        };
-        ui.label(RichText::new(count).color(colour).size(11.0));
+    let colour = if chars > MAX_PROMPT {
+        ERROR
+    } else {
+        Tokens::text_dim()
+    };
+    body.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+        let center = rect.center();
+        ui.painter()
+            .circle_stroke(center, 6.0, egui::Stroke::new(1.0, Tokens::border()));
+        if chars > 0 {
+            let points = (0..=24)
+                .map(|step| {
+                    let angle = std::f32::consts::TAU * prompt_fraction(chars) * step as f32 / 24.0
+                        - std::f32::consts::FRAC_PI_2;
+                    center + Vec2::new(angle.cos(), angle.sin()) * 6.0
+                })
+                .collect();
+            let ink = if chars > MAX_PROMPT {
+                ERROR
+            } else {
+                Tokens::ACCENT
+            };
+            ui.painter()
+                .add(egui::Shape::line(points, egui::Stroke::new(1.5, ink)));
+        }
+        ui.add(egui::Label::new(RichText::new(count).color(colour).size(11.0)).truncate());
     });
+    card.frame.stroke.color = if edit.has_focus() && edit.enabled() {
+        Tokens::ACCENT
+    } else if edit.hovered() && edit.enabled() {
+        crate::theme::link_color()
+    } else {
+        Tokens::border()
+    };
+    card.end(ui);
 }
 
 /// One quick preset's button; its response carries the `clicked` state
@@ -1331,15 +1408,17 @@ fn source_label(source: crate::ai_image_result::ImageSource) -> String {
 }
 
 fn can_generate(app: &App, mode: Mode, ready: bool) -> bool {
+    let text = match mode {
+        Mode::Remix => &app.ai_image.remix_prompt,
+        _ => &app.ai_image.prompt,
+    };
     ready
         && !app.ai_image.busy()
-        && match mode {
-            Mode::Remix => {
-                !app.ai_image.remix_prompt.trim().is_empty()
-                    && (app.ai_image.source.is_some() || app.ai_source_bitmap().is_some())
-            }
-            _ => !app.ai_image.prompt.trim().is_empty(),
-        }
+        && !text.trim().is_empty()
+        && text.chars().nth(MAX_PROMPT).is_none()
+        && (mode != Mode::Remix
+            || app.ai_image.source.is_some()
+            || app.ai_source_bitmap().is_some())
 }
 
 fn notice_frame(accent: Color32) -> egui::Frame {
@@ -1780,6 +1859,109 @@ fn style_swatch(p: &egui::Painter, r: egui::Rect, i: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_pr366_shots() {
+        let ctx = crate::theme::ui_context();
+        let edit = egui::Id::new("aigen_prompt");
+        let clear = edit.with("clear");
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = true;
+        let frame = |app: &mut App, width: f32, mode: Mode, events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 280.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    prompt(app, ui, mode);
+                    let rect = ui.min_rect();
+                    assert!(
+                        rect.right() <= width + 1. && rect.bottom() <= 280.,
+                        "{rect:?}"
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            out
+        };
+        let red = |out: &egui::FullOutput| {
+            out.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Path(p)
+                    if matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if c == ERROR)
+                        && p.points.len() == 25)
+            })
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+            modifiers: egui::Modifiers::NONE,
+        };
+        app.ai_image.source = Some(crate::ai_image::SourceImage {
+            png: vec![],
+            width: 1,
+            height: 1,
+            shape: None,
+        });
+        for (mode, width) in [
+            (Mode::Create, 180.),
+            (Mode::Remix, 240.),
+            (Mode::Vector, 340.),
+        ] {
+            frame(&mut app, width, mode, vec![]);
+            ctx.memory_mut(|m| m.request_focus(edit));
+            let over = frame(
+                &mut app,
+                width,
+                mode,
+                vec![egui::Event::Paste("样".repeat(MAX_PROMPT + 35))],
+            );
+            let count = trf(
+                "aigen.chars",
+                &[
+                    ("n", &(MAX_PROMPT + 1).to_string()),
+                    ("max", &MAX_PROMPT.to_string()),
+                ],
+            );
+            assert!(over
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == count)));
+            assert!(red(&over));
+            assert!(!can_generate(&app, mode, true));
+            let at_limit = frame(&mut app, width, mode, vec![key(egui::Key::Backspace)]);
+            assert!(!red(&at_limit));
+            assert!(can_generate(&app, mode, true));
+            let text = if mode == Mode::Remix {
+                &app.ai_image.remix_prompt
+            } else {
+                &app.ai_image.prompt
+            };
+            assert_eq!(text.chars().count(), MAX_PROMPT);
+            ctx.memory_mut(|m| m.request_focus(clear));
+            let cleared = frame(&mut app, width, mode, vec![key(egui::Key::Enter)]);
+            assert!(!red(&cleared));
+            assert!(app.ai_image.prompt.is_empty() && app.ai_image.remix_prompt.is_empty());
+            assert!(!can_generate(&app, mode, true));
+        }
+        crate::ai_image::apply_prompt_preset(&mut app.ai_image.prompt, QUICK_PRESETS[0].1);
+        assert_eq!(app.ai_image.prompt, QUICK_PRESETS[0].1);
+        assert!(can_generate(&app, Mode::Create, true));
+        assert!(app.ai_image.sent.is_empty() && !app.ai_image.busy());
+        if std::env::var_os("FANGCUN_SHOTS").is_some() {
+            crate::batch_shot::render("366", 304., 218., |ui| {
+                ui.memory_mut(|m| m.request_focus(edit));
+                prompt(&mut app, ui, Mode::Create);
+            });
+        }
+    }
 
     fn frame(ctx: &egui::Context, app: &mut App) {
         let input = egui::RawInput {
