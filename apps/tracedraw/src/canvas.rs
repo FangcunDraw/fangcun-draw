@@ -1226,6 +1226,24 @@ pub(crate) fn continued_spline_background(
 /// The window's background, the page with its shadow and border, bleed
 /// and printable area, the grids, and the objects rendered (`preview`
 /// moves the selection while it is dragged).
+fn paint_transparency_checkerboard(painter: &Painter, rect: ERect) {
+    const TILE: f32 = 12.0;
+    let light = Color32::from_gray(238);
+    let dark = Color32::from_gray(210);
+    let mut y = rect.top();
+    let mut row = 0;
+    while y < rect.bottom() {
+        let mut x = rect.left();
+        let mut col = row;
+        while x < rect.right() {
+            let r = ERect::from_min_max(egui::pos2(x, y), egui::pos2((x + TILE).min(rect.right()), (y + TILE).min(rect.bottom())));
+            painter.rect_filled(r, 0.0, if col % 2 == 0 { light } else { dark });
+            x += TILE; col += 1;
+        }
+        y += TILE; row += 1;
+    }
+}
+
 fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>) {
     let view = &app.view;
     let clean_sheet = app.symbol_clean_sheet();
@@ -1512,7 +1530,11 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         if others {
             crate::multipage::draw_other_papers(app, painter, rect);
         }
-        painter.rect_filled(paper, 0.0, Tokens::PAGE);
+        if app.show_transparent_page {
+            paint_transparency_checkerboard(painter, paper);
+        } else {
+            painter.rect_filled(paper, 0.0, Tokens::PAGE);
+        }
         paint_border_and_bleed(app, painter, paper, shown, false);
     } else if let Some(origin) = app.symbol_edit_origin() {
         let o = view.to_screen(origin).round();
