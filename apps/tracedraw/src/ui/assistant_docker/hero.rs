@@ -101,10 +101,12 @@ fn latest(app: &App) -> String {
     let Some(entry) = history::recent(app).next() else {
         return tr("assistant.history_empty");
     };
+    let now = jiff::Timestamp::now().as_second();
+    let ago = crate::ui::time_text::ago_text((now - entry.at).max(0) as u64);
     let row = trf(
         "assistant.history_row",
         &[
-            ("time", &entry.time),
+            ("time", &ago),
             ("action", &tr(entry.name)),
             ("n", &entry.count.to_string()),
         ],

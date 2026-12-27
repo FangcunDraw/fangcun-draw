@@ -172,6 +172,7 @@ pub mod text_docker;
 pub mod text_field_menu;
 pub mod text_path_bar;
 pub mod opentype_popup;
+pub mod time_text;
 pub mod time_tracker;
 pub mod workflow;
 pub mod trace_dialog;

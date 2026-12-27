@@ -668,6 +668,7 @@ fn group(
         }
     };
     let mut key_changed = false;
+    let mut bookmark_action: Option<BookmarkAction> = None;
     let conn = app.settings.connections.channel_mut(channel);
     let supported = key_ref_supported(&conn.key_ref);
     let (badge_key, badge_ink) = if !supported {
@@ -742,6 +743,8 @@ fn group(
             });
         });
         ui.add_space(6.0);
+        bookmark_tile(ui, channel, conn, &mut bookmark_action);
+        ui.add_space(6.0);
         tile().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.scope(|ui| {
@@ -777,7 +780,142 @@ fn group(
             Err(e) => notice(ui, &tr(error_key(e)), error_ink()),
         }
     });
+    // Bookmark actions run after the field borrow ends; the caller then
+    // notices the changed connection and re-syncs like any provider edit.
+    if let Some(action) = bookmark_action {
+        let conn = app.settings.connections.channel_mut(channel);
+        let changed = match action {
+            BookmarkAction::Save => conn.save_bookmark(),
+            BookmarkAction::Apply(index) => conn.apply_bookmark(index),
+            BookmarkAction::Rename(index, name) => conn.rename_bookmark(index, &name),
+            BookmarkAction::Delete(index) => conn.delete_bookmark(index),
+        };
+        if changed {
+            ui.ctx().request_repaint();
+        }
+    }
     key_changed
+}
+
+/// What the bookmark block asked the connection to do; applied after
+/// the field borrow ends so `settings.connections` is free again.
+#[derive(Debug, Clone)]
+enum BookmarkAction {
+    Save,
+    Apply(usize),
+    Rename(usize, String),
+    Delete(usize),
+}
+
+/// A small square icon button for the row-end rename and delete.
+fn small_icon(ui: &mut Ui, glyph: &str) -> egui::Response {
+    ui.add_sized(
+        [18.0, 18.0],
+        egui::Button::new(egui::RichText::new(glyph).size(10.0)),
+    )
+}
+
+/// E139: the endpoint bookmark block between the address and the model
+/// fields: save the current endpoint as a bookmark, list the saved
+/// ones (name plus truncated address), click one to switch the
+/// endpoint, and rename or delete at the row end. Only names and
+/// addresses are shown and stored, never a key.
+fn bookmark_tile(
+    ui: &mut Ui,
+    channel: Channel,
+    conn: &Connection,
+    action: &mut Option<BookmarkAction>,
+) {
+    let edit_id = ui.make_persistent_id(("conn_bookmark_edit", channel));
+    let mut edit: Option<(usize, String, bool)> = ui.data(|d| d.get_temp(edit_id));
+    tile().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if ui
+            .add(crate::ui::btn_icons::Ib::with_text(
+                "aiui.set_up",
+                tr("conn.bookmark_save"),
+            ))
+            .clicked()
+        {
+            *action = Some(BookmarkAction::Save);
+        }
+        if conn.bookmarks.is_empty() {
+            ui.label(
+                egui::RichText::new(tr("conn.bookmark_empty"))
+                    .size(11.0)
+                    .color(Tokens::text_dim()),
+            );
+        }
+        for index in 0..conn.bookmarks.len() {
+            let Some(bookmark) = conn.bookmarks.get(index) else {
+                continue;
+            };
+            ui.add_space(4.0);
+            let editing = edit.as_ref().is_some_and(|(row, _, _)| *row == index);
+            if editing {
+                let (_, buffer, request_focus) = edit.as_mut().unwrap();
+                let response =
+                    ui.add(egui::TextEdit::singleline(buffer).desired_width(f32::INFINITY));
+                if *request_focus {
+                    response.request_focus();
+                    *request_focus = false;
+                }
+                if response.lost_focus() {
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        edit = None;
+                    } else {
+                        *action = Some(BookmarkAction::Rename(index, buffer.trim().to_string()));
+                        edit = None;
+                    }
+                }
+                continue;
+            }
+            ui.horizontal(|ui| {
+                // Two 18 px row-end buttons plus spacing stay inside the
+                // 240 px panel; the name truncates instead of wrapping.
+                let width = (ui.available_width() - 44.0).max(40.0);
+                let active = conn.base_url.trim() == bookmark.url;
+                let mut label = egui::RichText::new(&bookmark.name).size(11.5);
+                if active {
+                    label = label.strong().color(ok_ink());
+                }
+                if ui
+                    .add_sized([width, 18.0], egui::Button::new(label).truncate())
+                    .on_hover_text(&bookmark.url)
+                    .clicked()
+                {
+                    *action = Some(BookmarkAction::Apply(index));
+                }
+                if small_icon(ui, "✎")
+                    .on_hover_text(tr("conn.bookmark_rename"))
+                    .clicked()
+                {
+                    edit = Some((index, bookmark.name.clone(), true));
+                }
+                if small_icon(ui, "✕")
+                    .on_hover_text(tr("conn.bookmark_delete"))
+                    .clicked()
+                {
+                    *action = Some(BookmarkAction::Delete(index));
+                }
+            });
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&bookmark.url)
+                        .size(10.5)
+                        .color(Tokens::text_dim()),
+                )
+                .truncate(),
+            );
+        }
+    });
+    ui.data_mut(|d| {
+        if let Some(value) = edit {
+            d.insert_temp(edit_id, value);
+        } else {
+            d.remove::<(usize, String, bool)>(edit_id);
+        }
+    });
 }
 
 fn field(ui: &mut Ui, label_key: &str, add: impl FnOnce(&mut Ui)) {
@@ -860,6 +998,59 @@ fn session_key_for<'a>(capability: CheckCapability, keys: &'a (String, String)) 
 mod render_tests {
     use super::*;
     use crate::assistant::capability_check::{CapabilityChecks, Failure};
+
+    #[test]
+    fn bookmark_rename_keeps_the_draft_until_enter_then_closes() {
+        let mut conn = Connection {
+            name: "Studio".into(),
+            base_url: "https://studio.example.com/v1".into(),
+            key_ref: String::new(),
+            ..Default::default()
+        };
+        assert!(conn.save_bookmark());
+        let ctx = crate::theme::ui_context();
+        let frame = |events| {
+            let mut action = None;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO, egui::vec2(320., 240.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| bookmark_tile(ui, Channel::Text, &conn, &mut action),
+            );
+            out.textures_delta.clear();
+            let pencil = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "✎" => Some(t.pos + t.galley.size() * 0.5),
+                _ => None,
+            });
+            (action, pencil)
+        };
+        let pos = frame(vec![]).1.expect("rename button");
+        for pressed in [true, false] {
+            let (action, _) = frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+            assert!(action.is_none());
+        }
+        // Give the editor focus, type and idle for one frame before committing.
+        for events in [vec![], vec![egui::Event::Text(" East".into())], vec![]] {
+            let (action, pencil) = frame(events);
+            assert!(action.is_none() && pencil.is_none());
+        }
+        let (action, _) = frame(vec![egui::Event::Key {
+            key: egui::Key::Enter, physical_key: None, pressed: true,
+            repeat: false, modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(matches!(action, Some(BookmarkAction::Rename(0, name)) if name == "Studio East"));
+        let (action, pencil) = frame(vec![]);
+        assert!(action.is_none() && pencil.is_some(), "editing ended without a second rename");
+    }
 
     #[test]
     fn preview_uses_the_capabilities_of_each_service_separately() {
