@@ -6303,6 +6303,140 @@ pub(crate) fn history_focused(app: &App, ctx: &egui::Context) -> bool {
         && history_keys_enabled(app, ctx)
 }
 
+/// A single Undo may affect only selection. Only explicit step jumps
+/// should keep undoing until the document reaches a target revision.
+#[derive(Debug, PartialEq, Eq)]
+enum HistoryAction {
+    Restore(usize),
+    Undo,
+    Redo,
+}
+
+fn history_actions(
+    ui: &mut Ui,
+    current: usize,
+    step: usize,
+    can_undo: bool,
+    can_redo: bool,
+) -> Option<HistoryAction> {
+    use crate::menu_model::{DisabledReason, MenuItem, MenuModel};
+    let _scope = crate::ui::context_menus::Scope::new(&Default::default(), "history");
+    let command = |id: &str, shortcut: &str, on: bool| {
+        let item = MenuItem::new(id, id);
+        let item = if shortcut.is_empty() {
+            item
+        } else {
+            item.with_shortcut(shortcut)
+        };
+        if on {
+            item
+        } else {
+            item.disabled(DisabledReason::NothingToUndo)
+        }
+    };
+    let model = MenuModel::with_groups(vec![
+        vec![command("history.restore_step", "", current != step)],
+        vec![
+            command("menu.edit.undo", "Ctrl+Z", can_undo),
+            command("menu.edit.redo", "Ctrl+Shift+Z", can_redo),
+        ],
+    ])
+    .ok()?;
+    let mut selected = None;
+    for (i, group) in model.groups().iter().enumerate() {
+        if i != 0 {
+            crate::ui::menus::sep(ui);
+        }
+        for row in group {
+            let (destination, why) = match row.id() {
+                "history.restore_step" => (HistoryAction::Restore(step), "history.at_step"),
+                "menu.edit.undo" => (HistoryAction::Undo, "history.at_start"),
+                _ => (HistoryAction::Redo, "history.at_end"),
+            };
+            let tip = row.disabled_reason().map(|_| tr(why));
+            if crate::ui::menus::item_tip(
+                ui,
+                row.id(),
+                row.shortcut().unwrap_or(""),
+                row.is_enabled(),
+                tip.as_deref(),
+            ) {
+                selected = Some(destination);
+                ui.close();
+            }
+        }
+    }
+    selected
+}
+
+#[cfg(test)]
+mod history_popup_tests {
+    use super::*;
+
+    #[test]
+    fn ui_pr337_shots() {
+        use crate::ui::{context_menu_filter as filter, menus};
+        let mut preferences = filter::Preferences::default();
+        preferences.set_order("canvas_object", "", &["menu.edit.delete", "menu.edit.copy"]);
+        let _scope = filter::Scope::new(&preferences, "canvas_object");
+        let keys = ["menu.edit.cut", "menu.edit.delete", "menu.edit.copy"];
+        assert_eq!(
+            &*filter::ordered_keys(&keys),
+            &["menu.edit.copy", "menu.edit.cut", "menu.edit.delete"],
+        );
+        let context = crate::theme::ui_context();
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(180., 150.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                menus::menu_popup_style(ui.style_mut());
+                assert_eq!(menus::body(ui, |ui| history_actions(ui, 0, 1, false, true)), None);
+                assert!(ui.min_rect().width() <= 180.);
+            },
+        );
+        output.textures_delta.clear();
+        for (index, expected) in [
+            (0, HistoryAction::Restore(2)),
+            (1, HistoryAction::Undo),
+            (2, HistoryAction::Redo),
+        ] {
+            let mut output = context.run_ui(Default::default(), |ui| {
+                menus::replay::start(index);
+                let action = history_actions(ui, 1, 2, true, true);
+                let (_, rows) = menus::replay::finish();
+                assert_eq!(rows, 3);
+                assert_eq!(action.as_ref(), Some(&expected));
+                menus::replay::start(index);
+                let disabled = history_actions(ui, 1, 1, false, false);
+                menus::replay::finish();
+                assert_eq!(disabled, None);
+            });
+            output.textures_delta.clear();
+        }
+        crate::batch_shot::render("337", 272., 176., |ui| {
+            menus::menu_popup_style(ui.style_mut());
+            menus::body(ui, |ui| {
+                menus::item(ui, "menu.edit.cut", "Ctrl+X", true);
+                menus::item(ui, "menu.edit.copy", "Ctrl+C", true);
+                menus::item(ui, "menu.edit.paste", "Ctrl+V", false);
+                menus::sep(ui);
+                menus::sub(ui, "menu.object.order", |_| {});
+                menus::sep(ui);
+                menus::item(ui, "menu.edit.delete", "Delete", true);
+            });
+        });
+        crate::batch_shot::render("337-history", 272., 100., |ui| {
+            menus::menu_popup_style(ui.style_mut());
+            menus::body(ui, |ui| history_actions(ui, 1, 0, true, false));
+        });
+    }
+}
+
 fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
     use egui::Key;
     let (undo, redo) = app.engine.history_labels();
@@ -6399,6 +6533,7 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
         }
     }
     ui.spacing_mut().scroll.floating_allocated_width = docker_bar_room(&ui.spacing().scroll);
+    let mut action = None;
     let list = scroll.show_rows(ui, height, total + 1, |ui, rows| {
         let labels = undo.iter().chain(redo.iter().rev()).copied().map(Some);
         for (step, label) in rows
@@ -6418,6 +6553,19 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
                     .sense(egui::Sense::CLICK)
                     .truncate(),
             );
+            if let Some(popup) = egui::Popup::context_menu(&row)
+                .style(crate::ui::menus::menu_popup_style)
+                .show(|ui| {
+                    crate::ui::menus::body(ui, |ui| {
+                        history_actions(ui, current, step, app.undo_label().is_some(), app.redo_label().is_some())
+                    })
+                })
+            {
+                if let Some(destination) = popup.inner {
+                    action = Some(destination);
+                    focus.request_focus();
+                }
+            }
             let desc = if step == current {
                 "docker.undo_row_last_desc"
             } else if step < current {
@@ -6446,10 +6594,13 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
         offset: list.state.offset.y,
     };
     ui.data_mut(|d| d.insert_temp(focus.id, view));
-    if let Some(step) = target.filter(|&step| step != current) {
-        jump_history(app, step);
-        ui.ctx().request_repaint();
+    match action.or_else(|| target.map(HistoryAction::Restore)) {
+        Some(HistoryAction::Undo) => app.undo(),
+        Some(HistoryAction::Redo) => app.redo(),
+        Some(HistoryAction::Restore(step)) if step != current => jump_history(app, step),
+        _ => return,
     }
+    ui.ctx().request_repaint();
 }
 
 #[cfg(test)]

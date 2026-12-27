@@ -1386,12 +1386,12 @@ fn layer_rows(
         act.pick = Some(layer.id);
     }
     crate::ui::context_menus::filter_popup(
-        egui::Popup::context_menu(&resp),
+        egui::Popup::context_menu(&resp).style(crate::ui::menus::menu_popup_style),
         &app.settings.context_menus,
         "objects_layer",
     )
-    .show(|ui| {
-        use crate::ui::context_menus::show_item;
+    .show(|ui| crate::ui::menus::body(ui, |ui| {
+        use crate::ui::menus::{check, item, item_tip, radio};
         let _scope =
             crate::ui::context_menus::Scope::new(&app.settings.context_menus, "objects_layer");
         let new_key = if at.master && layer.page_range.is_some() {
@@ -1453,13 +1453,13 @@ fn layer_rows(
         {
             match key {
                 "docker.rename" => {
-                    if show_item(ui, "docker.rename") && ui.ibutton("docker.rename").clicked() {
+                    if item(ui, "docker.rename", "", true) {
                         act.rename_layer = Some((layer.id, layer.name.clone()));
                         ui.close();
                     }
                 }
                 candidate if candidate == new_key => {
-                    if show_item(ui, new_key) && ui.ibutton(new_key).clicked() {
+                    if item(ui, new_key, "", true) {
                         if at.master && layer.page_range.is_some() {
                             act.new_range = true;
                         } else if at.master {
@@ -1472,14 +1472,7 @@ fn layer_rows(
                     }
                 }
                 "docker.select_layer_objects" => {
-                    if show_item(ui, "docker.select_layer_objects")
-                        && ui
-                            .add_enabled(
-                                has,
-                                crate::ui::btn_icons::Ib::new("docker.select_layer_objects"),
-                            )
-                            .clicked()
-                    {
+                    if item(ui, "docker.select_layer_objects", "", has) {
                         act.goto = elsewhere;
                         act.select_layer = Some(layer.id);
                         ui.close();
@@ -1497,16 +1490,14 @@ fn layer_rows(
                     .into_iter()
                     .find(|(_, candidate, _)| *candidate == key)
                     {
-                        if !show_item(ui, key) {
-                            continue;
-                        }
-                        let action = ui.add_enabled(on, crate::ui::btn_icons::Ib::new(key));
-                        let action = if what == LayerClip::Paste && !range_available {
-                            action.rich_disabled_tip(tr("docker.range_no_current_page"))
-                        } else {
-                            action
+                        let shortcut = match what {
+                            LayerClip::Cut => "Ctrl+X",
+                            LayerClip::Copy => "Ctrl+C",
+                            LayerClip::Paste => "Ctrl+V",
                         };
-                        if action.clicked() {
+                        let why = (what == LayerClip::Paste && !range_available)
+                            .then(|| tr("docker.range_no_current_page"));
+                        if item_tip(ui, key, shortcut, on, why.as_deref()) {
                             act.goto = elsewhere;
                             act.layer_clip = Some((layer.id, what));
                             ui.close();
@@ -1515,72 +1506,41 @@ fn layer_rows(
                 }
                 "docker.show_hide" => {
                     crate::ui::menus::sep(ui);
-                    let mut visible = layer.visible;
-                    if show_item(ui, "docker.show_hide")
-                        && ui.checkbox(&mut visible, tr("docker.show_hide")).clicked()
-                    {
-                        act.visible = Some((layer.id, visible));
+                    let visible = layer.visible;
+                    if check(ui, key, "", visible) {
+                        act.visible = Some((layer.id, !visible));
                         ui.close();
                     }
                 }
                 "docker.print_layer" => {
-                    let mut printable = layer.printable;
-                    if show_item(ui, "docker.print_layer")
-                        && ui
-                            .checkbox(&mut printable, tr("docker.print_layer"))
-                            .clicked()
-                    {
-                        act.printable = Some((layer.id, printable));
+                    let printable = layer.printable;
+                    if check(ui, key, "", printable) {
+                        act.printable = Some((layer.id, !printable));
                         ui.close();
                     }
                 }
                 "docker.lock_layer" => {
-                    let mut locked = layer.locked;
-                    if show_item(ui, "docker.lock_layer")
-                        && ui.checkbox(&mut locked, tr("docker.lock_layer")).clicked()
-                    {
-                        act.locked = Some((layer.id, locked));
+                    let locked = layer.locked;
+                    if check(ui, key, "", locked) {
+                        act.locked = Some((layer.id, !locked));
                         ui.close();
                     }
                 }
                 "docker.edit_across_layers" => {
-                    let mut across = app.settings.edit_across_layers;
-                    if show_item(ui, key)
-                        && ui
-                            .checkbox(&mut across, tr(key))
-                            .rich_tip(crate::ui::tips::pair(
-                                "docker.edit_across_layers",
-                                "docker.edit_across_layers_tip",
-                            ))
-                            .clicked()
-                    {
-                        act.across = Some(across);
+                    if check(ui, key, "", app.settings.edit_across_layers) {
+                        act.across = Some(!app.settings.edit_across_layers);
                         ui.close();
                     }
                 }
                 "docker.move_up" => {
                     crate::ui::menus::sep(ui);
-                    if show_item(ui, "docker.move_up")
-                        && ui
-                            .add_enabled(
-                                at.index + 1 < at.count,
-                                crate::ui::btn_icons::Ib::new("docker.move_up"),
-                            )
-                            .clicked()
-                    {
+                    if item(ui, "docker.move_up", "", at.index + 1 < at.count) {
                         act.reorder = Some((layer.id, at.index + 1));
                         ui.close();
                     }
                 }
                 "docker.move_down" => {
-                    if show_item(ui, "docker.move_down")
-                        && ui
-                            .add_enabled(
-                                at.index > 0,
-                                crate::ui::btn_icons::Ib::new("docker.move_down"),
-                            )
-                            .clicked()
-                    {
+                    if item(ui, "docker.move_down", "", at.index > 0) {
                         act.reorder = Some((layer.id, at.index.saturating_sub(1)));
                         ui.close();
                     }
@@ -1599,10 +1559,8 @@ fn layer_rows(
                                     .settings
                                     .context_menus
                                     .is_visible("objects_layer", "docker.range_pages"));
-                        if has_scope && show_item(ui, "docker.show_on") {
-                            ui.imenu_button("docker.show_on", |ui| {
-                                let _branch =
-                                    crate::ui::context_menu_filter::Branch::new("docker.show_on");
+                        if has_scope {
+                            crate::ui::menus::sub_dynamic(ui, "docker.show_on", true, |ui| {
                                 let scopes =
                                     [MasterScope::All, MasterScope::Odd, MasterScope::Even];
                                 let keys = scopes.map(scope_key);
@@ -1615,26 +1573,13 @@ fn layer_rows(
                                     else {
                                         continue;
                                     };
-                                    if show_item(ui, scope_key(scope))
-                                        && ui
-                                            .selectable_label(
-                                                layer.page_range.is_none() && layer.scope == scope,
-                                                tr(scope_key(scope)),
-                                            )
-                                            .clicked()
-                                    {
+                                    if radio(ui, key, "", layer.page_range.is_none() && layer.scope == scope) {
                                         act.scope = Some((layer.id, scope));
                                         ui.close();
                                     }
                                 }
                                 if !layer.desktop
-                                    && show_item(ui, "docker.range_pages")
-                                    && ui
-                                        .selectable_label(
-                                            layer.page_range.is_some(),
-                                            tr("docker.range_pages"),
-                                        )
-                                        .clicked()
+                                    && radio(ui, "docker.range_pages", "", layer.page_range.is_some())
                                 {
                                     act.edit_range = Some(layer.id);
                                     ui.close();
@@ -1645,44 +1590,32 @@ fn layer_rows(
                 }
                 "docker.master_in_front" => {
                     if at.master {
-                        let mut front = layer.in_front;
-                        if show_item(ui, "docker.master_in_front")
-                            && ui
-                                .checkbox(&mut front, tr("docker.master_in_front"))
-                                .clicked()
-                        {
-                            act.in_front = Some((layer.id, front));
+                        let front = layer.in_front;
+                        if check(ui, key, "", front) {
+                            act.in_front = Some((layer.id, !front));
                             ui.close();
                         }
                     }
                 }
                 "docker.desktop_takes_beside_page" => {
-                    if at.master && layer.desktop && show_item(ui, key) {
-                        let mut takes = app.settings.desktop_takes_objects_beside_page;
-                        if ui
-                            .checkbox(&mut takes, tr(key))
-                            .on_hover_text(tr("docker.desktop_takes_beside_page_tip"))
-                            .clicked()
-                        {
-                            act.desktop_takes = Some(takes);
+                    if at.master && layer.desktop {
+                        let takes = app.settings.desktop_takes_objects_beside_page;
+                        if check(ui, key, "", takes) {
+                            act.desktop_takes = Some(!takes);
                             ui.close();
                         }
                     }
                 }
                 "docker.master_to_page" => {
                     if at.master
-                        && show_item(ui, "docker.master_to_page")
-                        && ui.ibutton("docker.master_to_page").clicked()
-                    {
+                        && item(ui, "docker.master_to_page", "", true) {
                         act.master_to_page = Some(layer.id);
                         ui.close();
                     }
                 }
                 "docker.layer_to_master" => {
                     if !at.master
-                        && show_item(ui, "docker.layer_to_master")
-                        && ui.ibutton("docker.layer_to_master").clicked()
-                    {
+                        && item(ui, "docker.layer_to_master", "", true) {
                         act.layer_to_master = Some(layer.id);
                         ui.close();
                     }
@@ -1696,10 +1629,8 @@ fn layer_rows(
                         .filter(|p| Some(p.id) != at.page)
                         .map(|p| (p.id, p.name.clone()))
                         .collect();
-                    if !others.is_empty() && show_item(ui, "docker.move_to_page") {
-                        ui.imenu_button("docker.move_to_page", |ui| {
-                            let _branch =
-                                crate::ui::context_menu_filter::Branch::new("docker.move_to_page");
+                    if !others.is_empty() {
+                        crate::ui::menus::sub_dynamic(ui, "docker.move_to_page", true, |ui| {
                             for (page, name) in &others {
                                 if crate::ui::menus::item_label_keyed(
                                     ui,
@@ -1717,9 +1648,7 @@ fn layer_rows(
                 }
                 "docker.layer_properties" => {
                     crate::ui::menus::sep(ui);
-                    if show_item(ui, "docker.layer_properties")
-                        && ui.ibutton("docker.layer_properties").clicked()
-                    {
+                    if item(ui, "docker.layer_properties", "", true) {
                         act.layer_props = Some(layer.id);
                         ui.close();
                     }
@@ -1734,36 +1663,30 @@ fn layer_rows(
                     if collapse {
                         crate::ui::menus::sep(ui);
                     }
-                    if show_item(ui, key) && ui.ibutton(key).clicked() {
+                    if item(ui, key, "", true) {
                         act.collapse_all = Some(collapse);
                         ui.close();
                     }
                 }
                 "docker.layers_start_collapsed" => {
-                    let mut on = app.settings.objects_layers_start_collapsed;
-                    if show_item(ui, key) && ui.itoggle(&mut on, key).clicked() {
-                        act.start_collapsed = Some(on);
+                    let on = app.settings.objects_layers_start_collapsed;
+                    if check(ui, key, "", on) {
+                        act.start_collapsed = Some(!on);
                         ui.close();
                     }
                 }
                 // Only the layers listed, back and forth (#5800).
                 "docker.layers_only" => {
-                    let mut on = app.settings.objects_layers_only;
-                    if show_item(ui, key) && ui.itoggle(&mut on, key).clicked() {
-                        act.layers_only = Some(on);
+                    let on = app.settings.objects_layers_only;
+                    if check(ui, key, "", on) {
+                        act.layers_only = Some(!on);
                         ui.close();
                     }
                 }
                 "docker.delete_layer" => {
                     crate::ui::menus::sep(ui);
-                    if show_item(ui, "docker.delete_layer")
-                        && ui
-                            .add_enabled(
-                                !deletable_layers_from(app.doc(), &target_layers(app, layer.id))
-                                    .is_empty(),
-                                crate::ui::btn_icons::Ib::new("docker.delete_layer"),
-                            )
-                            .clicked()
+                    if item(ui, "docker.delete_layer", "", !deletable_layers_from(app.doc(), &target_layers(app, layer.id))
+                                    .is_empty())
                     {
                         act.delete_layer = Some(layer.id);
                         ui.close();
@@ -1771,14 +1694,7 @@ fn layer_rows(
                 }
                 "docker.delete_empty_layers" => {
                     if app.settings.layer_menu_delete_empty
-                        && show_item(ui, key)
-                        && ui
-                            .add_enabled(
-                                !empty_layers(app.doc()).is_empty(),
-                                crate::ui::btn_icons::Ib::new("docker.delete_empty_layers"),
-                            )
-                            .clicked()
-                    {
+                        && item(ui, key, "", !empty_layers(app.doc()).is_empty()) {
                         act.delete_empty_layers = true;
                         ui.close();
                     }
@@ -1786,7 +1702,7 @@ fn layer_rows(
                 _ => {}
             }
         }
-    });
+    }));
     if open {
         // While a PowerClip's contents are edited they stay listed inside
         // it (#3846: the frame showed as an object of its own beside

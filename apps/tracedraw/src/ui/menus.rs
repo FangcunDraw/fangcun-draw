@@ -94,7 +94,8 @@ fn body_within<R>(
     add: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let width_id = ui.id().with("menu_width");
-    let width = ui.ctx().data(|d| d.get_temp::<f32>(width_id));
+    let width = ui.ctx().data(|d| d.get_temp::<f32>(width_id))
+        .map(|w| w.min((ui.ctx().content_rect().width() - 12.0).max(1.0)));
     if let Some(w) = width {
         ui.set_min_width(w);
     }
@@ -211,6 +212,14 @@ fn body_rows<R>(ui: &mut Ui, width_id: egui::Id, add: impl FnOnce(&mut Ui) -> R)
     r
 }
 
+fn fitted_width(ui: &Ui, width: f32) -> f32 {
+    if crate::ui::context_menu_filter::styled() {
+        width.min((ui.ctx().content_rect().width() - 12.0).max(1.0))
+    } else {
+        width
+    }
+}
+
 /// One menu row drawn: icon or check mark in the
 /// gutter, label, shortcut right-aligned, hover box.
 fn menu_row(
@@ -237,7 +246,7 @@ fn menu_row_at(
     // Arabic labels: their words from right to left (#5151).
     let seen = tracedraw_text::seen_word_order(label);
     let shown = seen.as_deref().unwrap_or(label);
-    let needed = ui.fonts_mut(|f| {
+    let (needed, shortcut_space) = ui.fonts_mut(|f| {
         let l = f
             .layout_no_wrap(
                 shown.to_string(),
@@ -257,10 +266,11 @@ fn menu_row_at(
             .size()
             .x + 32.0
         };
-        label_x + l + s + SHORTCUT_PAD
+        (label_x + l + s + SHORTCUT_PAD, s)
     });
     // As wide as the widest row (remembered by `body` from the last frame).
     let width = MENU_WIDTH.max(needed).max(ui.min_rect().width());
+    let width = fitted_width(ui, width);
     let (rect, resp) = ui.allocate_exact_size(
         egui::vec2(width, ROW_HEIGHT),
         if enabled {
@@ -291,16 +301,33 @@ fn menu_row_at(
     if lit {
         painter.set(slot, highlight(rect));
     }
-    let color = if lit {
+    let color = if enabled && mark == Mark::Danger {
+        ui.visuals().error_fg_color
+    } else if lit {
         crate::theme::on_highlight()
     } else if enabled {
         crate::theme::Tokens::text()
     } else {
         crate::theme::Tokens::menu_text_off()
     };
+    let label_end = (rect.right() - SHORTCUT_PAD - (shortcut_space - 24.0).max(0.0))
+        .max(rect.left() + label_x);
+    let clipped = needed > rect.width() && crate::ui::context_menu_filter::styled();
+    let clipped_painter;
+    let text_painter = if clipped {
+        clipped_painter = painter.with_clip_rect(egui::Rect::from_min_max(
+            rect.min, egui::pos2(label_end, rect.bottom()),
+        ));
+        if enabled {
+            resp = resp.on_hover_text(format!("{label}  {shortcut}"));
+        }
+        &clipped_painter
+    } else {
+        painter
+    };
     if let Some((at, _)) = access.filter(|_| seen.is_none()) {
         access::underline(
-            painter,
+            text_painter,
             egui::pos2(rect.left() + label_x, rect.center().y),
             label,
             at,
@@ -327,7 +354,7 @@ fn menu_row_at(
         }
         _ => {}
     }
-    painter.text(
+    text_painter.text(
         egui::pos2(rect.left() + label_x, rect.center().y),
         egui::Align2::LEFT_CENTER,
         shown,
@@ -335,7 +362,10 @@ fn menu_row_at(
         color,
     );
     if !shortcut.is_empty() {
-        painter.text(
+        let shortcut_painter = painter.with_clip_rect(egui::Rect::from_min_max(
+            egui::pos2(rect.left() + label_x, rect.top()), rect.max,
+        ));
+        shortcut_painter.text(
             egui::pos2(rect.right() - SHORTCUT_PAD, rect.center().y),
             egui::Align2::RIGHT_CENTER,
             shortcut,
@@ -377,6 +407,7 @@ fn highlight(rect: egui::Rect) -> egui::Shape {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mark {
     None,
+    Danger,
     Check(bool),
     Radio(bool),
     Submenu,
@@ -394,7 +425,7 @@ pub(crate) fn sep(ui: &mut Ui) {
 
 /// Draws a separator after filtering has found its following visible row.
 pub(crate) fn paint_separator(ui: &mut Ui) {
-    let width = ui.min_rect().width().max(MENU_WIDTH);
+    let width = fitted_width(ui, ui.min_rect().width().max(MENU_WIDTH));
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(width, SEPARATOR_HEIGHT), egui::Sense::hover());
     let y = rect.center().y.round() - 0.5;
@@ -834,11 +865,15 @@ fn item_row(
         return false;
     }
     let shortcut = invoke::shown_shortcut(id, shortcut);
-    let (r, _) = menu_row(ui, label, &shortcut, enabled, Mark::None);
+    let contextual = crate::ui::context_menu_filter::styled();
+    let danger = contextual && crate::ui::context_menu_filter::destructive(id);
+    let mark = if danger { Mark::Danger } else { Mark::None };
+    let (r, _) = menu_row(ui, label, &shortcut, enabled, mark);
     row_properties(ui, &r, id, enabled);
     let r = match tip {
         Some(t) if always => r.rich_tip_always(t),
         Some(t) if !enabled => r.rich_tip(t),
+        None if !enabled && contextual => r.rich_tip(tr("context.unavailable_here")),
         _ => r,
     };
     if marked_new(id) {
@@ -856,7 +891,9 @@ fn item_row(
         egui::pos2(r.rect.left() + GUTTER / 2.0, r.rect.center().y),
         egui::vec2(16.0, 16.0),
     );
-    let color = if enabled {
+    let color = if danger && enabled {
+        ui.visuals().error_fg_color
+    } else if enabled {
         Tokens::icon()
     } else {
         crate::theme::Tokens::menu_text_off()
@@ -867,6 +904,8 @@ fn item_row(
         crate::ui::propbar::draw_pic(ui.painter(), ir.expand(2.0), p, color);
     } else if let Some(g) = crate::ui::menu_glyphs::for_key(id) {
         crate::ui::menu_glyphs::draw(ui.painter(), ir, g, color);
+    } else if contextual {
+        crate::ui::btn_icons::draw(ui.painter(), ir, id, color);
     }
     row_clicked(ui, &r, id)
 }
@@ -1299,6 +1338,13 @@ fn mark_item_if(ui: &mut Ui, key: &str, shortcut: &str, mark: Mark, enabled: boo
     }
     let shortcut = invoke::shown_shortcut(key, shortcut);
     let (r, _) = menu_row(ui, &tr(key), &shortcut, enabled, mark);
+    let r = match key {
+        "docker.edit_across_layers" => r.rich_tip(crate::ui::tips::pair(
+            key, "docker.edit_across_layers_tip",
+        )),
+        "docker.desktop_takes_beside_page" => r.on_hover_text(tr("docker.desktop_takes_beside_page_tip")),
+        _ => r,
+    };
     if marked_new(key) {
         paint_new_mark(ui, r.rect);
     }
@@ -1448,7 +1494,7 @@ fn sub_row_inner<R>(
         return Some(resp);
     }
     egui::containers::menu::SubMenu::new().show(ui, &resp, |ui| {
-        ui.set_min_width(MENU_WIDTH);
+        ui.set_min_width(fitted_width(ui, MENU_WIDTH));
         if hint {
             body_hinted(ui, add)
         } else {

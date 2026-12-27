@@ -225,6 +225,7 @@ mod external_panel;
 #[cfg(not(target_arch = "wasm32"))]
 mod mcp_link;
 mod media;
+mod menu_model;
 mod mesh_tool;
 mod color_points;
 mod text_curve;
