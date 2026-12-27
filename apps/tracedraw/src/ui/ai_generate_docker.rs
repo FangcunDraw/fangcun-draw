@@ -85,10 +85,8 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
             }
         });
     });
-    if app.ai_image.info || app.ai_image.mode == Mode::Draw {
-        progress::show(app, ui);
-    }
     if app.ai_image.info {
+        progress::show(app, ui);
         egui::ScrollArea::vertical()
             .id_salt("aigen_info")
             .auto_shrink([false, false])
@@ -100,6 +98,7 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
     }
     let mode = app.ai_image.mode;
     if mode == Mode::Draw {
+        progress::show(app, ui);
         // Draw with words: the drawing service makes and changes objects.
         ui.label(RichText::new(tr("aigen.draw_title")).strong());
         ui.label(
