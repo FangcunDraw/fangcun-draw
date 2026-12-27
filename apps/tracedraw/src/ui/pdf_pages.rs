@@ -7,14 +7,15 @@
 
 use crate::app::App;
 use crate::i18n::{tr, trf};
-use crate::theme::Tokens;
 use crate::ui::dialogs::{group, ok_cancel, window};
 use crate::ui::tips::RichTip;
-use egui::{Context, RichText};
+use egui::{Color32, Context, RichText};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tracedraw_core::{Command, Fill, Shape, ShapeId, ShapeKind};
 use tracedraw_io::pdf_import::ImportedPdf;
+
+const ERROR: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
 
 /// The dialog's state: the file is read already (its text as the Import
 /// PDF dialog said, its password given), so nothing is asked again.
@@ -497,7 +498,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PdfPagesState, close: &mut 
             ],
         )));
         if st.none_chosen && chosen.is_empty() {
-            ui.label(RichText::new(tr("pdf_pages.none_chosen")).color(Tokens::error()));
+            ui.label(RichText::new(tr("pdf_pages.none_chosen")).color(ERROR));
         }
         if ok_cancel(ui, close) {
             if chosen.is_empty() {
