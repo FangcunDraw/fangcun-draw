@@ -585,6 +585,20 @@ mod tests {
     }
 
     #[test]
+    fn invalid_plugin_names_do_not_change_the_installed_list() {
+        let mut app = App::headless();
+        assert!(app.install_plugin(TEMPLATE));
+        for name in ["a/b", r"a\\b", ".", "..", r"a\nb"] {
+            let src = TEMPLATE.replace("My Plugin", name);
+            assert!(!app.install_plugin(&src), "{name}");
+        }
+        assert_eq!(app.settings.plugins.len(), 1);
+        assert_eq!(app.settings.plugins[0].name, "My Plugin");
+        assert!(app.settings.plugins[0].enabled);
+        assert!(app.install_plugin(&TEMPLATE.replace("My Plugin", "排版 工具")));
+    }
+
+    #[test]
     fn the_template_installs_and_its_commands_run_as_one_step() {
         let mut app = App::headless();
         assert!(app.install_plugin(TEMPLATE), "{}", app.status);
