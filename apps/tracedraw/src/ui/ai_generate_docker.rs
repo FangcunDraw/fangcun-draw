@@ -894,12 +894,16 @@ fn results(app: &mut App, ui: &mut Ui) {
             }
             // The pictures of the last Generate, as a grid.
             let compare = crate::ai_gallery::gallery(|g| g.compare);
+            // The width of the panel, taken before the row: inside a
+            // wrapped row the width left is endless, and a picture that
+            // took it would push the panel wide.
+            let panel_w = ui.available_width();
             ui.horizontal_wrapped(|ui| {
                 let n = app.ai_image.results.len();
                 let side = if n == 1 {
-                    ui.available_width().min(240.0)
+                    panel_w.min(240.0)
                 } else {
-                    ((ui.available_width() - 8.0) / 2.0).min(120.0)
+                    ((panel_w - 8.0) / 2.0).min(120.0)
                 };
                 for (i, r) in app.ai_image.results.iter().enumerate() {
                     if let Some(tex) = texture(ui.ctx(), &r.png) {
@@ -1059,11 +1063,15 @@ fn detail(
 ) {
     let count = app.ai_image.results.len();
     let compare = crate::ai_gallery::gallery(|g| g.compare);
+    // The width of the panel, taken before the row: inside a wrapped
+    // row the width left is endless, and a picture that took it would
+    // push the panel wide.
+    let panel_w = ui.available_width();
     ui.horizontal_wrapped(|ui| {
         if let Some(r) = app.ai_image.results.get(shown) {
             if let Some(tex) = texture(ui.ctx(), &r.png) {
                 let s = tex.size_vec2();
-                let side = ui.available_width().min(240.0);
+                let side = panel_w.min(240.0);
                 let scale = side / s.x.max(s.y);
                 ui.add(egui::Image::new((tex.id(), s * scale)));
             }
@@ -1073,7 +1081,7 @@ fn detail(
             if let Some(r) = app.ai_image.results.get(other) {
                 if let Some(tex) = texture(ui.ctx(), &r.png) {
                     let s = tex.size_vec2();
-                    let side = ui.available_width().min(180.0);
+                    let side = panel_w.min(180.0);
                     let scale = side / s.x.max(s.y);
                     ui.add(egui::Image::new((tex.id(), s * scale)));
                 }
