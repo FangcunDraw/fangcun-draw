@@ -60,6 +60,7 @@ pub mod bitmap_return_guard;
 pub mod capability_check;
 pub mod capability_panel;
 pub mod command_search;
+pub mod command_suggest;
 pub mod follow_up;
 pub mod guard;
 pub(crate) mod history;

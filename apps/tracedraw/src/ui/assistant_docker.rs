@@ -16,6 +16,7 @@ use crate::ui::tips::RichTip;
 use egui::Ui;
 
 mod history;
+mod suggestions;
 
 /// Whether the panel may be opened: the setting is on.
 pub fn enabled(app: &App) -> bool {
@@ -704,6 +705,8 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
         .clarification
         .as_ref()
         .is_some_and(|clarification| clarification.overlay_open);
+    // A completion only fills the box. Never let the same Enter submit it.
+    let suggestions = suggestions::begin(app, ui, box_id, composing, overlay_open);
     // Bind both stop controls to the same id before handling this frame.
     let current_request = panel_input::current_request(app);
     let request_pending = current_request.is_some();
@@ -745,7 +748,9 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
             // valid instruction after losing its final placeholder.
             .char_limit(crate::assistant::variables::MAX_TEMPLATE_LEN + 1)
             .hint_text(tr("assistant.input_hint"));
-        let response = ui.add(edit);
+        let output = edit.show(ui);
+        let response = output.response;
+        suggestions.show(app, ui, &response, output.cursor_range);
         let has_focus = response.has_focus();
         if app.assistant_panel.was_focused && !has_focus {
             panel_input::restore_canvas_focus(ui.ctx(), box_id);
