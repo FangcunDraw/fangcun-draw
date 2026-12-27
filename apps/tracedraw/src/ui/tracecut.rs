@@ -245,10 +245,15 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
             let a = crate::ui::tracecut_cut::settings(ui, app.units, st);
             if st.tool == ToolId::Cost {
                 let old = app.settings.fc_materials.clone();
-                super::fc_materials::show(ui, &mut st.settings.cost, &mut app.settings.fc_materials);
+                let io = super::fc_materials::show(ui, &mut st.settings.cost, &mut app.settings.fc_materials);
                 if !old.same_prices(&app.settings.fc_materials) && !app.settings.try_save() {
                     app.settings.fc_materials = old;
                     app.status = tr("fc_print.storage");
+                }
+                match io {
+                    super::fc_materials::Io::Export => super::fc_materials::export_csv(app),
+                    super::fc_materials::Io::Import => super::fc_materials::import_csv(app),
+                    super::fc_materials::Io::None => {}
                 }
             }
             crate::ui::tracecut_nest::settings(ui, app.units, st);
