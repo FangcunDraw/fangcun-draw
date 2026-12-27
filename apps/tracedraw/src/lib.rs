@@ -210,6 +210,7 @@ mod join_tool;
 mod freehand_reshape;
 mod kind_nodes;
 mod knife;
+mod layer_batch;
 mod last_style;
 mod layer_filter;
 mod lens;
