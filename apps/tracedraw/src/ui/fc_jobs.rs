@@ -73,6 +73,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     ];
     let mut update = None;
     let mut print = None;
+    let mut handover = None;
     egui::CollapsingHeader::new(format!("{} ({})", tr("fc_jobs.title"), book.jobs.len()))
         .id_salt("fc_jobs")
         .show(ui, |ui| {
@@ -89,12 +90,66 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             });
             ui.add(egui::TextEdit::singleline(&mut book.query).hint_text(tr("fc_jobs.search")));
             let q = book.query.trim().to_lowercase();
-            for (index, job) in book.jobs.iter().enumerate().rev() {
-                if book.filter.is_some_and(|s| s != job.stage)
-                    || (!q.is_empty() && !job.text.to_lowercase().contains(&q))
-                {
-                    continue;
+            let visible: Vec<_> = book
+                .jobs
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, job)| {
+                    book.filter.is_none_or(|s| s == job.stage)
+                        && (q.is_empty() || job.text.to_lowercase().contains(&q))
+                })
+                .collect();
+            if visible.is_empty() {
+                ui.small(tr("fc_shift.none"));
+                return;
+            }
+            let title = format!("{} ({})", tr("fc_shift.title"), visible.len());
+            ui.strong(title.as_str());
+            ui.horizontal_wrapped(|ui| {
+                let copy = ui
+                    .add(Ib::with_text("menu.edit.copy", tr("fc_shift.copy")))
+                    .clicked();
+                let save = ui
+                    .add(Ib::with_text("menu.file.print", tr("fc_shift.print")))
+                    .clicked();
+                if copy || save {
+                    let items: Vec<String> = visible
+                        .iter()
+                        .map(|(_, job)| {
+                            let stage = stages
+                                .get(usize::from(job.stage))
+                                .map(String::as_str)
+                                .unwrap_or("?");
+                            format!(
+                                "[ ] {} · {}
+{}",
+                                job.number,
+                                stage,
+                                job.text.lines().skip(1).collect::<Vec<_>>().join(
+                                    "
+"
+                                )
+                            )
+                        })
+                        .collect();
+                    if copy {
+                        ui.ctx().copy_text(format!(
+                            "{title}
+{}",
+                            items.join(
+                                "
+
+"
+                            )
+                        ));
+                    }
+                    if save {
+                        handover = Some((title, items));
+                    }
                 }
+            });
+            for (index, job) in visible {
                 let label = stages
                     .get(usize::from(job.stage))
                     .map(String::as_str)
@@ -166,6 +221,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             app.settings.fc_jobs.jobs = old;
             app.status = tr("fc_print.storage");
         }
+    }
+    if let Some((title, items)) = handover {
+        super::fc_print::handover(app, &title, &items);
     }
     if let Some(text) = print {
         super::fc_print::save(app, &text, true);
