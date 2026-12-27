@@ -601,23 +601,6 @@ impl App {
         }
     }
 
-    pub fn delete_guide(&mut self, index: usize) {
-        if self.edit_master_guides {
-            let mut guides = self.doc().master_guides.clone();
-            if index < guides.len() {
-                guides.remove(index);
-                let _ = self
-                    .engine
-                    .run_with_label(&Command::SetMasterGuides { guides }, "Delete Guideline");
-            }
-        } else {
-            let page = self.page;
-            self.run(Command::DeleteGuide { page, index });
-        }
-        self.selected_guides.clear();
-        self.guide_rotate = None;
-    }
-
     /// Delete the selected guidelines that are not locked. Returns false
     /// when nothing was deleted.
     pub fn delete_selected_guides(&mut self) -> bool {
