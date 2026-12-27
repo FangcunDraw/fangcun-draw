@@ -33,9 +33,15 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut App, has_selection: bool) {
         .unwrap_or_else(|| Setup {
             bleed: "2".into(),
             radius: "5".into(),
+            dashed: true,
             ..Default::default()
         });
-    let bleed = number(&setup.bleed);
+    let bleed = setup
+        .bleed
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v <= crate::fc_diecut::MAX_BLEED);
     let radius = number(&setup.radius);
     let mut make = false;
     let mut toggle_lock = false;
@@ -59,6 +65,7 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut App, has_selection: bool) {
         }
         ui.checkbox(&mut setup.dashed, tr("fc_die.dashed"));
         ui.small(tr("fc_die.hint"));
+        ui.small(tr("f.diecut.offset"));
         make = ui
             .add_enabled(
                 has_selection && bleed.is_some() && radius.is_some(),
@@ -120,7 +127,7 @@ fn die_layer(app: &App) -> Option<LayerId> {
         .ok()?
         .layers
         .iter()
-        .find(|l| l.name.starts_with(MARK))
+        .find(|l| matches!(l.name.as_str(), "FC Die line" | "FC 刀线" | "FC 刀線"))
         .map(|l| l.id)
 }
 
@@ -145,16 +152,23 @@ fn make_die_line(app: &mut App, bleed: f64, radius: f64, whole: bool, dashed: bo
         }
         boxes.push(base.bounding_box());
     }
+    let frame = if bleed < 0.0 {
+        crate::fc_diecut::offset_frame
+    } else {
+        crate::fc_diecut::frame
+    };
     let paths: Vec<BezPath> = if whole {
-        crate::fc_diecut::frame(&boxes, bleed, radius)
-            .into_iter()
-            .collect()
+        frame(&boxes, bleed, radius).into_iter().collect()
     } else {
         boxes
             .iter()
-            .filter_map(|b| crate::fc_diecut::frame(std::slice::from_ref(b), bleed, radius))
+            .filter_map(|b| frame(std::slice::from_ref(b), bleed, radius))
             .collect()
     };
+    if bleed < 0.0 && (paths.is_empty() || (!whole && paths.len() != boxes.len())) {
+        app.status = tr("f.diecut.collapsed");
+        return;
+    }
     if paths.is_empty() {
         app.status = tr("fc_die.empty");
         return;
