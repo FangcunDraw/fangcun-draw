@@ -264,6 +264,16 @@ pub fn settings(ui: &mut Ui, units: Units, st: &mut TraceCutState) {
         ToolId::CuttingTime => time(ui, st),
         ToolId::Cost => {
             let s = &mut st.settings.cost;
+            check(ui, &mut s.customer_quote, "tracecut.quote_mode");
+            if s.customer_quote {
+                for (key, value, limit) in [
+                    ("tracecut.quote_fee", &mut s.order_fee, 1e9),
+                    ("tracecut.quote_markup", &mut s.markup_percent, 1000.0),
+                    ("tracecut.quote_min", &mut s.minimum_charge, 1e9),
+                ] {
+                    row(ui, &tr(key), |ui| number(ui, value, (0.0, limit), 2, key));
+                }
+            }
             row(ui, &tr("tracecut.cost_material"), |ui| {
                 ui.radio_value(&mut s.by_roll, true, tr("tracecut.cost_by_roll"))
                     .rich_tip(crate::ui::tips::keyed("tracecut.cost_by_roll"));

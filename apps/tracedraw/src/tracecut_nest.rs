@@ -340,6 +340,10 @@ pub struct CostSettings {
     pub reserve: f64,
     pub copies: u32,
     pub currency: String,
+    pub customer_quote: bool,
+    pub order_fee: f64,
+    pub markup_percent: f64,
+    pub minimum_charge: f64,
 }
 
 impl Default for CostSettings {
@@ -355,6 +359,10 @@ impl Default for CostSettings {
             reserve: 5.0,
             copies: 1,
             currency: String::new(),
+            customer_quote: false,
+            order_fee: 0.0,
+            markup_percent: 0.0,
+            minimum_charge: 0.0,
         }
     }
 }
@@ -1067,6 +1075,26 @@ impl App {
             ..Default::default()
         };
         let r = cost::cost(&q, Some(&material), &services, &spec);
+        if s.customer_quote {
+            if outlines.is_empty() || !r.total.is_finite() {
+                return Report { lines: vec![tr("tracecut.quote_empty")] };
+            }
+            // The cost engine already accounts for copies. Charge the setup fee once.
+            let copies = s.copies.clamp(1, cost::MAX_COPIES);
+            let base = r.total + s.order_fee.clamp(0.0, 1e9);
+            let sale = base * (1.0 + s.markup_percent.clamp(0.0, 1000.0) / 100.0);
+            let total = (sale.max(s.minimum_charge.clamp(0.0, 1e9)) * 100.0).round() / 100.0;
+            if !sale.is_finite() || !total.is_finite() || !s.minimum_charge.is_finite() {
+                return Report { lines: vec![tr("tracecut.quote_empty")] };
+            }
+            return Report {
+                lines: vec![
+                    trf("tracecut.quote_total", &[("v", &fmt_money(total, &s.currency))]),
+                    trf("tracecut.quote_count", &[("n", &copies.to_string())]),
+                    trf("tracecut.quote_unit", &[("v", &fmt_money(total / f64::from(copies), &s.currency))]),
+                ],
+            };
+        }
         let unit = |u: cost::QtyUnit| match u {
             cost::QtyUnit::SquareMetre => "m²",
             cost::QtyUnit::Metre => "m",

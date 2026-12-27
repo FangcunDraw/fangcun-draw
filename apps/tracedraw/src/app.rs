@@ -9912,6 +9912,8 @@ impl App {
         });
         if let Some(g) = group {
             self.selection = vec![g];
+            // A new group starts shown open in the Objects docker (E156).
+            self.objects_open_groups.insert(g);
         }
     }
 
@@ -12289,6 +12291,7 @@ impl App {
                 .unwrap_or(tracedraw_core::document::TDRAW_FORMAT_VERSION)
                 .max(tracedraw_core::document::PACKED_VERSION);
             self.keep_saved_view();
+            self.keep_objects_open_groups();
             let fonts = tracedraw_text::fonts();
             let carried = fonts.with_carried_fonts(self.engine.document());
             let doc = if self.tdraw_embed_fonts {
@@ -14553,6 +14556,21 @@ impl App {
         if view != self.doc().saved_view {
             if let Err(e) = self.engine.run(&Command::SetSavedView { view }) {
                 log::warn!("saved view: {e}");
+            }
+        }
+    }
+
+    /// Keep the groups the Objects docker shows open in the drawing, so
+    /// opening it again shows them as they were (E156); no undo step, no
+    /// change mark. Groups no longer in the drawing (undone away) stop
+    /// being listed.
+    pub fn keep_objects_open_groups(&mut self) {
+        let mut ids: Vec<ShapeId> = self.objects_open_groups.iter().copied().collect();
+        self.doc().retain_existing(&mut ids);
+        let groups: std::collections::HashSet<ShapeId> = ids.into_iter().collect();
+        if self.doc().objects_open_groups != groups {
+            if let Err(e) = self.engine.run(&Command::SetObjectsOpenGroups { groups }) {
+                log::warn!("objects open groups: {e}");
             }
         }
     }

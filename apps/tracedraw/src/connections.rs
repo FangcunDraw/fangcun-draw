@@ -60,7 +60,25 @@ pub struct Connection {
     pub text: bool,
     pub tools: bool,
     pub images: bool,
+    /// Saved endpoint bookmarks: display names and base URLs only,
+    /// never a key. Empty unless the user saved one (E139).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bookmarks: Vec<EndpointBookmark>,
 }
+
+/// One saved endpoint bookmark (E139). It holds a display name and a
+/// base URL and nothing else; applying it only changes the
+/// connection's `base_url`, and keys stay in `key_ref` / session
+/// memory.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EndpointBookmark {
+    pub name: String,
+    pub url: String,
+}
+
+/// Most bookmarks kept on one connection; saving another drops the
+/// oldest.
+const MAX_BOOKMARKS: usize = 12;
 
 impl Default for Connection {
     fn default() -> Connection {
@@ -77,6 +95,7 @@ impl Default for Connection {
             text: true,
             tools: false,
             images: false,
+            bookmarks: Vec::new(),
         }
     }
 }
@@ -124,6 +143,100 @@ impl Connection {
     /// The key a reference names, read when needed and never stored.
     pub fn resolve_key(&self) -> Option<String> {
         resolve_key(&self.key_ref)
+    }
+
+    /// Whether `url` can be a bookmark address: the same rules a
+    /// connection's `base_url` must pass before it is saved.
+    fn address_is_saveable(url: &str) -> bool {
+        BaseUrl::parse(url).is_ok() && !url.contains(['?', '#'])
+    }
+
+    /// The name a new bookmark starts with: the connection's name, or
+    /// the address host when the name is blank.
+    fn bookmark_default_name(&self) -> String {
+        let name = self.name.trim();
+        if !name.is_empty() {
+            return name.to_string();
+        }
+        let rest = self
+            .base_url
+            .trim()
+            .split_once("://")
+            .map(|(_, rest)| rest)
+            .unwrap_or(self.base_url.trim());
+        let host = rest.split('/').next().unwrap_or("");
+        if host.is_empty() {
+            "endpoint".into()
+        } else {
+            host.into()
+        }
+    }
+
+    /// Save the current endpoint as a bookmark (E139). A second save of
+    /// the same address only refreshes the name; a full list drops its
+    /// oldest entry. Returns whether the list changed.
+    pub fn save_bookmark(&mut self) -> bool {
+        let url = self.base_url.trim();
+        if !Self::address_is_saveable(url) {
+            return false;
+        }
+        let url = url.to_string();
+        let name = self.bookmark_default_name();
+        if let Some(existing) = self.bookmarks.iter_mut().find(|b| b.url == url) {
+            if !name.is_empty() && existing.name != name {
+                existing.name = name;
+                return true;
+            }
+            return false;
+        }
+        if self.bookmarks.len() >= MAX_BOOKMARKS {
+            self.bookmarks.remove(0);
+        }
+        self.bookmarks.push(EndpointBookmark { name, url });
+        true
+    }
+
+    /// Switch the endpoint to the bookmark at `index`: only `base_url`
+    /// changes, the model and the key reference stay. Returns whether
+    /// the address changed.
+    pub fn apply_bookmark(&mut self, index: usize) -> bool {
+        let Some(url) = self.bookmarks.get(index).map(|b| b.url.clone()) else {
+            return false;
+        };
+        if self.base_url.trim() == url || !Self::address_is_saveable(&url) {
+            return false;
+        }
+        self.base_url = url;
+        true
+    }
+
+    /// Rename the bookmark at `index`; blank names change nothing.
+    pub fn rename_bookmark(&mut self, index: usize, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        match self.bookmarks.get_mut(index) {
+            Some(bookmark) if bookmark.name != name => {
+                bookmark.name = name.to_string();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Remove the bookmark at `index`. When it is the current endpoint,
+    /// the connection falls back to the default address (E139).
+    /// Returns whether the list changed.
+    pub fn delete_bookmark(&mut self, index: usize) -> bool {
+        if index >= self.bookmarks.len() {
+            return false;
+        }
+        let url = self.bookmarks.remove(index).url;
+        if self.base_url.trim() == url {
+            self.base_url = Connection::default().base_url;
+        }
+        true
     }
 }
 
@@ -393,5 +506,126 @@ mod tests {
         // Settings written before E136 carry no usage at all.
         let bare: Connections = serde_json::from_str(r#"{"text":{},"image":{}}"#).unwrap();
         assert_eq!(bare.usage, Usage::default());
+    fn bookmarked() -> Connection {
+        let mut conn = ready(Connection::default());
+        conn.name = "Planner".into();
+        conn.base_url = "https://api.example.com/v1".into();
+        assert!(conn.save_bookmark());
+        conn
+    }
+
+    #[test]
+    fn saving_a_bookmark_keeps_only_a_name_and_an_address() {
+        let name = "TRACEDRAW_E139_TEST_SECRET";
+        let secret = "sk-e139-never-saved";
+        std::env::set_var(name, secret);
+        let mut conn = Connection::default();
+        conn.name = "Planner".into();
+        conn.base_url = "https://api.example.com/v1".into();
+        conn.key_ref = format!("env:{name}");
+        assert!(conn.save_bookmark());
+        assert_eq!(conn.bookmarks.len(), 1);
+        assert_eq!(conn.bookmarks[0].name, "Planner");
+        assert_eq!(conn.bookmarks[0].url, "https://api.example.com/v1");
+
+        // The saved settings hold the address and the name, never the key.
+        let saved = serde_json::to_string(&conn).unwrap();
+        assert!(saved.contains("api.example.com"));
+        assert!(!saved.contains(secret));
+
+        // Saving the same address again merges instead of duplicating;
+        // an invalid or empty address saves nothing.
+        assert!(!conn.save_bookmark());
+        assert_eq!(conn.bookmarks.len(), 1);
+        conn.base_url.clear();
+        assert!(!conn.save_bookmark());
+        conn.base_url = "https://api.example.com/v1?token=x".into();
+        assert!(!conn.save_bookmark());
+        conn.base_url = "http://api.example.com/v1".into();
+        assert!(!conn.save_bookmark());
+        std::env::remove_var(name);
+    }
+
+    #[test]
+    fn a_blank_connection_name_becomes_the_address_host() {
+        let mut conn = ready(Connection::default());
+        conn.name.clear();
+        conn.base_url = "https://relay.example.com:8443/proxy/v1".into();
+        assert!(conn.save_bookmark());
+        assert_eq!(conn.bookmarks[0].name, "relay.example.com:8443");
+    }
+
+    #[test]
+    fn applying_a_bookmark_switches_only_the_address() {
+        let mut conn = bookmarked();
+        conn.model = "planner-1".into();
+        conn.key_ref = "env:PRIVATE_KEY".into();
+        conn.base_url = "https://other.example.com/v1".into();
+
+        assert!(conn.apply_bookmark(0));
+        assert_eq!(conn.base_url, "https://api.example.com/v1");
+        assert_eq!(conn.model, "planner-1");
+        assert_eq!(conn.key_ref, "env:PRIVATE_KEY");
+
+        // Applying the address already in use changes nothing; unknown
+        // indexes are refused.
+        assert!(!conn.apply_bookmark(0));
+        assert!(!conn.apply_bookmark(7));
+    }
+
+    #[test]
+    fn deleting_the_current_bookmark_falls_back_to_the_default_address() {
+        let mut conn = bookmarked();
+        assert!(conn.delete_bookmark(0));
+        assert!(conn.bookmarks.is_empty());
+        assert_eq!(conn.base_url, Connection::default().base_url);
+
+        // Deleting another bookmark leaves the current address alone.
+        let mut conn = bookmarked();
+        conn.base_url = "https://other.example.com/v1".into();
+        assert!(conn.delete_bookmark(0));
+        assert_eq!(conn.base_url, "https://other.example.com/v1");
+        assert!(!conn.delete_bookmark(0));
+        assert!(!conn.delete_bookmark(5));
+    }
+
+    #[test]
+    fn bookmark_names_are_trimmed_and_blank_names_change_nothing() {
+        let mut conn = bookmarked();
+        assert!(conn.rename_bookmark(0, "  Work relay  "));
+        assert_eq!(conn.bookmarks[0].name, "Work relay");
+        assert!(!conn.rename_bookmark(0, "Work relay"));
+        assert!(!conn.rename_bookmark(0, "   "));
+        assert!(!conn.rename_bookmark(9, "x"));
+        assert_eq!(conn.bookmarks[0].name, "Work relay");
+    }
+
+    #[test]
+    fn the_bookmark_list_is_capped_and_keeps_the_newest() {
+        let mut conn = bookmarked();
+        for n in 1..=MAX_BOOKMARKS + 1 {
+            conn.base_url = format!("https://host{n}.example.com/v1");
+            assert!(conn.save_bookmark());
+        }
+        assert_eq!(conn.bookmarks.len(), MAX_BOOKMARKS);
+        assert_eq!(conn.bookmarks[0].url, "https://host2.example.com/v1");
+        assert_eq!(
+            conn.bookmarks[MAX_BOOKMARKS - 1].url,
+            format!("https://host{}.example.com/v1", MAX_BOOKMARKS + 1)
+        );
+    }
+
+    #[test]
+    fn settings_saved_before_bookmarks_still_load() {
+        let mut conn = ready(Connection::default());
+        let without = serde_json::to_string(&conn).unwrap();
+        assert!(!without.contains("bookmarks"));
+        conn.base_url = "https://api.example.com/v1".into();
+        assert!(conn.save_bookmark());
+        let with = serde_json::to_string(&conn).unwrap();
+        let back: Connection = serde_json::from_str(&without).unwrap();
+        assert!(back.bookmarks.is_empty());
+        let back: Connection = serde_json::from_str(&with).unwrap();
+        assert_eq!(back, conn);
     }
 }

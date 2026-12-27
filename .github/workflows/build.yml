@@ -50,12 +50,22 @@ jobs:
         run: |
           python3 scripts/ci/test_check_lang_keys.py
           python3 scripts/ci/check_lang_keys.py
+      # Every style and palette tile of AI Generate resolves to a name
+      # and no key repeats (scripts/ci/check_palettes.py, E163 #479).
+      - name: Style and palette keys
+        run: |
+          python3 scripts/ci/test_check_palettes.py
+          python3 scripts/ci/check_palettes.py
       # The web-only build stays light and the release path stays whole
       # (scripts/ci/check_web_workflow.py, E35 #205). Python only.
       - name: Web workflow
         run: |
           python3 scripts/ci/test_check_web_workflow.py
           python3 scripts/ci/check_web_workflow.py
+      - name: Shortcut and tooltip discovery
+        run: |
+          python3 scripts/ci/test_check_shortcut_discovery.py
+          python3 scripts/ci/check_shortcut_discovery.py
       # Pinned so the clippy gate matches what contributors run locally;
       # bump it together with the version noted in AGENTS.md.
       - uses: dtolnay/rust-toolchain@1.97.0
