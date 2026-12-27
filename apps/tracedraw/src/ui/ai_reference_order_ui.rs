@@ -138,7 +138,7 @@ pub fn reference_row(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);
                     let cross = ui
-                        .small_button("\u{00D7}")
+                        .add(crate::ui::btn_icons::Ib::with_text("aigen.remove_reference", "").small())
                         .rich_tip(tr("aigen.remove_reference"));
                     if cross.clicked() {
                         remove = Some(i);

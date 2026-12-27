@@ -317,6 +317,14 @@ fn exact(key: &str) -> Option<Src> {
         "toolbar.edit_bitmap" => Src::Pic(Pic::EditBitmap),
         "toolbar.replace_bitmap" | "aigen.place_again" | "aigen.cand_place" => Src::B(B::Picture),
         // The gallery of the AI results (#179).
+        "ai.hide_bar" | "aigen.remove_reference" => Src::B(B::Cross),
+        "ai.settings" => Src::Action(Action::Options),
+        "ai.refresh_models" | "aigen.seed_random_tip" => Src::B(B::Refresh),
+        "aigen.reset" => Src::B(B::Reset),
+        "aigen.inspire" => Src::B(B::Wand),
+        "aigen.use_selection" => Src::B(B::Picture),
+        "aigen.import_source" | "aigen.import_reference" => Src::B(B::Folder),
+        "aigen.add_reference" => Src::B(B::Plus),
         "aigen.gallery_enlarge" => Src::Pic(Pic::ZoomPage),
         "aigen.gallery_compare" => Src::B(B::Parallel),
         "aigen.gallery_previous" => Src::B(B::ArrowLeft),
@@ -2032,6 +2040,25 @@ mod tests {
         let r = Rect::from_min_size(Pos2::ZERO, Vec2::splat(16.0));
         for k in LISTED.iter().chain(TEXT_ONLY) {
             assert_eq!(draw(&painter, r, k, Tokens::icon()), has(k), "{k}");
+        }
+    }
+}
+
+#[test]
+fn panel_action_icons_render_at_both_button_sizes() {
+    let ctx = crate::theme::ui_context();
+    for side in [12., 16.] {
+        for key in [
+            "ai.hide_bar", "ai.settings", "ai.refresh_models", "aigen.seed_random_tip",
+            "aigen.remove_reference", "aigen.reset", "aigen.inspire", "aigen.use_selection",
+            "aigen.import_source", "aigen.import_reference", "aigen.add_reference",
+        ] {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let rect = Rect::from_min_size(egui::pos2(4., 4.), egui::Vec2::splat(side));
+                assert!(draw(ui.painter(), rect, key, Color32::WHITE), "{key}");
+            });
+            output.textures_delta.clear();
+            assert!(!output.shapes.is_empty(), "{key}");
         }
     }
 }

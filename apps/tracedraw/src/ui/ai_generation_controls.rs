@@ -98,7 +98,7 @@ fn seed_row(app: &mut App, ui: &mut Ui) {
         ui.add(Label::new(RichText::new(seed_text).color(Tokens::text_dim())).wrap())
             .rich_tip(tr("aigen.seed"));
         if ui
-            .small_button("\u{1F3B2}")
+            .add(crate::ui::btn_icons::Ib::with_text("aigen.seed_random_tip", "").small())
             .rich_tip(tr("aigen.seed_random_tip"))
             .clicked()
         {

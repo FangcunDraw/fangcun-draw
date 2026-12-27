@@ -38,7 +38,7 @@ fn heading(ui: &mut Ui, key: &str, reset: bool) -> bool {
         if reset {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 pressed = ui
-                    .small_button("\u{21BA}")
+                    .add(crate::ui::btn_icons::Ib::with_text("aigen.reset", "").small())
                     .rich_tip(tr("aigen.reset"))
                     .clicked();
             });
@@ -445,7 +445,7 @@ fn model_row(app: &mut App, ui: &mut Ui, svg: bool) {
     });
     if !svg && !app.settings.ai.mock && app.ai_image_prefs().is_some() {
         if ui
-            .add_enabled(!app.ai_image.busy(), egui::Button::new("↻"))
+            .add_enabled(!app.ai_image.busy(), crate::ui::btn_icons::Ib::with_text("ai.refresh_models", ""))
             .rich_tip(tr("ai.refresh_models"))
             .clicked()
         {
@@ -496,7 +496,8 @@ fn create_body(app: &mut App, ui: &mut Ui) {
         empty_card::show(app, ui, Mode::Create, true);
     }
     if ui
-        .button(format!("\u{1F4A1} {}", tr("aigen.inspire")))
+        .ibutton("aigen.inspire")
+        .rich_tip(tr("aigen.inspire"))
         .clicked()
     {
         let n = app.ai_image.prompt.len() + app.ai_image.results.len() * 7;
@@ -540,7 +541,7 @@ fn reference_materials(app: &mut App, ui: &mut Ui) {
                     ui.vertical(|ui| {
                         ui.add(egui::Image::new((tex.id(), sz * scale)));
                         if ui
-                            .small_button("\u{00D7}")
+                            .add(crate::ui::btn_icons::Ib::with_text("aigen.remove_reference", "").small())
                             .on_hover_text(tr("aigen.remove_reference"))
                             .clicked()
                         {
@@ -556,16 +557,15 @@ fn reference_materials(app: &mut App, ui: &mut Ui) {
     }
     if app.ai_image.references.len() < MAX_REFERENCES {
         if ui
-            .add(
-                egui::Button::new(format!("\u{FF0B} {}", tr("aigen.add_reference"))).wrap(),
-            )
+            .ibutton("aigen.add_reference")
             .rich_tip(tr("aigen.add_reference_tip"))
             .clicked()
         {
             app.ai_reference_from_selection();
         }
         if ui
-            .add(egui::Button::new(format!("\u{1F4C2} {}", tr("aigen.import_reference"))).wrap())
+            .ibutton("aigen.import_reference")
+            .rich_tip(tr("aigen.import_reference"))
             .clicked()
         {
             app.ai_reference_from_file();
@@ -756,7 +756,8 @@ fn body(app: &mut App, ui: &mut Ui, mode: Mode, svg: bool) {
             }
         });
     } else if ui
-        .button(format!("\u{1F4A1} {}", tr("aigen.inspire")))
+        .ibutton("aigen.inspire")
+        .rich_tip(tr("aigen.inspire"))
         .clicked()
     {
         let n = app.ai_image.prompt.len() + app.ai_image.results.len() * 7;
@@ -932,14 +933,14 @@ fn source(app: &mut App, ui: &mut Ui, mode: Mode) {
         ui.horizontal(|ui| {
             ui.add_space((ui.available_width() - 64.0).max(0.0) / 2.0);
             if ui
-                .small_button("\u{2B1C}")
+                .add(crate::ui::btn_icons::Ib::with_text("aigen.use_selection", "").small())
                 .rich_tip(tr("aigen.use_selection"))
                 .clicked()
             {
                 app.ai_source_from_selection();
             }
             if ui
-                .small_button("\u{1F4C2}")
+                .add(crate::ui::btn_icons::Ib::with_text("aigen.import_source", "").small())
                 .rich_tip(tr("aigen.import_source"))
                 .clicked()
             {

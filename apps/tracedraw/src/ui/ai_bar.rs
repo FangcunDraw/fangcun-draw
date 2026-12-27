@@ -71,10 +71,10 @@ pub fn ai_bar(app: &mut App, ui: &mut Ui) {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(4.0);
-            if ui.small_button("x").rich_tip(tr("ai.hide_bar")).clicked() {
+            if ui.add(crate::ui::btn_icons::Ib::with_text("ai.hide_bar", "").small()).rich_tip(tr("ai.hide_bar")).clicked() {
                 app.settings.ai.show_bar = false;
             }
-            if ui.small_button("...").rich_tip(tr("ai.settings")).clicked() {
+            if ui.add(crate::ui::btn_icons::Ib::with_text("ai.settings", "").small()).rich_tip(tr("ai.settings")).clicked() {
                 app.open_ai_drawing();
             }
             if let Some((text, colour)) = state(app) {
