@@ -256,6 +256,7 @@ mod page_names;
 mod painterly_tool;
 mod palette;
 mod palm;
+mod panel_density;
 mod parallel_lines;
 mod pen;
 mod pen_look;
