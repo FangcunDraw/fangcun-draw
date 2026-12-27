@@ -506,24 +506,6 @@ pub fn conn_level(text_ready: bool, image_ready: bool, any_configured: bool) -> 
     }
 }
 
-/// The dot's "all well" ink, as the connection manager draws it.
-fn conn_ok_ink() -> Color32 {
-    if crate::theme::theme().is_dark() {
-        Color32::from_rgb(0x74, 0xC9, 0x7C)
-    } else {
-        Color32::from_rgb(0x2E, 0x7D, 0x32)
-    }
-}
-
-/// The dot's "not usable" ink, as the connection manager draws it.
-fn conn_error_ink() -> Color32 {
-    if crate::theme::theme().is_dark() {
-        Color32::from_rgb(0xF4, 0x82, 0x76)
-    } else {
-        Color32::from_rgb(0xC4, 0x2B, 0x1C)
-    }
-}
-
 pub fn status_bar(app: &mut App, ui: &mut Ui) {
     if app.pixel_edit.is_some() {
         crate::ui::pixel_mode::status_bar(app, ui);
@@ -678,19 +660,21 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
         app.ai_features_on()
             && app.settings.connections.problems().len() < crate::connections::Channel::ALL.len(),
     );
-    let (state_key, tip_key, conn_ink) = match level {
-        ConnLevel::All => ("conn.overview_all", "status.conn_tip_all", conn_ok_ink()),
+    use crate::ui::panel_components::PillStatus;
+    let (state_key, tip_key, status) = match level {
+        ConnLevel::All => ("conn.overview_all", "status.conn_tip_all", PillStatus::Ok),
         ConnLevel::Partial => (
             "conn.overview_partial",
             "status.conn_tip_partial",
-            ui.visuals().warn_fg_color,
+            PillStatus::Warn,
         ),
         ConnLevel::None => (
             "conn.overview_none",
             "status.conn_tip_none",
-            conn_error_ink(),
+            PillStatus::Error,
         ),
     };
+    let mut conn_ink = status.status_ink();
     let conn_state = tr(state_key);
     let conn_tip = tr(tip_key);
     // On a narrow bar the label yields and only the dot stays (#E142).
@@ -1002,14 +986,20 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
         )
     });
     if conn_resp.hovered() {
-        painter.rect_filled(conn_btn, 2.0, Tokens::tool_hover());
+        let fill = if crate::theme::theme() == crate::theme::Theme::HighContrast {
+            conn_ink = crate::theme::on_highlight();
+            Tokens::tool_active()
+        } else {
+            Tokens::tool_hover()
+        };
+        painter.rect_filled(conn_btn, 2.0, fill);
     }
     let dot_x = if show_conn_text {
         conn_btn.min.x + 12.0
     } else {
         conn_btn.center().x
     };
-    painter.circle_filled(Pos2::new(dot_x, cy), 4.0, conn_ink);
+    status.paint_marker(&painter, Pos2::new(dot_x, cy), 4.0, conn_ink);
     if show_conn_text {
         let galley = painter.layout_no_wrap(conn_state, egui::FontId::proportional(TEXT), conn_ink);
         painter.galley(
@@ -1606,6 +1596,51 @@ mod tests {
         assert_eq!(conn_level(false, false, true), ConnLevel::Partial);
         // The assistant off, or nothing configured: red.
         assert_eq!(conn_level(false, false, false), ConnLevel::None);
+    }
+
+    #[test]
+    fn semantic_status_connection_hover_uses_the_highlight_pair() {
+        use crate::theme::{self, Theme};
+        use egui::Shape;
+        let before = theme::theme();
+        let mut app = App::headless();
+        app.settings.ai_enabled = false;
+        for palette in [Theme::Light, Theme::HighContrast] {
+            theme::set_theme(palette);
+            let ctx = theme::ui_context();
+            let mut frame = |events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640., 60.))),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| status_bar(&mut app, ui));
+                out.textures_delta.clear();
+                out.shapes
+            };
+            let _ = frame(vec![]);
+            let button = ctx.read_response(egui::Id::new("status_conn")).unwrap().rect;
+            let shapes = frame(vec![egui::Event::PointerMoved(button.center())]);
+            let (fill, ink) = if palette == Theme::HighContrast {
+                (Tokens::tool_active(), theme::on_highlight())
+            } else {
+                (Tokens::tool_hover(), Tokens::error())
+            };
+            assert!(shapes.iter().any(|s| matches!(&s.shape,
+                Shape::Rect(r) if r.rect == button && r.fill == fill
+            )), "{palette:?}: button");
+            let label = tr("conn.overview_none");
+            assert!(shapes.iter().any(|s| matches!(&s.shape,
+                Shape::Text(t) if t.galley.text() == label && t.fallback_color == ink
+            )), "{palette:?}: label");
+            if palette == Theme::HighContrast {
+                let strokes = shapes.iter().filter(|s| matches!(&s.shape,
+                    Shape::LineSegment { points, stroke } if button.contains(points[0]) && stroke.color == ink
+                )).count();
+                assert_eq!(strokes, 2, "the error cross stays visible");
+            }
+        }
+        theme::set_theme(before);
     }
 
     /// The connection dot belongs to the end buttons: it is missing on a

@@ -28,8 +28,6 @@ mod progress;
 #[path = "ai_empty_card.rs"]
 mod empty_card;
 
-const ERROR: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
-
 /// A section title with a Reset button at the right. True when Reset was
 /// pressed.
 fn heading(ui: &mut Ui, key: &str, reset: bool) -> bool {
@@ -275,7 +273,7 @@ fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
         &[("n", &chars.to_string()), ("max", &MAX_PROMPT.to_string())],
     );
     let colour = if chars > MAX_PROMPT {
-        ERROR
+        Tokens::error()
     } else {
         Tokens::text_dim()
     };
@@ -297,7 +295,7 @@ fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
                     })
                     .collect();
                 let ink = if chars > MAX_PROMPT {
-                    ERROR
+                    Tokens::error()
                 } else {
                     Tokens::ACCENT
                 };
@@ -1372,7 +1370,7 @@ fn image_failure_notice(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) {
         summary = tr("conn.cap_state_failed");
     }
     let can_retry = can_generate(app, mode, ready);
-    notice_frame(ERROR).show(ui, |ui| {
+    notice_frame(Tokens::error()).show(ui, |ui| {
         ui.add(
             egui::Label::new(
                 RichText::new(format!("! {summary}")).strong(),
@@ -1967,7 +1965,7 @@ mod tests {
         let red = |out: &egui::FullOutput| {
             out.shapes.iter().any(|s| {
                 matches!(&s.shape, egui::Shape::Path(p)
-                    if matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if c == ERROR)
+                    if matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if c == Tokens::error())
                         && p.points.len() == 25)
             })
         };

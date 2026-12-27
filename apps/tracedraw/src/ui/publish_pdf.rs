@@ -28,7 +28,6 @@ const WIDTH: f32 = 560.0;
 const HEIGHT: f32 = 380.0;
 /// Width of the labels in the first column.
 const LABEL_W: f32 = 140.0;
-const ERROR: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
 
 #[cfg(test)]
 mod range_tests;
@@ -1177,7 +1176,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PublishState, close: &mut b
         // The line is there even when empty, so the dialog keeps its size.
         let problem = st.problem(app.doc().pages.len());
         let message = problem.map(tr).unwrap_or_else(|| " ".into());
-        ui.label(RichText::new(message).color(ERROR));
+        ui.label(RichText::new(message).color(Tokens::error()));
         let (mut ok, h) = crate::ui::dialogs::help_ok_cancel(ui, close);
         help = h;
         if ok && problem.is_some() {
@@ -1698,7 +1697,7 @@ fn document(ui: &mut Ui, st: &mut PublishState) {
 fn security(ui: &mut Ui, st: &mut PublishState) {
     let can = st.can_protect();
     if !can {
-        ui.label(RichText::new(tr("publish.pdfx_no_security")).color(ERROR));
+        ui.label(RichText::new(tr("publish.pdfx_no_security")).color(Tokens::warning()));
         ui.add_space(4.0);
     }
     ui.add_enabled_ui(can, |ui| {

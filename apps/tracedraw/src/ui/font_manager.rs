@@ -35,9 +35,6 @@ const DETAILS_W: f32 = 270.0;
 const DETAILS_GAP: f32 = 20.0;
 /// Pictures kept before the oldest go.
 const MAX_PICTURES: usize = 600;
-/// The green of installed fonts' bar.
-const INSTALLED: Color32 = Color32::from_rgb(0x66, 0xBB, 0x6A);
-const NOT_INSTALLED: Color32 = Color32::from_rgb(0xBD, 0xBD, 0xBD);
 const SECTION_BLUE: Color32 = Color32::from_rgb(0x1E, 0x9B, 0xE0);
 
 /// What the Font Manager keeps between sessions.
@@ -990,7 +987,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut FontManagerState, close: &m
                             // Fonts the drawing names that are not installed.
                             if !app.missing_fonts.is_empty() {
                                 ui.colored_label(
-                                    Color32::from_rgb(180, 80, 0),
+                                    Tokens::warning(),
                                     trf(
                                         "dialog.missing_fonts",
                                         &[("f", &crate::ops2::with_stand_ins(&app.missing_fonts))],
@@ -2596,27 +2593,25 @@ fn card(
         egui::pos2(card.right() - 16.0, card.top() + 3.0),
         egui::pos2(card.right() - 3.0, card.bottom() - 3.0),
     );
-    p.rect_filled(
-        bar,
-        0.0,
-        if r.installed {
-            INSTALLED
-        } else {
-            NOT_INSTALLED
-        },
-    );
+    let status_color = if r.installed {
+        Tokens::success()
+    } else {
+        Tokens::text_dim()
+    };
+    p.rect_filled(bar, 0.0, status_color);
     if r.system {
-        // A small lock on the bar.
+        // The status bar may be light in a dark or high contrast theme.
+        let lock = Tokens::panel();
         let c = bar.center();
         p.rect_filled(
             Rect::from_center_size(c + Vec2::new(0.0, 2.0), Vec2::new(8.0, 6.0)),
             1.0,
-            Color32::WHITE,
+            lock,
         );
         p.circle_stroke(
             c + Vec2::new(0.0, -2.0),
             2.6,
-            Stroke::new(1.3, Color32::WHITE),
+            Stroke::new(1.3, lock),
         );
     }
     let glyph = if r.kind == FontKind::TrueType {
@@ -2675,15 +2670,7 @@ fn card(
         ui.label(egui::RichText::new(&r.family).font(crate::theme::bold(12.0)));
         ui.horizontal(|ui| {
             let (sq, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-            ui.painter().rect_filled(
-                sq,
-                0.0,
-                if r.installed {
-                    INSTALLED
-                } else {
-                    NOT_INSTALLED
-                },
-            );
+            ui.painter().rect_filled(sq, 0.0, status_color);
             ui.label(&status);
         });
     });

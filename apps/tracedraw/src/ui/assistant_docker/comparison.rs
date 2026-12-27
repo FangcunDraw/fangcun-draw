@@ -1,5 +1,8 @@
 //! The checklist is bound to the preview, never to a widget or a document name.
-use super::{banner, hint, note, primary_button, secondary_button, tr, App, RichTip, Tokens, Ui};
+use super::{
+    hint, note, primary_button, secondary_button, tr, App, BannerVariant, HintBanner, RichTip,
+    Tokens, Ui,
+};
 use crate::assistant::{
     intent::Intent,
     panel_input::{self, ApplyOutcome, Notice},
@@ -104,14 +107,15 @@ pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
         Preview::Move(plan) => plan.stale_reason(app),
     };
     if let Some(reason) = stale {
-        banner(ui, ui.visuals().warn_fg_color, tr(reason));
+        HintBanner::show(ui, BannerVariant::Warning, Tokens::warning(), tr(reason));
         ui.add_space(6.);
         return cancel(ui);
     }
 
-    banner(
+    HintBanner::show(
         ui,
-        Tokens::ACCENT,
+        BannerVariant::Info,
+        Tokens::info(),
         RichText::new(tr("assistant.diff_unchanged")).strong(),
     );
     ui.add_space(6.);

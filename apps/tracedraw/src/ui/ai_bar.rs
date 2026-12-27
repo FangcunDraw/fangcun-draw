@@ -14,7 +14,6 @@ use egui::{RichText, Ui};
 
 /// Height of the bar.
 pub const BAR_H: f32 = 32.0;
-const ERROR: egui::Color32 = egui::Color32::from_rgb(0xC4, 0x2B, 0x1C);
 /// Width of the model list.
 const MODEL_W: f32 = 170.0;
 /// Room kept on the right of the request for the buttons and the state.
@@ -30,14 +29,14 @@ pub fn visible(app: &App) -> bool {
 fn state(app: &App) -> Option<(String, egui::Color32)> {
     match &app.ai.status {
         AiStatus::Idle => None,
-        AiStatus::Waiting => Some((app.ai.waiting_text(), Tokens::text_dim())),
-        AiStatus::Retrying => Some((tr("ai.retrying"), Tokens::text_dim())),
-        AiStatus::Done(n) => Some((trf("ai.done", &[("n", &n.to_string())]), Tokens::text_dim())),
+        AiStatus::Waiting => Some((app.ai.waiting_text(), Tokens::info())),
+        AiStatus::Retrying => Some((tr("ai.retrying"), Tokens::info())),
+        AiStatus::Done(n) => Some((trf("ai.done", &[("n", &n.to_string())]), Tokens::success())),
         AiStatus::Listed(n) => Some((
             trf("ai.models_found", &[("n", &n.to_string())]),
-            Tokens::text_dim(),
+            Tokens::success(),
         )),
-        AiStatus::Failed(e) => Some((e.clone(), ERROR)),
+        AiStatus::Failed(e) => Some((e.clone(), Tokens::error())),
     }
 }
 
@@ -134,6 +133,27 @@ mod tests {
         };
         let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn semantic_status_follows_the_theme_without_reopening_the_bar() {
+        use crate::theme::{self, Theme};
+        let before = theme::theme();
+        let mut app = App::headless();
+        for current in Theme::ALL {
+            theme::set_theme(current);
+            for (status, ink) in [
+                (AiStatus::Waiting, Tokens::info()),
+                (AiStatus::Retrying, Tokens::info()),
+                (AiStatus::Done(1), Tokens::success()),
+                (AiStatus::Listed(2), Tokens::success()),
+                (AiStatus::Failed("offline".into()), Tokens::error()),
+            ] {
+                app.ai.status = status;
+                assert_eq!(state(&app).map(|(_, color)| color), Some(ink), "{current:?}");
+            }
+        }
+        theme::set_theme(before);
     }
 
     #[test]
