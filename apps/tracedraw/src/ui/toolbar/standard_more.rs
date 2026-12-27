@@ -153,10 +153,16 @@ pub(super) fn action(
     let text = ui.painter().layout_job(label);
     ui.painter().galley(egui::pos2(left, center.y - text.size().y * 0.5), text, ink);
     if list {
-        ui.painter().text(
-            egui::pos2(rect.right() - 8.0, center.y), egui::Align2::CENTER_CENTER,
-            "▾", egui::FontId::proportional(12.0), ink,
-        );
+        let c = egui::pos2(rect.right() - 8.0, center.y);
+        ui.painter().add(egui::epaint::PathShape::convex_polygon(
+            vec![
+                c + Vec2::new(-4.0, -2.0),
+                c + Vec2::new(4.0, -2.0),
+                c + Vec2::new(0.0, 2.5),
+            ],
+            ink,
+            egui::Stroke::NONE,
+        ));
     } else if response.clicked() {
         ui.close_kind(egui::UiKind::Menu);
     }
