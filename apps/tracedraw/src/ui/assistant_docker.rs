@@ -39,11 +39,10 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         );
         return;
     }
-    // The badges read the live state once, so every section shows the
-    // same numbers and the badges can never disagree with each other.
-    let badges = badge_state(app);
     ui.add_space(4.0);
-    hero_card(app, ui);
+    let open_connections = hero_card(app, ui);
+    // Read badges after the header has collected any pending check result.
+    let badges = badge_state(app);
     ui.add_space(10.0);
     crate::assistant::reminder::show(app, ui);
     panel_card(app, ui);
@@ -103,6 +102,9 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         proof_section(app, ui)
     });
     ui.add_space(10.0);
+    if open_connections {
+        hero::open_settings(app, ui);
+    }
     section_in(
         app,
         ui,
@@ -507,11 +509,14 @@ fn secondary_button(
     response
 }
 
+mod hero;
+
 /// The hero header: the brand icon, the panel's name and tagline, the
 /// drawing context as rounded chips, and the edit-readiness badge.
-fn hero_card(app: &App, ui: &mut Ui) {
+fn hero_card(app: &mut App, ui: &mut Ui) -> bool {
     use crate::assistant::guard::{check_app, GuardPolicy};
 
+    let mut open = false;
     let (title, page_no, selected, locked) = context(app);
     let report = check_app(app, &GuardPolicy::default());
     egui::Frame::new()
@@ -525,9 +530,11 @@ fn hero_card(app: &App, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 11.0;
+                let compact = ui.available_width() < 230.0;
+                let side = if compact { 28.0 } else { 42.0 };
+                ui.spacing_mut().item_spacing.x = if compact { 5.0 } else { 11.0 };
                 let (tile, _) =
-                    ui.allocate_exact_size(egui::vec2(42.0, 42.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
                 ui.painter().rect(
                     tile,
                     egui::CornerRadius::same(10),
@@ -537,13 +544,15 @@ fn hero_card(app: &App, ui: &mut Ui) {
                 );
                 let icon = crate::ui::brand::icon(ui.ctx());
                 crate::ui::brand::paint_icon(ui.painter(), icon.as_ref(), tile.shrink(5.0));
+                let text_width = ui.available_width() - ui.spacing().item_spacing.x - 30.0;
                 ui.vertical(|ui| {
+                    ui.set_width(text_width.max(1.0));
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(tr("docker.assistant"))
                                 .color(egui::Color32::WHITE)
-                                .font(crate::theme::bold(17.0)),
+                                .font(crate::theme::bold(if compact { 14.0 } else { 17.0 })),
                         )
                         .truncate(),
                     );
@@ -556,8 +565,11 @@ fn hero_card(app: &App, ui: &mut Ui) {
                         .wrap(),
                     );
                 });
+                open = hero::settings_button(ui);
             });
             ui.add_space(10.0);
+            hero::summary(app, ui);
+            ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                 hero_chip(ui, &tr("assistant.context_file"), &title);
@@ -574,40 +586,46 @@ fn hero_card(app: &App, ui: &mut Ui) {
             };
             hero_status(ui, ready, &badge);
         });
+    open
 }
 
 /// One rounded chip of the hero: a dim label and its bold value.
 fn hero_chip(ui: &mut Ui, label: &str, value: &str) {
-    egui::Frame::new()
-        .fill(with_alpha(egui::Color32::WHITE, 30))
-        .stroke(egui::Stroke::new(
-            1.0,
-            with_alpha(egui::Color32::WHITE, 68),
-        ))
-        .corner_radius(12.0)
-        .inner_margin(egui::Margin::symmetric(9, 4))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(label)
-                            .color(crate::ui::brand::TAGLINE)
-                            .size(10.5),
+    let (size, label_width) = hero::chip_size(ui, label, value);
+    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+        egui::Frame::new()
+            .fill(with_alpha(egui::Color32::WHITE, 30))
+            .stroke(egui::Stroke::new(
+                1.0,
+                with_alpha(egui::Color32::WHITE, 68),
+            ))
+            .corner_radius(12.0)
+            .inner_margin(egui::Margin::symmetric(9, 4))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        [label_width, 14.0],
+                        egui::Label::new(
+                            egui::RichText::new(label)
+                                .color(crate::ui::brand::TAGLINE)
+                                .size(10.5),
+                        )
+                        .truncate(),
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(value)
+                                .color(egui::Color32::WHITE)
+                                .size(12.0)
+                                .strong(),
+                        )
+                        .truncate(),
                     )
-                    .truncate(),
-                );
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(value)
-                            .color(egui::Color32::WHITE)
-                            .size(12.0)
-                            .strong(),
-                    )
-                    .truncate(),
-                );
+                    .rich_tip(value);
+                });
             });
-        });
+    });
 }
 
 /// The hero's edit-readiness badge: white pill, coloured dot and the

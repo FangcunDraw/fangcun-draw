@@ -498,12 +498,13 @@ fn color_styles(app: &mut App, ui: &mut Ui) {
     crate::ui::color_styles_docker::show(app, ui);
 }
 
-/// Object Styles: the default properties of new objects, then the styles
-/// with their parts and the objects linked to each.
+mod style_cards;
+
+/// Keep creation and the styles accessible above the defaults.
 fn object_styles(app: &mut App, ui: &mut Ui) {
-    default_properties(app, ui);
+    style_cards::show(app, ui);
     ui.separator();
-    styles_list(app, ui);
+    default_properties(app, ui);
 }
 
 /// A fill swatch and an outline swatch (a red stroke across for none).
@@ -549,15 +550,17 @@ fn style_swatches(ui: &mut Ui, fill: &Fill, stroke: &Option<tracedraw_core::Stro
 fn default_properties(app: &mut App, ui: &mut Ui) {
     use tracedraw_core::{DefaultKind, ObjectDefaults};
     ui.strong(tr("defaults.title"));
-    let first = app.selected_shapes().first().cloned();
+    let selected = app.selected_rc();
+    let first = selected.first();
+    let compact = ui.available_width() < 310.0;
     for kind in DefaultKind::ALL {
         let d = app.doc().defaults.get(kind).clone();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             style_swatches(ui, &d.fill, &d.stroke);
             ui.label(tr(crate::defaults::kind_key(kind)));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            crate::ui::btn_icons::with_icons_only(compact, || {
                 if ui
-                    .small_button(tr("docker.reset"))
+                    .add(crate::ui::btn_icons::Ib::new("docker.reset").small())
                     .rich_tip(tr("defaults.reset_hint"))
                     .clicked()
                 {
@@ -572,9 +575,9 @@ fn default_properties(app: &mut App, ui: &mut Ui) {
                         first.is_some(),
                         crate::ui::btn_icons::Ib::new("docker.from_selection").small(),
                     )
-                    .rich_tip(tr("defaults.from_selection_hint"));
+                    .rich_tip_always(tr("defaults.from_selection_hint"));
                 if from.clicked() {
-                    if let Some(s) = &first {
+                    if let Some(s) = first {
                         let (fill, stroke) = (s.fill.clone(), s.stroke.clone());
                         // Colours taken from an object are the user's
                         // own, even a black.
@@ -594,197 +597,6 @@ fn default_properties(app: &mut App, ui: &mut Ui) {
             "defaults.ask_tip",
             "defaults.ask_desc",
         ));
-}
-
-/// The styles: a row each (swatches, name, objects linked, Apply, Update,
-/// delete) and the parts it sets.
-fn styles_list(app: &mut App, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.strong(tr("docker.object_styles"));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add_enabled(
-                    !app.selection.is_empty(),
-                    crate::ui::btn_icons::Ib::new("docker.new_style_from_selection").small(),
-                )
-                .rich_tip(crate::ui::tips::keyed("docker.new_style_from_selection"))
-                .clicked()
-            {
-                app.new_style_from_selection();
-            }
-        });
-    });
-    let styles = app.doc().object_styles.clone();
-    if styles.is_empty() {
-        dim(ui, tr("docker.object_styles_hint"));
-    }
-    let counts = crate::styles::linked_counts(app.doc());
-    let first = app.selected_shapes().first().cloned();
-    let mut st = styles.clone();
-    let mut changed = false;
-    let mut remove = None;
-    let mut apply = None;
-    let mut keep = None;
-    let mut add_lib: Vec<usize> = Vec::new();
-    let mut drop_lib = None;
-    for (i, os) in st.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            style_swatches(ui, &os.fill, &os.stroke);
-            let field = egui::Id::new(("object_style_name", i));
-            let (_, typed) = kept_text(ui, field, os.id, &os.name.clone(), |ui, text| {
-                ui.add(egui::TextEdit::singleline(text).desired_width(96.0))
-                    .rich_tip(crate::ui::tips::keyed("docker.style_name"))
-            });
-            if let Some(name) = typed {
-                os.name = name;
-                changed = true;
-            }
-            let n = counts.get(&os.id).copied().unwrap_or(0);
-            dim(ui, trf("docker.style_objects", &[("n", &n.to_string())]));
-        });
-        ui.horizontal(|ui| {
-            ui.add_space(38.0);
-            changed |= ui
-                .checkbox(&mut os.parts.fill, tr("docker.style_fill"))
-                .rich_tip(crate::ui::tips::keyed("docker.style_fill"))
-                .changed();
-            changed |= ui
-                .checkbox(&mut os.parts.outline, tr("docker.style_outline"))
-                .rich_tip(crate::ui::tips::keyed("docker.style_outline"))
-                .changed();
-            changed |= ui
-                .checkbox(&mut os.parts.transparency, tr("docker.style_transparency"))
-                .rich_tip(crate::ui::tips::keyed("docker.style_transparency"))
-                .changed();
-        });
-        // The text parts (#4235), for a style that holds text.
-        if os.text.is_some() {
-            ui.horizontal(|ui| {
-                ui.add_space(38.0);
-                changed |= ui
-                    .checkbox(&mut os.parts.character, tr("docker.style_character"))
-                    .rich_tip(crate::ui::tips::keyed("docker.style_character"))
-                    .changed();
-                changed |= ui
-                    .checkbox(&mut os.parts.paragraph, tr("docker.style_paragraph"))
-                    .rich_tip(crate::ui::tips::keyed("docker.style_paragraph"))
-                    .changed();
-            });
-        }
-        ui.horizontal(|ui| {
-            ui.add_space(38.0);
-            if ui
-                .add_enabled(
-                    !app.selection.is_empty(),
-                    crate::ui::btn_icons::Ib::new("docker.apply").small(),
-                )
-                .rich_tip(tr("docker.style_apply_hint"))
-                .clicked()
-            {
-                apply = Some(i);
-            }
-            if ui
-                .add_enabled(
-                    first.is_some(),
-                    crate::ui::btn_icons::Ib::new("docker.update_from_selection").small(),
-                )
-                .rich_tip(tr("docker.style_update_hint"))
-                .clicked()
-            {
-                if let Some(s) = &first {
-                    let had_text = os.text.is_some();
-                    os.update_from(s);
-                    // A style that takes text for the first time sets it.
-                    if !had_text && os.text.is_some() {
-                        os.parts.character = true;
-                        os.parts.paragraph = true;
-                    }
-                    changed = true;
-                }
-            }
-            if ui
-                .small_button(tr("docker.delete"))
-                .rich_tip(tr("docker.style_delete_hint"))
-                .clicked()
-            {
-                remove = Some(i);
-            }
-            // Kept for every drawing, new ones starting with it (#4416).
-            if ui
-                .add(crate::ui::btn_icons::Ib::new("docker.style_keep_for_all").small())
-                .rich_tip(crate::ui::tips::keyed("docker.style_keep_for_all"))
-                .clicked()
-            {
-                keep = Some(i);
-            }
-        });
-        ui.add_space(2.0);
-    }
-    if let Some(i) = keep {
-        app.keep_style_for_all(i);
-    }
-    // The styles kept for every drawing that this one lacks (#4416).
-    let missing = app.library_styles_missing();
-    if !missing.is_empty() {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.strong(tr("docker.style_library"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(crate::ui::btn_icons::Ib::new("docker.style_add_all").small())
-                    .rich_tip(crate::ui::tips::keyed("docker.style_add_all"))
-                    .clicked()
-                {
-                    add_lib = missing.clone();
-                }
-            });
-        });
-        for &k in &missing {
-            let st = app.settings.object_style_library[k].clone();
-            ui.horizontal(|ui| {
-                style_swatches(ui, &st.fill, &st.stroke);
-                ui.label(&st.name);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .small_button("\u{00D7}")
-                        .rich_tip(tr("docker.style_library_remove"))
-                        .clicked()
-                    {
-                        drop_lib = Some(k);
-                    }
-                    if ui
-                        .add(crate::ui::btn_icons::Ib::new("docker.style_add_to_drawing").small())
-                        .rich_tip(crate::ui::tips::keyed("docker.style_add_to_drawing"))
-                        .clicked()
-                    {
-                        add_lib = vec![k];
-                    }
-                });
-            });
-        }
-    }
-    if let Some(k) = drop_lib {
-        app.settings.object_style_library.remove(k);
-    } else if !add_lib.is_empty() {
-        app.add_library_styles(&add_lib);
-    }
-    if let Some(i) = remove {
-        st.remove(i);
-        changed = true;
-    }
-    if changed {
-        app.run(Command::SetObjectStyles { styles: st });
-    } else if let Some(i) = apply {
-        app.apply_style(i);
-    }
-    let linked = !app.styled_selection().is_empty();
-    if ui
-        .add_enabled(linked, crate::ui::btn_icons::Ib::new("docker.break_style_link"))
-        .rich_tip(crate::ui::tips::keyed("docker.break_style_link"))
-        .clicked()
-    {
-        app.break_style_links();
-    }
 }
 
 /// The special characters a Find or Replace field's right-click menu
