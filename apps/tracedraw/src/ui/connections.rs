@@ -17,13 +17,13 @@ use connection_status::Jump;
 mod connection_status;
 use crate::i18n::{tr, trf};
 use crate::theme::Tokens;
+use crate::ui::panel_components::{BannerVariant, HintBanner, PillStatus, SectionCard, StatusPill};
 use egui::{Color32, Id, Ui};
 
 const OK: Color32 = Color32::from_rgb(0x2E, 0x7D, 0x32);
 const ERROR: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
 const SESSION_KEYS: &str = "connections_session_keys";
-/// Corner radius of the connection cards, pixels.
-const CARD_RADIUS: f32 = 9.0;
+const CARD_RADIUS: f32 = 6.0;
 
 /// The accent for headings and icons: the link colour, which stays
 /// readable on dark panels.
@@ -67,15 +67,9 @@ fn card_shadow() -> egui::epaint::Shadow {
     }
 }
 
-/// The rounded card of the connection manager: panel fill, 1 px border,
-/// 9 px corners and 12 px padding.
+/// Keep the manager's optional shadow outside the shared card.
 fn card() -> egui::Frame {
-    egui::Frame::new()
-        .fill(Tokens::panel())
-        .stroke(egui::Stroke::new(1.0, Tokens::border()))
-        .corner_radius(CARD_RADIUS)
-        .inner_margin(egui::Margin::same(12))
-        .shadow(card_shadow())
+    SectionCard::frame().shadow(card_shadow())
 }
 
 /// A smaller tile nested in a card: form groups, capability rows and
@@ -90,31 +84,20 @@ fn tile() -> egui::Frame {
 
 /// A short status capsule: tinted fill, tinted line and bold text.
 fn pill(ui: &mut Ui, text: &str, ink: Color32) {
-    egui::Frame::new()
-        .fill(wash(ink, 28))
-        .stroke(egui::Stroke::new(1.0, wash(ink, 96)))
-        .corner_radius(10.0)
-        .inner_margin(egui::Margin::symmetric(7, 2))
-        .show(ui, |ui| {
-            // Kept on one line; a pill is only placed where it fits whole.
-            ui.add(
-                egui::Label::new(egui::RichText::new(text).size(11.0).strong().color(ink))
-                    .extend(),
-            );
-        });
+    let status = if ink == error_ink() {
+        PillStatus::Error
+    } else if ink == Tokens::text_dim() {
+        PillStatus::Off
+    } else {
+        PillStatus::Ok
+    };
+    StatusPill::show(ui, status, text, ink, false);
 }
 
-/// A full-width rounded hint bar for longer messages and failure reasons.
+/// Show the service's full diagnostic even when it wraps to several lines.
 fn notice(ui: &mut Ui, text: &str, ink: Color32) {
-    egui::Frame::new()
-        .fill(wash(ink, 20))
-        .stroke(egui::Stroke::new(1.0, wash(ink, 64)))
-        .corner_radius(6.0)
-        .inner_margin(egui::Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(text).size(11.0).color(ink));
-        });
+    let variant = if ink == error_ink() { BannerVariant::Error } else { BannerVariant::Info };
+    HintBanner::plain(ui, variant, ink, text);
 }
 
 fn status_dot(ui: &mut Ui, ink: Color32) {
@@ -123,15 +106,7 @@ fn status_dot(ui: &mut Ui, ink: Color32) {
 }
 
 fn paint_chevron(painter: &egui::Painter, rect: egui::Rect, openness: f32, color: Color32) {
-    let c = rect.center();
-    let stroke = egui::Stroke::new(1.8, color);
-    if openness > 0.5 {
-        painter.line_segment([c + egui::vec2(-4.0, -2.0), c + egui::vec2(0.0, 2.5)], stroke);
-        painter.line_segment([c + egui::vec2(0.0, 2.5), c + egui::vec2(4.0, -2.0)], stroke);
-    } else {
-        painter.line_segment([c + egui::vec2(-2.0, -4.0), c + egui::vec2(2.5, 0.0)], stroke);
-        painter.line_segment([c + egui::vec2(2.5, 0.0), c + egui::vec2(-2.0, 4.0)], stroke);
-    }
+    SectionCard::paint_chevron(painter, rect, openness > 0.5, color);
 }
 
 /// Two linked rings on a tinted square: the icon of the whole manager.
@@ -228,22 +203,25 @@ fn collapsible_card(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
+                SectionCard::title_bar(ui);
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
                 paint_chevron(ui.painter(), rect, openness, accent_ink());
                 if with_badge && ui.available_width() >= 180.0 {
                     section_icon(ui);
                 }
-                ui.label(
-                    egui::RichText::new(tr(title_key))
-                        .size(if with_badge { 14.0 } else { 13.0 })
-                        .strong()
-                        .color(Tokens::text()),
-                );
+                let font = if with_badge { 14.0 } else { 13.0 };
+                let reserve = badge.as_ref().map_or(0., |(text, ink)| {
+                    ui.painter().layout_no_wrap(
+                        text.clone(), egui::FontId::proportional(11.5), *ink,
+                    ).size().x + 24.
+                });
+                let width = (ui.available_width() - reserve).max(1.);
+                ui.add_sized([width, 20.], egui::Label::new(
+                    egui::RichText::new(tr(title_key)).size(font).strong().color(Tokens::text()),
+                ).truncate());
                 if let Some((text, ink)) = badge {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        pill(ui, &text, ink);
-                    });
+                    pill(ui, &text, ink);
                 }
             });
         })
@@ -583,7 +561,7 @@ fn capability_preview(app: &App, ui: &mut Ui) {
         ui.add_space(6.0);
         tile().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new(entry.service)
                         .strong()

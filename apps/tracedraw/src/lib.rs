@@ -271,6 +271,7 @@ mod painterly_tool;
 mod palette;
 mod panel_width;
 mod palm;
+pub mod panel_components;
 mod panel_density;
 pub mod panel_header;
 mod parallel_lines;

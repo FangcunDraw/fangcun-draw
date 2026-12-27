@@ -12,6 +12,7 @@ use crate::app::{App, DockerTab};
 use crate::assistant::sections::{self, Badge, BadgeState, BadgeTone, SectionId};
 use crate::i18n::tr;
 use crate::theme::Tokens;
+use crate::ui::panel_components::{BannerVariant, HintBanner, PillStatus, SectionCard, StatusPill, TagChip};
 use crate::ui::tips::RichTip;
 use egui::Ui;
 
@@ -170,14 +171,9 @@ fn with_alpha(color: egui::Color32, alpha: u8) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
-/// One section of the panel in a rounded card: the panel colour, a 1 px
-/// border and a 12 px inner margin.
+/// The same section surface as the connection manager.
 fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    egui::Frame::new()
-        .fill(Tokens::panel())
-        .stroke(egui::Stroke::new(1.0, Tokens::border()))
-        .corner_radius(10.0)
-        .inner_margin(egui::Margin::same(12))
+    SectionCard::frame()
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -234,20 +230,12 @@ fn badge_chip(ui: &mut Ui, badge: &Badge, room: f32) {
     };
     let description = badge.description.clone();
     let tone_name = tr(badge.tone.key());
-    egui::Frame::new()
-        .fill(with_alpha(ink, 24))
-        .stroke(egui::Stroke::new(1.0, with_alpha(ink, 90)))
-        .corner_radius(9.0)
-        .inner_margin(egui::Margin::symmetric(7, 2))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            dot(ui, ink);
-            ui.add(
-                egui::Label::new(egui::RichText::new(shown).color(ink).size(11.5).strong())
-                    .truncate(),
-            );
-        })
-        .response
+    let status = match badge.tone {
+        BadgeTone::Good => PillStatus::Ok,
+        BadgeTone::Warn => PillStatus::Warn,
+        BadgeTone::Idle => PillStatus::Off,
+    };
+    StatusPill::show(ui, status, &shown, ink, true)
         .on_hover_text(format!("{tone_name}: {description}"));
 }
 
@@ -314,9 +302,7 @@ fn collapsible_header(ui: &mut Ui, title: &str, badge: &Badge, open: bool) {
     let title_room = (free - badge_room).max(24.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 7.0;
-        let (bar, _) = ui.allocate_exact_size(egui::vec2(4.0, 15.0), egui::Sense::hover());
-        ui.painter()
-            .rect_filled(bar, egui::CornerRadius::same(2), Tokens::ACCENT);
+        SectionCard::title_bar(ui);
         // The title is drawn into a box of its own width and cut to
         // fit, so the badge and the chevron keep their room.
         let title_text = if title_width > title_room {
@@ -329,23 +315,8 @@ fn collapsible_header(ui: &mut Ui, title: &str, badge: &Badge, open: bool) {
                 .truncate(),
         );
         badge_chip(ui, badge, badge_room);
-        let (chevron, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-        paint_chevron(ui.painter(), chevron, open, ink);
+        SectionCard::chevron(ui, open, ink);
     });
-}
-
-/// The chevron of a collapsible section: down when it is open, right
-/// when it is folded.
-fn paint_chevron(painter: &egui::Painter, rect: egui::Rect, open: bool, ink: egui::Color32) {
-    let c = rect.center();
-    let stroke = egui::Stroke::new(1.6, ink);
-    if open {
-        painter.line_segment([c + egui::vec2(-4.0, -2.0), c + egui::vec2(0.0, 2.5)], stroke);
-        painter.line_segment([c + egui::vec2(0.0, 2.5), c + egui::vec2(4.0, -2.0)], stroke);
-    } else {
-        painter.line_segment([c + egui::vec2(-2.0, -4.0), c + egui::vec2(2.5, 0.0)], stroke);
-        painter.line_segment([c + egui::vec2(2.5, 0.0), c + egui::vec2(-2.0, 4.0)], stroke);
-    }
 }
 
 /// One collapsible section of the panel: a heading card that carries
@@ -387,17 +358,10 @@ fn section_in(
     let mut toggled = false;
     card(ui, |ui| {
         ui.set_width(ui.available_width());
-        let response = ui
-            .horizontal(|ui| {
-                collapsible_header(ui, &title, &badge, open);
-            })
-            .response;
-        if response.clicked() {
-            toggled = true;
-        }
-        if response.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
+        let key = egui::Id::new(("assistant_section", id));
+        toggled = SectionCard::disclosure(ui, key, &title, open, |ui, expanded| {
+            collapsible_header(ui, &title, &badge, expanded);
+        }).clicked();
         if open && in_card {
             ui.add_space(8.0);
             add(app, ui);
@@ -423,19 +387,12 @@ fn dot(ui: &mut Ui, color: egui::Color32) {
 
 /// A rounded, tinted notice bar with a coloured dot.
 fn banner(ui: &mut Ui, tone: egui::Color32, text: impl Into<egui::WidgetText>) {
-    egui::Frame::new()
-        .fill(with_alpha(tone, 26))
-        .stroke(egui::Stroke::new(1.0, with_alpha(tone, 96)))
-        .corner_radius(8.0)
-        .inner_margin(egui::Margin::symmetric(9, 7))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 7.0;
-                dot(ui, tone);
-                ui.add(egui::Label::new(text).wrap());
-            });
-        });
+    let variant = if tone == ui.visuals().warn_fg_color {
+        BannerVariant::Warning
+    } else {
+        BannerVariant::Info
+    };
+    HintBanner::show(ui, variant, tone, text);
 }
 
 /// A rounded inset box for a value, a hint or an empty state.
@@ -937,18 +894,12 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     let filter = app.assistant_panel.preset_filter.clone();
     ui.horizontal_wrapped(|ui| {
         let all_key = "preset.category_all";
-        if ui
-            .add(Ib::selectable_text(filter.is_none(), all_key, tr(all_key)))
-            .clicked()
-        {
+        if TagChip::filter(ui, all_key, &tr(all_key), filter.is_none()).clicked() {
             app.assistant_panel.preset_filter = None;
         }
         for category in &categories {
             let on = filter.as_deref() == Some(category.as_str());
-            if ui
-                .add(Ib::selectable_text(on, "preset.category", category.clone()))
-                .clicked()
-            {
+            if TagChip::filter(ui, "preset.category", category, on).clicked() {
                 app.assistant_panel.preset_filter = Some(category.clone());
             }
         }
@@ -3323,5 +3274,75 @@ mod render_tests {
             app.assistant_panel.preset_notice.is_some(),
             "the panel says why"
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn ui_pr371_shots() {
+    let guard = |app: &mut App, ui: &mut Ui| {
+        let badges = badge_state(app);
+        section(app, ui, SectionId::Guard, &badges, true, |app, ui| {
+            guard_section(app, ui);
+        });
+    };
+    for width in [180., 340.] {
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        App::setup_context(&ctx);
+        let mut selected = false;
+        let mut frame = |app: &mut App, events| {
+            let mut out = ctx.run_ui(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO, egui::vec2(width, 520.),
+                )),
+                events,
+                ..Default::default()
+            }, |ui| {
+                guard(app, ui);
+                let key = "preset.category_all";
+                let chip = TagChip::filter(ui, key, &tr(key), selected);
+                if chip.clicked() {
+                    selected = !selected;
+                }
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("filter_chip"), chip.rect));
+                HintBanner::plain(ui, BannerVariant::Info, crate::theme::link_color(),
+                    &tr("assistant.guard_empty_selection"));
+                assert!(ui.min_rect().right() <= width + 1., "{:?}", ui.min_rect());
+            });
+            out.textures_delta.clear();
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let mut click = |app: &mut App, pos| {
+            for pressed in [true, false] {
+                frame(app, vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos, button: egui::PointerButton::Primary, pressed,
+                        modifiers: Default::default(),
+                    },
+                ]);
+            }
+        };
+        let chip = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("filter_chip"))).unwrap();
+        click(&mut app, chip.center());
+        let id = egui::Id::new(("assistant_section", SectionId::Guard));
+        let header = ctx.read_response(id).unwrap();
+        assert!(ctx.content_rect().contains_rect(header.rect));
+        assert!(app.assistant_panel.is_folded(SectionId::Guard));
+        click(&mut app, header.rect.center());
+        assert!(!app.assistant_panel.is_folded(SectionId::Guard));
+        click(&mut app, header.rect.center());
+        assert!(app.assistant_panel.is_folded(SectionId::Guard));
+        assert!(selected);
+    }
+    if std::env::var_os("FANGCUN_SHOTS").is_some() {
+        let mut app = App::headless();
+        app.assistant_panel.toggle_section(SectionId::Guard);
+        crate::batch_shot::render("371", 320., 525., |ui| {
+            guard(&mut app, ui);
+            connections_card(&mut app, ui);
+        });
     }
 }
