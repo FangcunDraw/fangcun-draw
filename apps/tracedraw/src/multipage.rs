@@ -214,8 +214,11 @@ pub fn grid_columns(width: f64, page_w: f64) -> usize {
     if !(width.is_finite() && page_w.is_finite()) || width <= 0.0 || page_w <= 0.0 {
         return 1;
     }
-    // A page takes its width and a tenth of it in room between.
-    (width / (page_w * 1.1)).floor().max(1.0) as usize
+    // A page takes its width and a tenth of it in room between. The
+    // hair over the quotient keeps a canvas that is exactly a
+    // multiple of the column's width from losing a column to the
+    // rounding of `page_w * 1.1`.
+    (width * (1.0 + 1e-12) / (page_w * 1.1)).floor().max(1.0) as usize
 }
 
 /// The pages' places in the Grid page view (E151 #467), in the current
@@ -1862,7 +1865,9 @@ mod tests {
         app.canvas_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
         app.set_page_view(crate::settings::PageView::Grid);
         let boxes = app.grid_boxes();
-        assert_eq!(boxes.len(), 3);
+        // The headless app starts with one page, and three more make
+        // four boxes.
+        assert_eq!(boxes.len(), 4);
         // The current page's box: a press keeps it.
         let (id, r) = boxes[0];
         assert_eq!(id, app.page);
