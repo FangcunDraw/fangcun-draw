@@ -55,7 +55,7 @@ struct Snapshot<'a> {
 }
 
 /// A records file as it is read: every part may be missing.
-#[derive(serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 #[serde(default)]
 struct Backup {
     format: String,

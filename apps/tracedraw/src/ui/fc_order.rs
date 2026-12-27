@@ -84,7 +84,7 @@ pub(super) fn set_template(notes: &str, template: &str, on: bool) -> String {
 }
 
 /// A production ticket as data, for files other software can read.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(super) struct Ticket {
     pub number: String,
