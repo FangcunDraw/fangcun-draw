@@ -7,9 +7,8 @@
 //! the per-item reset metadata, and the narrow-window stacked-navigation
 //! threshold. It does not draw anything, reads no file, no environment, no
 //! clock and no network, and starts no thread, so it compiles for wasm32 and is
-//! tested without a running app. The panel rendering, the 24 language packs and
-//! the screenshot come in a later pull request; this module only offers the
-//! data and the decisions the panel will follow.
+//! tested without a running app. The Options dialog renders and edits this
+//! catalogue in ui/settings_cards.rs.
 //!
 //! The host performs a reset: [`SettingsNav::reset_target`] only says which
 //! category an item belongs to and what its default is. A reset restores only
@@ -17,10 +16,6 @@
 //! through the ordinary settings save. Items backed by user data (saved
 //! presets, installed plugins) are flagged `resettable = false`, so the host
 //! keeps them instead of overwriting them.
-
-// The panel and tests use the catalogue and accessors directly; the module is
-// wired to the panel in a later pull request, so unused-in-tree items are fine.
-#![allow(dead_code)]
 
 use std::fmt;
 use std::ops::Range;
@@ -83,6 +78,7 @@ impl SettingsCategory {
     }
 
     /// The category with this id, or `None` when the id is unknown.
+    #[cfg(test)]
     pub fn parse(text: &str) -> Option<SettingsCategory> {
         SettingsCategory::ALL.iter().copied().find(|c| c.id() == text)
     }
@@ -100,8 +96,7 @@ impl SettingsCategory {
         }
     }
 
-    /// The i18n key of the category label. The key table is filled in by the
-    /// translation pull request; here it is only a stable name.
+    /// The i18n key of the category label.
     pub const fn i18n_key(self) -> &'static str {
         match self {
             SettingsCategory::General => "settings.category.general",
@@ -259,7 +254,7 @@ const ITEMS: &[SettingsItem] = &[
         category: SettingsCategory::Appearance,
         label: "Interface size",
         label_i18n: "settings.appearance.ui_size",
-        default_value: "100 percent",
+        default_value: "Automatic",
         resettable: true,
     },
     SettingsItem {
@@ -463,6 +458,8 @@ const ITEMS: &[SettingsItem] = &[
 
 /// Every catalogue item, in category order and then card order.
 pub fn all_items() -> &'static [SettingsItem] {
+    debug_assert!(ITEMS.len() <= MAX_ITEMS);
+    debug_assert!(ITEMS.iter().all(|item| item.label.chars().count() <= MAX_LABEL_CHARS));
     ITEMS
 }
 
@@ -486,6 +483,7 @@ impl SearchMatch {
 
     /// The byte range of the first match inside the item's label, for
     /// highlighting, or `None` when the query matched only the item's key.
+    #[cfg(test)]
     pub fn highlight(&self) -> Option<Range<usize>> {
         self.highlight.clone()
     }
@@ -500,6 +498,7 @@ pub struct SearchGroup {
 
 impl SearchGroup {
     /// The category this group belongs to.
+    #[cfg(test)]
     pub fn category(&self) -> SettingsCategory {
         self.category
     }
@@ -524,6 +523,7 @@ impl SettingsSearch {
     }
 
     /// Whether the search matched nothing.
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.groups.is_empty()
     }
@@ -572,6 +572,7 @@ pub enum SettingsError {
 
 impl SettingsError {
     /// The stable snake_case code of this refusal.
+    #[cfg(test)]
     pub const fn code(self) -> &'static str {
         match self {
             SettingsError::QueryTooLong => "query_too_long",
@@ -674,12 +675,12 @@ impl SettingsNav {
     /// items give `None`.
     pub fn locate(&self, item: SettingsItemId) -> Option<(SettingsCategory, usize)> {
         for category in SettingsCategory::ALL.iter().copied() {
-            let mut index = 0;
-            for entry in ITEMS.iter().filter(|entry| entry.category == category) {
-                if entry.id == item {
-                    return Some((category, index));
-                }
-                index += 1;
+            if let Some(index) = ITEMS
+                .iter()
+                .filter(|entry| entry.category == category)
+                .position(|entry| entry.id == item)
+            {
+                return Some((category, index));
             }
         }
         None

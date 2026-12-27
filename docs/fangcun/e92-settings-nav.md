@@ -1,25 +1,30 @@
 # E92 设置面板导航（Issue #309）
 
-- 日期：2026-12-27
-- 基线：`origin/main` `ef251aa`
-- 分支：`feat/e92-settings-nav`
-- 实现：`apps/tracedraw/src/settings_nav.rs`（纯逻辑，不依赖界面渲染、网络、时钟或文件系统）
-- 规格来源：Issue #309 与任务书
+## 使用
 
-## 范围与边界
+在“工具 > 选项”的搜索框下选择“快捷设置”。宽窗口左侧列出七个分类，右侧显示所选
+分类的卡片。可用宽度小于 760 个逻辑像素时，分类选择器移到卡片上方。顶部返回按钮
+回到全部选项，原有页面搜索仍可使用。
 
-为设置面板提供左侧分类导航与右侧内容卡片的纯逻辑模型：分类目录、选中分类联动、
-覆盖全部设置条目的搜索（过滤并跳转到所属分类与条目）、单项重置元数据，以及窄窗
-时堆叠导航的宽度阈值。
+搜索同时匹配目录键、英文标签及当前语言的分类名和设置名。输入“微移”可同时看到
+三种距离，选择一条结果会清除筛选，切换到工具分类并滚动到该卡片。搜索还会列出原有
+选项索引中的命中项，点击“自动备份”等结果会定位到完整设置页。没有命中时
+显示空结果提示。移动端和网页版沿用原选项窗口对启动画面、硬件加速等桌面选项的限制。
 
-本模块只做数据与判定，不渲染任何界面，不读文件、不读环境、不读时钟、不联网、
-不起线程，因此可在 wasm32 上编译，也能在没有运行界面的情况下测试。本次不改
-`settings.rs`，不改 `ui/theme.rs`；界面接入、24 种语言包与截图留待后续 PR。
+普通开关、数值、单位和桌面颜色可以直接编辑。语言、界面用语、界面大小、助手面板和
+四张快捷键表通过“编辑”打开原有完整设置页。每个可重置项右侧的重置按钮只还原这一
+项。两种用户数据（助手预设和插件）只显示数量并保留原数据。点击“确定”沿用原设置
+保存流程，点击“取消”、关闭窗口或按 Esc 恢复本次打开前的设置。
 
-重置由宿主执行：`reset_target` 只给出条目所属分类与默认值描述，宿主按普通设置保存
-流程持久化该默认值。单项重置只恢复所指定的那一个条目，绝不改动其他条目。由用户
-数据支撑的条目（已保存的助手预设、已安装插件）标记为 `resettable = false`，宿主
-保留其数据而不覆盖。
+## 实现
+
+`apps/tracedraw/src/settings_nav.rs` 提供目录、搜索、定位和布局判定。
+`apps/tracedraw/src/ui/settings_cards.rs` 负责显示、编辑与单项重置。
+`apps/tracedraw/src/ui/options.rs` 复用原有选项窗口、快照和保存路径。
+各项实际默认值取自 `Settings::default()`。微移距离、再制偏移、度量单位同时更新
+运行中的应用值，避免保存时旧值覆盖重置结果。启动选择和桌面颜色一并更新各自的
+兼容字段和自定义标记。硬件加速变更会使旧渲染器缓存失效，重置主快捷键表保留
+用户已选的关闭窗口和退出快捷键。界面文案来自语言包。
 
 ## 分类与条目
 
@@ -55,7 +60,7 @@ snake_case 标识，`parse()` 由标识还原分类，`label()` 与 `i18n_key()`
 | `hardware_acceleration` | General | Hardware acceleration | On | 是 |
 | `gpu_effects` | General | GPU effects | Off | 是 |
 | `desktop_rgb` | Appearance | Desktop colour | White | 是 |
-| `ui_size` | Appearance | Interface size | 100 percent | 是 |
+| `ui_size` | Appearance | Interface size | Automatic | 是 |
 | `sharp_ui` | Appearance | Sharp interface | Off | 是 |
 | `symbol_handles_blue` | Appearance | Blue handles on symbols | Off | 是 |
 | `tall_number_boxes` | Appearance | Taller number boxes | Off | 是 |
@@ -190,44 +195,26 @@ snake_case 标识，`parse()` 由标识还原分类，`label()` 与 `i18n_key()`
 | `error_codes_are_unique_and_displayed` | 三个错误短码唯一、非空、snake_case；`Display` 非空；实现 `std::error::Error` |
 | `extreme_inputs_do_not_panic` | 超长查询被拒绝、多字节与 emoji 查询不 panic、空查询为空、空字符被拒绝 |
 
-## 接入方式（后续 PR）
+## 界面验证
 
-本次只做纯逻辑，尚未接入设置面板界面。后续 PR 将：
-
-- 在 `apps/tracedraw/src/ui/options.rs`（或新的设置面板文件）用 `SettingsCategory::ALL`
-  渲染左侧分类、用 `items_in` 渲染右侧卡片，按 `selected_category()` 与 `select()`
-  联动；
-- 用 `search` 的 `groups()`、`matches()`、`highlight()` 渲染搜索结果并跳到
-  `locate()` 给出的分类与行；
-- 用 `reset_target()` 为每个条目提供单项重置按钮，宿主调用现有设置保存流程持久化；
-- 按 `layout(ui.available_width() as u32)` 在窄窗切换堆叠/并排；
-- 补齐 24 种语言包与截图，并把 `settings.category.*`、`settings.*.*` 各键登记到
-  i18n 表。`settings.rs` 与 `ui/theme.rs` 本次不改。
-
-云端可运行以下命令验证：
+`ui::options::cards::tests` 覆盖 37 项的重置资格、单项重置前后的相邻字段、
+设置序列化往返、取消恢复、中文搜索定位、原设置页的自动备份跳转、渲染器缓存和快捷键表关联选项。`ui_pr357_shots`
+在 180、320 和 860 个逻辑像素下渲染，并模拟按下和释放微移距离卡片的重置按钮。
 
 ```sh
 cargo test -p tracedraw --lib settings_nav
-cargo clippy --workspace --tests
-cargo build -p tracedraw
+cargo test -p tracedraw --lib ui::options::cards::tests
+cargo test -p tracedraw --lib ui::options::tests
+cargo test -p tracedraw --lib no_text_only_command_buttons
+cargo test -p tracedraw --lib tip_audit
 ```
 
-## 本地验证结果与未验证项
+手动验证可先改变两种微移距离，只重置其中一项，点击“确定”并重启，再检查另一项
+是否保留。重复操作后改点“取消”，两项都应恢复到打开前的值。另在 100% 和 150%
+缩放下检查窄窗的分类、搜索、滚动及底部按钮。自动测试使用内存中的虚构数据，
+不写用户设置，未覆盖操作系统重启或原生窗口交互。运行结果与截图见关联 PR。
 
-本地环境没有 Rust 工具链（无 `cargo`、`rustfmt`、`clippy`、`rustc`），因此：
+## 回退
 
-- 已完成：对照 `apps/tracedraw/src/settings.rs` 的真实字段名与 `Default` 默认值逐项
-  核对目录中的键与默认描述（如 `nudge_mm`、`super_nudge_mm`、`default_dpi`、
-  `similar_tolerance`、`macro`/`crop` 等布尔默认）；对照 `lib.rs` 模块列表风格把
-  `mod settings_nav;` 放在 `mod settings;` 之后；按编译器视角检查了所有权、借用、
-  类型与全部测试断言；确认非测试代码没有 `unwrap`、`expect`、`panic!`、`todo!`、
-  `unimplemented!`，没有 `std::fs`、`std::env`、`std::process`、`SystemTime::now`、
-  `Instant`，没有对用户/文件数据的裸索引，没有新增依赖，代码与注释为英文且无 em dash。
-- 未验证：真实编译与 `cargo test` 运行结果、`cargo clippy --tests` 告警、`rustfmt`
-  格式检查、wasm32 构建；这些需由云端 CI 运行上面的命令确认，以 CI 为准。
-
-## 可回退方法
-
-删除 `apps/tracedraw/src/settings_nav.rs` 与 `docs/fangcun/e92-settings-nav.md`，
-并移除 `apps/tracedraw/src/lib.rs` 中的 `mod settings_nav;` 一行即可。该模块自包含，
-没有其他模块引用，回退不影响设置、主题或其他功能。
+回退该 PR 中选项窗口、卡片模块、目录、语言键及模块声明的改动。沿用原有设置文件
+格式，无需删除或迁移用户设置。
