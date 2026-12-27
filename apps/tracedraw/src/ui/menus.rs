@@ -2535,6 +2535,69 @@ mod tests {
     }
 
     #[test]
+    fn the_narrow_more_menu_opens_ai_generate_without_a_nested_menu() {
+        crate::i18n::with_thread_language("zh-CN", || {
+            for (width, enabled) in [(240.0, true), (320.0, true), (320.0, false)] {
+                let ctx = crate::theme::ui_context();
+                let mut app = App::headless();
+                app.settings.ai_enabled = enabled;
+                if app.docker_open(DockerTab::AiGenerate) {
+                    app.close_docker(DockerTab::AiGenerate);
+                }
+                let revision = app.engine.revision();
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0));
+                let frame = |app: &mut App, events| {
+                    let input = egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    };
+                    let mut out = ctx.run_ui(input, |ui| {
+                        ROWS.with(|rows| rows.borrow_mut().clear());
+                        menu_bar(app, ui);
+                    });
+                    out.textures_delta.clear();
+                };
+                let click = |app: &mut App, at| {
+                    let press = |pressed| egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    frame(app, vec![egui::Event::PointerMoved(at), press(true)]);
+                    frame(app, vec![press(false)]);
+                };
+                for _ in 0..3 {
+                    frame(&mut app, Vec::new());
+                }
+                let (titles, hidden) = ctx
+                    .data(|d| d.get_temp::<(Vec<egui::Rect>, usize)>(egui::Id::new(MENU_BAR_LAYOUT)))
+                    .expect("menu layout");
+                assert!(hidden >= 3, "Tools belongs under More at {width}");
+                click(&mut app, titles.last().expect("More").center());
+                for _ in 0..3 {
+                    frame(&mut app, Vec::new());
+                }
+                let row = |key: &str| {
+                    ROWS.with(|rows| {
+                        rows.borrow().iter().find(|(k, _)| k == key).map(|(_, r)| *r)
+                    })
+                };
+                assert!(row("menu.tools").is_some(), "More should be open");
+                let shortcut = row("menu.tools.ai_generate");
+                assert_eq!(shortcut.is_some(), enabled);
+                if let Some(rect) = shortcut {
+                    assert!(screen.contains(rect.center()));
+                    click(&mut app, rect.center());
+                }
+                assert_eq!(app.docker_open(DockerTab::AiGenerate), enabled);
+                assert_eq!(app.engine.revision(), revision);
+            }
+        });
+    }
+
+    #[test]
     fn tools_ai_generate_follows_the_switch_but_settings_remain_available() {
         let ctx = crate::theme::ui_context();
         let mut app = App::headless();
@@ -3962,6 +4025,15 @@ pub fn menu_bar(app: &mut App, ui: &mut Ui) {
                                     open_row_submenu(ui, row.id);
                                     ui.ctx().data_mut(|d| d.remove::<usize>(pending_id));
                                 }
+                            }
+                            // Keep the hidden menu titles first so their Alt keys and
+                            // submenu indices stay the same on a narrow screen.
+                            if has_document
+                                && more.iter().any(|(key, _)| *key == "menu.tools")
+                                && app.ai_features_on()
+                                && item(ui, "menu.tools.ai_generate", "", true)
+                            {
+                                app.open_ai_generate();
                             }
                         })
                     })

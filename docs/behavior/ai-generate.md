@@ -13,6 +13,8 @@ the user asks. The work is in `apps/tracedraw/src/ai_image.rs`.
 - Tools > AI Generate, the AI Generate button on the standard toolbar
   (its arrow lists AI Generate, Draw with Words, Remove Background and
   Options > AI) and Window > Dockers open the AI Generate docker.
+- When Tools moves into More on a narrow menu bar, More also offers AI
+  Generate directly if a drawing is open and AI is enabled.
 - Image > Remove Background, the Remove Background button on the
   property bar of a selected bitmap, and Remove Background and Remix with
   AI at the top of a bitmap's context menu.
