@@ -73,6 +73,14 @@ again updates that same object. Each replacement is one undo step. Undoing
 the first replacement restores the original's visibility. Candidate results
 are session data and are replaced by the next Generate.
 
+Enlarge opens the selected result in a separate window. At 1x the full
+picture fits the available area without changing its aspect ratio. The
+controls above the picture stay visible while scrolling at higher zoom
+(up to 4x). Previous and Next appear when there are multiple results.
+The panel uses thumbnails up to 256 pixels on the long side. The window
+keeps one larger preview up to 2048 pixels or the device texture limit,
+whichever is lower. Neither preview changes the original image.
+
 ## Services
 
 The image calls follow from the one service (`ai::AiPrefs::image_prefs`)
