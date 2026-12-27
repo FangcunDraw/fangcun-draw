@@ -152,6 +152,7 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
             );
         }
         banner(app, ui, need);
+        image_failure_notice(app, ui, mode, ready);
         ui.add_enabled_ui(ready && !app.ai_image.busy(), |ui| body(app, ui, mode, svg));
         results(app, ui);
         candidates(app, ui);
@@ -1329,6 +1330,69 @@ fn source_label(source: crate::ai_image_result::ImageSource) -> String {
     }
 }
 
+fn can_generate(app: &App, mode: Mode, ready: bool) -> bool {
+    ready
+        && !app.ai_image.busy()
+        && match mode {
+            Mode::Remix => {
+                !app.ai_image.remix_prompt.trim().is_empty()
+                    && (app.ai_image.source.is_some() || app.ai_source_bitmap().is_some())
+            }
+            _ => !app.ai_image.prompt.trim().is_empty(),
+        }
+}
+
+fn notice_frame(accent: Color32) -> egui::Frame {
+    egui::Frame::new()
+        .fill(Tokens::panel())
+        .stroke(egui::Stroke::new(1.0, accent))
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::same(6))
+}
+
+fn image_failure_notice(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) {
+    let ImageStatus::Failed(error) = &app.ai_image.status else {
+        return;
+    };
+    let details = crate::ai_candidates::redact_message(error);
+    let first_line = details.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
+    let mut summary: String = first_line.chars().take(80).collect();
+    if first_line.chars().nth(80).is_some() {
+        summary.push('…');
+    }
+    if summary.is_empty() {
+        summary = tr("conn.cap_state_failed");
+    }
+    let can_retry = can_generate(app, mode, ready);
+    notice_frame(ERROR).show(ui, |ui| {
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!("! {summary}")).strong(),
+            )
+            .wrap(),
+        );
+        egui::CollapsingHeader::new(tr("font_manager.details"))
+            .id_salt("ai_image_error_details")
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(details.as_str()).wrap());
+            });
+        let action = |icon: &str, key: &str| {
+            egui::Button::new(format!("{icon} {}", tr(key))).wrap()
+        };
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(can_retry, action("↻", "macros.retry")).clicked() {
+                app.ai_generate();
+            }
+            if ui.add(action("⚙", "aiui.set_up")).clicked() {
+                crate::ui::ai_ui::open_options(app, crate::ui::dialogs::OptionsPage::AiService);
+            }
+            if ui.add(action("▣", "menu.edit.copy")).clicked() {
+                ui.ctx().copy_text(details.clone());
+            }
+        });
+    });
+}
+
 /// What will be sent, Generate (or the spinner and Cancel) and the
 /// outcome. Returns its height, with the gap after it.
 fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
@@ -1391,15 +1455,12 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
         });
         // The service was busy: the request is about to go again.
         if let Some(note) = app.ai_image.retry_note() {
-            ui.label(RichText::new(note).color(Tokens::text_dim()).size(11.0));
+            notice_frame(Tokens::text_dim()).show(ui, |ui| {
+                ui.add(egui::Label::new(format!("↻ {note}")).wrap());
+            });
         }
     } else {
-        let has_source = app.ai_image.source.is_some() || app.ai_source_bitmap().is_some();
-        let can = ready
-            && match mode {
-                Mode::Remix => has_source && !app.ai_image.remix_prompt.trim().is_empty(),
-                _ => !app.ai_image.prompt.trim().is_empty(),
-            };
+        let can = can_generate(app, mode, ready);
         let label = if mode == Mode::Create {
             tr("aigen.start_generate")
         } else {
@@ -1416,9 +1477,6 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
     match &app.ai_image.status {
         ImageStatus::Done(n) => {
             ui.label(trf("aigen.done", &[("n", &n.to_string())]));
-        }
-        ImageStatus::Failed(e) => {
-            ui.label(RichText::new(e.as_str()).color(ERROR));
         }
         _ => {}
     }
@@ -1815,8 +1873,12 @@ mod tests {
                                 app.ai.key = "k".into();
                             }
                             app.ai_image.mode = mode;
-                            app.ai_image.status =
-                                ImageStatus::Failed("The service answered with a long message that has to wrap in a narrow panel.".into());
+                            let image_error = if ready {
+                                "The service answered with a long message that has to wrap in a narrow panel."
+                            } else {
+                                "The service is not configured."
+                            };
+                            app.ai_image.status = ImageStatus::Failed(image_error.into());
                             app.ai.status = crate::ai::AiStatus::Failed(
                                 "The service answered with a long message that has to wrap in a narrow panel.".into(),
                             );
