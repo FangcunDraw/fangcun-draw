@@ -125,7 +125,7 @@ fn contents(ui: &mut Ui, model: &DialogModel, input: Option<&mut String>) -> Con
                 egui::Align2::CENTER_CENTER,
                 "!",
                 egui::FontId::proportional(15.),
-                egui::Color32::WHITE,
+                Tokens::panel(),
             );
         } else {
             draw_b(ui.painter(), rect, B::Rename, crate::theme::link_color());

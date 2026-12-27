@@ -1803,12 +1803,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     }
                 }
                 if cut {
-                    p.text(
-                        egui::pos2(area.left() + 8.0, area.top() + 4.0),
-                        egui::Align2::LEFT_TOP,
-                        tr("print.unprintable_warning"),
-                        egui::FontId::proportional(12.0),
-                        egui::Color32::from_rgb(255, 210, 120),
+                    crate::ui::panel_components::preview_message(
+                        &p, area.shrink2(egui::vec2(5., 1.)), egui::Align2::LEFT_TOP,
+                        tr("print.unprintable_warning"), 12., Tokens::warning(),
                     );
                 }
             }

@@ -208,7 +208,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut BarcodeState, close: &mut b
                 ui.label(tr("barcode.sample_preview"));
                 preview(ui, &st.shown().template());
                 if !st.error.is_empty() {
-                    ui.colored_label(Color32::from_rgb(0xC4, 0x2B, 0x1C), &st.error);
+                    ui.colored_label(Tokens::error(), &st.error);
                 }
             });
         });

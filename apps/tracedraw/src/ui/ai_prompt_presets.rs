@@ -239,7 +239,7 @@ fn preview(ui: &mut Ui, incoming: &Incoming, overwrite: &mut bool) {
                 let item = if view.conflicts.contains(name) {
                     RichText::new(name)
                         .strong()
-                        .color(crate::theme::link_color())
+                        .color(Tokens::warning())
                 } else {
                     RichText::new(name)
                 };

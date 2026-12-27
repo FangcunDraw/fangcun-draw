@@ -10,7 +10,6 @@ use crate::theme::Tokens;
 use crate::ui::tips::RichTip;
 use egui::{RichText, Ui};
 
-const ERROR: egui::Color32 = egui::Color32::from_rgb(0xC4, 0x2B, 0x1C);
 /// The connection fields are at least this wide; a panel too narrow for
 /// a label and such a field beside it puts each label above its field.
 const MIN_FIELD_W: f32 = 110.0;
@@ -178,7 +177,7 @@ pub(super) fn outcome(app: &mut App, ui: &mut Ui) {
         }
         AiStatus::Listed(n) => dim(ui, trf("ai.models_found", &[("n", &n.to_string())])),
         AiStatus::Failed(e) => {
-            ui.label(RichText::new(e.as_str()).color(ERROR));
+            ui.label(RichText::new(e.as_str()).color(Tokens::error()));
         }
     }
     for line in app.ai.output.clone() {

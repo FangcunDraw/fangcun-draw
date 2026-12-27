@@ -29,7 +29,7 @@ Palette 字段（`theme.rs`）：`panel / menu_bar / panel_dark / border / icon_
 | 文字 | `Tokens::text()` / `text_dim()` | 以当前主题为准（Light/Dark/HighContrast） |
 | 强调 | `Tokens::ACCENT`（靛蓝 `#261CE5`，全主题一致） | 仅用于选中/悬停/主按钮；品牌橙 `#FD8601` 仅作 `brand::NAME_ACCENT` 用于品牌区 |
 | 链接 | `link_color()`：浅色 `Tokens::ACCENT`，暗色 `#8C8AF8`，高对比用 `hot_light` | 统一走该函数 |
-| 危险 | `#D02B2B`（`ui/bars.rs` 私有常量 `ROWS_ALERT_RED`） | 后续可上移到 `theme.rs` 统一管理 |
+| 状态 | `Tokens::success()`、`warning()`、`error()`、`info()` | 成功、警告、错误、信息按[状态色规范](e198-semantic-colours.md)选择，保留文字或符号 |
 | 品牌渐变 | `brand.rs` 三色 | 仅用于启动页/About 等品牌区 |
 
 **禁止**：在面板中直接使用未注册的 `Color32::from_rgb` 硬编码值；新增颜色先落到 `Tokens` 或 `theme.rs` 的 Palette。具体 RGB 取值在 H02 细化时以 Theme 实测值为准，本表不预设。

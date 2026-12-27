@@ -43,8 +43,6 @@ const SCORED: Color32 = Color32::from_rgb(
 const GUIDE: Color32 = Color32::from_rgb(0x33, 0x33, 0xFF);
 const GROMMET_METAL: Color32 = Color32::from_rgb(0xB8, 0xBC, 0xC2);
 const GROMMET_SHINE: Color32 = Color32::from_rgb(0xE6, 0xE9, 0xED);
-/// The status line under the preview.
-const STRIP: Color32 = Color32::from_rgb(0xFF, 0xF4, 0xB0);
 
 /// Which bottom button was pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -342,11 +340,11 @@ fn preview_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, width: f32) 
     } else {
         preview(ui, Vec2::new(width - 4.0, h), &input, view)
     };
-    let line = match (current, &st.worked) {
-        _ if !has_targets => tr("tracecut.select_first"),
-        (Some(w), _) => w.outcome.summary(),
-        (None, Some(_)) => tr("tracecut.out_of_date"),
-        (None, None) => tr("tracecut.press_apply"),
+    let (line, ink) = match (current, &st.worked) {
+        _ if !has_targets => (tr("tracecut.select_first"), Tokens::warning()),
+        (Some(w), _) => (w.outcome.summary(), Tokens::info()),
+        (None, Some(_)) => (tr("tracecut.out_of_date"), Tokens::warning()),
+        (None, None) => (tr("tracecut.press_apply"), Tokens::info()),
     };
     st.set_view(view);
     if let Some(at) = input.click.get() {
@@ -355,7 +353,7 @@ fn preview_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, width: f32) 
         st.settings.weed_clicks.push((at, up));
         st.worked = Some(app.tracecut_work_out(st.tool, &st.settings));
     }
-    status_strip(ui, width - 4.0, &line);
+    status_strip(ui, width - 4.0, &line, ink);
     ui.add_space(8.0);
     buttons(ui, has_targets, app.settings.tracecut.send_button)
 }
@@ -1114,15 +1112,15 @@ fn report_box(ui: &mut Ui, size: Vec2, r: &crate::tracecut_nest::Report) {
 }
 
 /// The status line under the preview.
-fn status_strip(ui: &mut Ui, width: f32, text: &str) {
+fn status_strip(ui: &mut Ui, width: f32, text: &str, ink: Color32) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
-    ui.painter().rect_filled(r, 0.0, STRIP);
+    ui.painter().rect_filled(r, 0.0, Tokens::field());
     ui.painter().text(
         Pos2::new(r.left() + 6.0, r.center().y),
         Align2::LEFT_CENTER,
         text,
         FontId::proportional(12.0),
-        Color32::from_gray(30),
+        ink,
     );
 }
 

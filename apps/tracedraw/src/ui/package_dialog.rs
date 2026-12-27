@@ -9,12 +9,11 @@
 
 use crate::app::App;
 use crate::i18n::{tr, trf};
+use crate::theme::Tokens;
 use crate::ui::dialogs::window;
 use crate::ui::tips::RichTip;
-use egui::{Color32, Context, RichText};
+use egui::{Context, RichText};
 use std::path::{Path, PathBuf};
-
-const ERROR: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
 
 /// The dialog's state.
 #[derive(Debug, Clone, PartialEq)]
@@ -171,7 +170,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PackageState, close: &mut b
             ui.label(RichText::new(tr("package.android_zip")).weak());
         }
         let note = st.note.clone().unwrap_or_else(|| " ".into());
-        ui.label(RichText::new(note).color(ERROR));
+        ui.label(RichText::new(note).color(Tokens::error()));
         let (ok, h) = crate::ui::dialogs::help_ok_cancel(ui, close);
         help = h;
         if ok && !st.run(app) {
