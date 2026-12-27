@@ -81,6 +81,7 @@ mod defaults;
 mod describe;
 #[cfg(test)]
 mod devanagari_join_tests;
+mod dialog_model;
 mod dictionary_download;
 mod dimensions;
 mod distort_tool;
