@@ -28,7 +28,7 @@ impl PanelHeader {
             HeaderAction::Pin => (B::Pin, tr("panel_header.pin")),
             HeaderAction::Collapse if self.ratio.is_some() => {
                 if active {
-                    (B::ArrowRight, tr("panel_header.expand"))
+                    (if crate::i18n::is_rtl() { B::ArrowLeft } else { B::ArrowRight }, tr("panel_header.expand"))
                 } else {
                     (B::ArrowDown, tr("docker.collapse"))
                 }
@@ -43,6 +43,10 @@ impl PanelHeader {
     fn paint(&self, ui: &Ui, bar: Rect) -> Option<HeaderAction> {
         let painter = ui.painter().with_clip_rect(bar);
         painter.rect_filled(bar, 0., Tokens::tab_strip());
+        // Reserve space in logical coordinates. Mirror the centers and
+        // hit targets, never the glyphs or the surrounding scroll area.
+        let rtl = crate::i18n::is_rtl();
+        let x = |logical: f32| if rtl { bar.left() + bar.right() - logical } else { logical };
         let mut left = bar.left() + PAD;
         let mut right = bar.right();
         let mut clicked = None;
@@ -54,7 +58,7 @@ impl PanelHeader {
             if right - bar.left() < BUTTON {
                 break;
             }
-            let center = egui::pos2(right - BUTTON * 0.5, bar.center().y);
+            let center = egui::pos2(x(right - BUTTON * 0.5), bar.center().y);
             right -= BUTTON;
             let button = Rect::from_center_size(center, egui::Vec2::splat(BUTTON - 2.));
             let response = ui.interact(button, self.id.with(action), Sense::click());
@@ -76,7 +80,7 @@ impl PanelHeader {
             let width = label.size().x + 2. * PAD;
             if right - left >= width + ICON + PAD {
                 let pill = Rect::from_center_size(
-                    egui::pos2(right - width * 0.5, bar.center().y), egui::vec2(width, 19.),
+                    egui::pos2(x(right - width * 0.5), bar.center().y), egui::vec2(width, 19.),
                 );
                 painter.rect_filled(pill, 9., Tokens::field());
                 painter.galley(pill.center() - label.size() * 0.5, label, self.ink);
@@ -90,19 +94,20 @@ impl PanelHeader {
                 _ => B::Plug,
             };
             let tile = Rect::from_center_size(
-                egui::pos2(left + ICON * 0.5, bar.center().y), egui::Vec2::splat(ICON),
+                egui::pos2(x(left + ICON * 0.5), bar.center().y), egui::Vec2::splat(ICON),
             );
             draw_b(&painter, tile, icon, Tokens::icon());
             left += ICON + PAD;
         }
         if right > left {
             let mut job = egui::text::LayoutJob::simple_singleline(
-                self.spec.title().to_owned(), theme::bold(12.5), Tokens::text(),
+                if rtl { super::tabs::seen_title(self.spec.title()) } else { self.spec.title().to_owned() }, theme::bold(12.5), Tokens::text(),
             );
             job.wrap = egui::text::TextWrapping::truncate_at_width(right - left);
             let title = painter.layout_job(job);
-            let origin = egui::pos2(left, bar.center().y - title.size().y * 0.5);
-            painter.with_clip_rect(Rect::from_x_y_ranges(left..=right, bar.y_range()))
+            let start = if rtl { x(left) - title.size().x } else { left };
+            let origin = egui::pos2(start, bar.center().y - title.size().y * 0.5);
+            painter.with_clip_rect(Rect::from_x_y_ranges(x(left).min(x(right))..=x(left).max(x(right)), bar.y_range()))
                 .galley(origin, title, Tokens::text());
         }
         clicked
@@ -182,6 +187,39 @@ mod tests {
             Sense::click_and_drag(),
         );
         assert!(docker(app, ui, bar, tab, DockerPlace::Right));
+    }
+
+    #[test]
+    fn arabic_headers_mirror_hit_areas_inside_scrolling_panels() {
+        crate::i18n::with_thread_language("ar", || {
+            for width in [180., 340.] {
+                let mut app = App::headless();
+                let tab = DockerTab::Assistant;
+                app.open_docker(tab);
+                let ctx = theme::ui_context();
+                App::setup_context(&ctx);
+                for _ in 0..2 {
+                    let _ = ctx.run_ui(egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 100.))),
+                        ..Default::default()
+                    }, |ui| {
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            row(&mut app, ui, tab);
+                            ui.add_space(200.);
+                        });
+                    });
+                }
+                let button = |action| ctx.read_response(docker_id(tab).with(action)).unwrap().rect;
+                let close = button(HeaderAction::Close);
+                let pin = button(HeaderAction::Pin);
+                assert!(close.right() <= pin.left());
+                assert!(close.left() >= 0. && pin.right() < width);
+                crate::batch_shot::render(&format!("494-{width}"), width, 96., |ui| {
+                    row(&mut app, ui, tab);
+                    let _ = connections(ui, Id::new("section"), false, &("1/2".into(), theme::link_color()));
+                });
+            }
+        });
     }
 
     #[test]

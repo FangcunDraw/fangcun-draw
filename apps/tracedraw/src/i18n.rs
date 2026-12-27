@@ -399,6 +399,10 @@ pub(crate) fn shown_language() -> String {
 /// Right-to-left languages flip the docker side and text alignment
 /// (once the language shows: English while its file is on its way).
 pub fn is_rtl() -> bool {
+    #[cfg(test)]
+    if let Some(code) = thread_language() {
+        return code == "ar";
+    }
     state().read().map(|s| s.shown == "ar").unwrap_or(false)
 }
 

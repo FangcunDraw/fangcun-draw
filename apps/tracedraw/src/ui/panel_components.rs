@@ -56,7 +56,12 @@ impl SectionCard {
         let mut section = CollapsibleSection::new();
         section.set_collapsed(!open);
         let width = ui.available_width();
-        let row = ui.horizontal(|ui| {
+        let direction = if crate::i18n::is_rtl() {
+            egui::Layout::right_to_left(egui::Align::Center)
+        } else {
+            egui::Layout::left_to_right(egui::Align::Center)
+        };
+        let row = ui.allocate_ui_with_layout(egui::vec2(width, ui.spacing().interact_size.y), direction, |ui| {
             ui.set_width(width);
             add(ui, section.is_expanded());
         });
@@ -83,6 +88,8 @@ impl SectionCard {
         let stroke = Stroke::new(1.6, readable(ink));
         let points = if open {
             [(-4., -2.), (0., 2.5), (4., -2.)]
+        } else if crate::i18n::is_rtl() {
+            [(2., -4.), (-2.5, 0.), (2., 4.)]
         } else {
             [(-2., -4.), (2.5, 0.), (-2., 4.)]
         };
