@@ -928,6 +928,8 @@ pub struct Settings {
     #[serde(default)]
     pub(crate) fc_next_order: u64,
     #[serde(default)]
+    pub(crate) fc_jobs: crate::ui::fc_jobs::Register,
+    #[serde(default)]
     pub hide_bbox_curve_tools: bool,
     /// Options > Display: the Pick tool selects and drags the nodes of a
     /// selected curve (node tracking).
@@ -3902,6 +3904,7 @@ impl Default for Settings {
             fc_materials: Default::default(),
             fc_history: Default::default(),
             fc_next_order: 1,
+            fc_jobs: Default::default(),
             hide_bbox_curve_tools: false,
             node_tracking: false,
             live_transform_preview: false,

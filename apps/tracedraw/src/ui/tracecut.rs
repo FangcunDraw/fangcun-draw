@@ -268,16 +268,12 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
                 if let Some(text) = printable {
                     super::fc_print::save(app, &text, false);
                 }
+                super::fc_jobs::show(app, ui);
                 ui.push_id(("fc_ticket", app.engine.instance(), app.page), |ui| {
                     ui.collapsing(tr("fc_ticket.title"), |ui| {
                         if let Some(b) = app.tracecut_selection_box() {
                             let size = format!("{:.2} × {:.2} mm", b.width(), b.height());
-                            let before = app.settings.fc_next_order;
-                            let print = super::fc_ticket::show(ui, st.settings.cost.copies,
-                                &size, &mut app.settings.fc_next_order);
-                            if before != app.settings.fc_next_order && !app.settings.try_save() {
-                                app.status = tr("fc_print.storage");
-                            }
+                            let print = super::fc_ticket::show(ui, st.settings.cost.copies, &size, app);
                             if let Some(text) = print {
                                 super::fc_print::save(app, &text, true);
                             }

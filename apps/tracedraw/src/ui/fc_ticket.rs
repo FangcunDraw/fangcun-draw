@@ -14,7 +14,7 @@ pub(super) fn show(
     ui: &mut egui::Ui,
     copies: u32,
     dimensions: &str,
-    next: &mut u64,
+    app: &mut crate::app::App,
 ) -> Option<String> {
     // The caller scopes this UI to the current artwork.
     let key = ui.id();
@@ -32,7 +32,7 @@ pub(super) fn show(
     ui.horizontal(|ui| {
         ui.label(order.as_str());
         // Reserve u64::MAX as the exhausted state so IDs never repeat.
-        let available = draft.order.trim().is_empty() && *next < u64::MAX;
+        let available = draft.order.trim().is_empty() && app.settings.fc_next_order < u64::MAX;
         if ui
             .add_enabled(
                 available,
@@ -40,9 +40,20 @@ pub(super) fn show(
             )
             .clicked()
         {
-            let number = (*next).max(1);
-            draft.order = format!("FC-{number:06}");
-            *next = number + 1;
+            let previous = app.settings.fc_next_order;
+            let mut number = previous.max(1);
+            while number < u64::MAX && app.settings.fc_jobs.contains(&format!("FC-{number:06}")) {
+                number += 1;
+            }
+            if number < u64::MAX {
+                app.settings.fc_next_order = number + 1;
+                if app.settings.try_save() {
+                    draft.order = format!("FC-{number:06}");
+                } else {
+                    app.settings.fc_next_order = previous;
+                    app.status = tr("fc_print.storage");
+                }
+            }
             draft.copied_at = None;
         }
     });
@@ -92,6 +103,7 @@ pub(super) fn show(
         draft.due.trim(),
         draft.notes.trim()
     );
+    super::fc_jobs::record(app, ui, &draft.order, &text);
     let now = ui.input(|i| i.time);
     let button = Ib::with_text("menu.edit.copy", tr("fc_ticket.copy"));
     if ui
