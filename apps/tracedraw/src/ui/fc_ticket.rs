@@ -103,7 +103,7 @@ pub(super) fn show(
             // A ticked template is a whole line of the notes.
             let template = tr(key);
             let mut on = super::fc_order::has_template(&draft.notes, &template);
-            if ui.checkbox(&mut on, template).changed() {
+            if ui.checkbox(&mut on, template.as_str()).changed() {
                 draft.notes = super::fc_order::set_template(&draft.notes, &template, on);
                 draft.copied_at = None;
             }

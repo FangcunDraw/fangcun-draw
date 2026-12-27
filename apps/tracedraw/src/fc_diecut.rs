@@ -64,12 +64,22 @@ mod tests {
     }
 
     #[test]
-    fn a_sharp_frame_has_no_curve() {
+    fn a_sharp_frame_stays_on_its_corners() {
         let path = frame(&[Rect::new(0.0, 0.0, 100.0, 50.0)], 2.0, 0.0).unwrap();
-        assert!(!path
-            .elements()
-            .iter()
-            .any(|e| matches!(e, PathEl::CurveTo(..))));
+        // kurbo writes even a sharp corner as a (degenerate) curve, so
+        // check the points: each is one of the frame's four corners.
+        let corners = [(-2.0, -2.0), (102.0, -2.0), (102.0, 52.0), (-2.0, 52.0)];
+        for el in path.elements() {
+            let p = match el {
+                PathEl::MoveTo(p) | PathEl::LineTo(p) | PathEl::CurveTo(_, _, p) => *p,
+                PathEl::QuadTo(_, p) => *p,
+                PathEl::ClosePath => continue,
+            };
+            let on = corners
+                .iter()
+                .any(|c| (p.x - c.0).abs() < 1e-3 && (p.y - c.1).abs() < 1e-3);
+            assert!(on, "{p:?}");
+        }
     }
 
     #[test]

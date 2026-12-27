@@ -300,7 +300,7 @@ impl App {
                 &[("name", &j.name), ("material", &material)],
             ));
         }
-        Report { lines, customer_text: None, internal: None }
+        Report { lines, customer_text: None, internal: None, deal: None }
     }
 }
 
