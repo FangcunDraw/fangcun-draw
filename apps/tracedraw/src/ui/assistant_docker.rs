@@ -17,6 +17,7 @@ use egui::Ui;
 
 pub(crate) mod comparison;
 mod history;
+mod sessions;
 mod suggestions;
 
 /// Whether the panel may be opened: the setting is on.
@@ -876,9 +877,10 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
             panel_input::cancel_pending(app);
         }
         if can_submit && (submit_clicked || action == BoxAction::Submit) {
-            let _ = panel_input::submit(app);
+            let _ = crate::assistant::sessions::submit(app);
         }
 
+        sessions::show(app, ui);
         clarification_ui(app, ui, anchor);
     });
 }

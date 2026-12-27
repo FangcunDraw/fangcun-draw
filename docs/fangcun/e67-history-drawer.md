@@ -17,7 +17,7 @@
 都有上限：抽屉最多保存 `MAX_SESSIONS` 行，标题最多 `MAX_TITLE_CHARS` 个字符，
 搜索词按 `MAX_QUERY_CHARS` 个字符截断。
 
-界面接入与语言包不在本任务范围内，助手面板文件不改动。
+助手面板通过独立的本地记录模块和抽屉接入这些规则，新增文案由 24 个语言包提供。
 
 ## 行模型与边界
 
@@ -157,12 +157,22 @@
 pub mod history_drawer;
 ```
 
-后续界面接入计划（不在本任务范围）：助手面板的会话历史抽屉读取宿主保存的会话列表，
-用 `SessionRow::new` 构造行后放入 `HistoryDrawer`；搜索框把输入交给
-`SearchQuery::new`，再调用 `search` / `filtered` / `grouped` 渲染分组列表；置顶按钮
-调用 `set_pinned`；删除按钮先 `request_delete` 弹出确认，确认后 `confirm_delete`，
-取消后 `cancel_delete`；撤销提示调用 `undo_delete` 与 `last_deleted`。所有用户可见
-文案仍需按 `docs/i18n.md` 走 i18n 表，不在本模块内写死。
+### 助手面板接入
+
+在助手的指令框下点开「会话历史」。抽屉内的列表单独滚动，按置顶、今天、昨天和
+更早分组，日期使用本地时区。搜索框即时筛选摘要，上下键移动焦点，回车展开或收起
+只读详情。长标题截断显示，悬停可读全名。置顶和删除按钮保留独立热区，支持 Tab
+访问。置顶、取消置顶、删除及清空都需要确认，取消后保留原记录。
+
+- `apps/tracedraw/src/assistant/sessions.rs` 将本地提交归为操作类型，连续追问随
+  本次绘图的会话记录。每条最多 32 次提交，超过则另起一条。达到 256 条后提示清理，
+  不自动淘汰较早的会话。暂停记录后保留已有摘要。
+- `apps/tracedraw/src/ui/assistant_docker/sessions.rs` 使用 `SessionRow` 和
+  `HistoryDrawer` 的排序、筛选、两步删除及取消。查看会话不会重放指令、改写草稿、
+  切换当前预览或操作画布。
+- `Settings.assistant_sessions` 随本机偏好保存操作类别、本地编号、更新时间、置顶和
+  暂停状态。不会写入指令原文、模板展开值、对象、文档名、连接设置或脚本。
+  旧设置默认空列表，重置偏好时保留本地会话。删除会话不删除图稿或撤销记录。
 
 ## CI 说明
 
@@ -177,7 +187,12 @@ assistant::history_drawer`。
 
 ```sh
 cargo test -p tracedraw --lib assistant::history_drawer
+cargo test -p tracedraw --lib ui::assistant_docker::sessions::tests
 ```
 
-回退方式：撤销本 PR 的合并提交即可。未新增持久化字段、未新增对外请求、未改动
-助手面板，因此回退无迁移成本。
+`ui_pr395_shots` 覆盖 180、240、320、340 点宽的布局、键盘导航、过滤、置顶、
+删除保护和偏好序列化。指定 `FANGCUN_SHOTS` 输出目录可生成 100% 与 150% 渲染样图。
+其余测试覆盖本地日期分界、损坏条目隔离、暂停记录及只读详情与当前预览共存。
+
+回退前备份设置文件。撤销本 PR 后旧版本将忽略新增的 `assistant_sessions` 字段，
+旧版重写偏好时可能丢弃该字段，重新升级后可从备份恢复。无需转换图稿。

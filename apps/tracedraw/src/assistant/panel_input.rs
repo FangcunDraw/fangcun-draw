@@ -703,7 +703,9 @@ pub fn submit(app: &mut App) -> SubmitOutcome {
         }
     };
 
-    if is_follow_up(&text) {
+    let follow = is_follow_up(&text);
+    app.assistant_panel.sessions.parsed(follow, &intents);
+    if follow {
         let Some(last) = app.assistant_panel.last_batch.clone() else {
             app.assistant_panel.notice = Some(Notice::FollowUpInvalid);
             return SubmitOutcome::FollowUpInvalid;
@@ -983,6 +985,7 @@ fn same_selection(selection: &[ShapeId], ids: &[ShapeId]) -> bool {
 pub struct PanelState {
     /// The text in the instruction box.
     pub input: String,
+    pub(crate) sessions: super::sessions::State,
     /// Optional session value for {n}, independent of the active document.
     pub variable_count: Option<usize>,
     /// The input method's composition state for the box.

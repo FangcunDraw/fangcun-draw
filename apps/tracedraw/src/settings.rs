@@ -377,6 +377,9 @@ pub struct Settings {
     /// kept on this computer only. Built-in presets are not stored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assistant_presets: Vec<crate::assistant::presets::Preset>,
+    /// Local assistant session summaries, with no prompts or document data.
+    #[serde(default, skip_serializing_if = "crate::assistant::sessions::Store::is_default")]
+    pub(crate) assistant_sessions: crate::assistant::sessions::Store,
     pub recent_files: Vec<PathBuf>,
     /// Options > General: how many documents the recent list keeps, 1 to
     /// `RECENT_DOCUMENTS_MAX` (#4608); the Welcome Screen shows them all,
@@ -3798,6 +3801,7 @@ impl Default for Settings {
             interface_terms: Vec::new(),
             saved_palettes: Vec::new(),
             assistant_presets: Vec::new(),
+            assistant_sessions: Default::default(),
             recent_files: Vec::new(),
             recent_documents: default_recent_documents(),
             recent_as_tiles: false,
@@ -4285,6 +4289,7 @@ impl Settings {
         Settings {
             saved_palettes: self.saved_palettes.clone(),
             assistant_presets: self.assistant_presets.clone(),
+            assistant_sessions: self.assistant_sessions.clone(),
             recent_files: self.recent_files.clone(),
             last_dir: self.last_dir.clone(),
             pattern_folder: self.pattern_folder.clone(),
