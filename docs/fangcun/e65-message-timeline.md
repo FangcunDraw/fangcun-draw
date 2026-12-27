@@ -8,7 +8,7 @@
 
 ## 范围与边界
 
-本模块是助手会话视图背后的纯数据模型：消息气泡（谁说的、进展到哪一步、有界的正文）与步骤时间线（每一步的标题、状态、是否可重试）。模块不画界面，不接入面板；助手面板继续使用自己的绘制代码，只通过下面的接口读取本模型。
+本模块是助手会话视图背后的纯数据模型：消息气泡（谁说的、进展到哪一步、有界的正文）与步骤时间线（每一步的标题、状态、是否可重试）。主指令框使用该模型生成有界的消息和步骤，再由助手面板负责绘制。
 
 - 角色 `Role`：`User` / `Assistant` / `System`。
 - 消息状态 `MessageStatus`：`Pending` / `Streaming` / `Complete` / `Failed`。
@@ -17,7 +17,7 @@
 - `MessageTimeline`：按顺序保存条目，追加新条目，按合法迁移更新状态或重试标志，并回读有界的行给视图。
 - `TimelineError`：带稳定 snake_case `code()` 与固定英文说明，说明中不回显 id、状态或正文。
 
-模块不读时钟、不读文件、不发网络请求、不起线程、不读写环境变量或进程信息，wasm32 可编译。非测试代码没有 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，也没有任何裸索引（下标访问）；代码与注释为英文，全文没有 em dash。不改文档、不改界面、不新增语言包键。
+模块不读时钟、不读文件、不发网络请求、不起线程、不读写环境变量或进程信息，wasm32 可编译。非测试代码没有 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，也没有任何裸索引（下标访问）；代码与注释为英文，全文没有 em dash。计时、界面与翻译在模型外完成。
 
 ## 角色与状态表
 
@@ -152,31 +152,30 @@ let count = timeline.len();        // usize
 
 所有用例都在模块内完成，不读文件、不访问网络、不读时钟、不使用线程。
 
-## 接入方式
+## 主指令框接入
 
-在 `apps/tracedraw/src/assistant/mod.rs` 的模块声明区加入一行，位于 `pub mod intent;` 之后：
+- 在方寸助手的指令框输入“上移 3 毫米再右移 2 毫米”并提交。输入框下方显示本地用户和助手气泡，
+  时间线按预览的动作顺序编号，突出显示首个待确认步骤。此时原稿未变。
+- `assistant/panel_input/conversation.rs` 监听提交、澄清选择、应用和取消。调用 `entries()`
+  可按顺序读取带角色和状态的行。`ui/assistant_docker/timeline.rs` 将其绘制为气泡和步骤卡。
+  操作仍由原预览的应用、取消入口执行，时间线只读，不重放指令。
+- 预览时读取当前选中的实际步骤。取消或被新预览替代后标为跳过，失效和失败不标成功。
+  应用按实际提交的动作记录结果。批量操作原子提交，若某一步失败，其他回滚或未执行动作标为跳过。
+  以单调时钟分别测量指令处理和整批执行时间，不把用户查看预览所花的时间计入执行。
+- 消息默认显示最新一轮，展开可查看更早消息。只在内存中保留至多 6 轮，优先保留待确认预览。
+  长输入的展开正文取自原始模板，最多保留输入框上限的 2048 个字符，不记录变量展开后的文件信息。
+  切换绘图时随面板目标清理。不会写入最近操作、配置或服务请求。
 
-```rust
-pub mod message_timeline;
-```
+## 验证方法
 
-模块声明区其余内容与之后的 `#[cfg(test)] mod tests` 不做改动。注册后运行：
-
-```sh
-cargo test -p tracedraw --lib assistant::message_timeline
-cargo clippy --workspace --tests
-```
-
-宿主接入时的建议（本任务不做界面接入）：会话开始时 `MessageTimeline::new()`；收到用户输入时 `append_message` 一条 `Role::User` 的 `Complete` 消息；助手开始回答时 `append_message` 一条 `Role::Assistant` 的 `Pending` 消息，每个分片 `update_message_status` 到 `Streaming`，结束时到 `Complete` 或 `Failed`；每个工具步骤 `append_step` 并在其生命周期内 `update_step_status`，失败时 `mark_retryable(true)`。视图只读 `rows()`、`truncated()`、`error_count()`，据此绘制气泡与步骤行。
-
-## CI 说明
-
-本机没有 Rust 工具链（无 `cargo` / `rustfmt` / `clippy`），未运行 `cargo`。因此：
-
-- 已验证：逐行按编译器视角复核了类型、方法名与借用（`&mut` 调用按值 `can_transition_to` 依赖 `Copy`；`rows()` 返回的 `&str` 借用 `&self`）；确认非测试代码不含 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!` 与裸索引；确认全文件为 ASCII、无 em dash。
-- 待 CI 确认：真实 `cargo test` 运行结果、`cargo clippy --workspace --tests` 在固定工具链 `1.97.0` 上以 `-D warnings` 通过、`cargo fmt` 差异、以及 wasm32 编译。CI 若报格式或告警差异，按仓库既有风格修正后重跑。
-- 未实现：助手面板的实际绘制与入口接入、任何语言包文案（本任务只交付纯逻辑与文档）。
+- `cargo test -p tracedraw --lib assistant::message_timeline` 运行模型测试。
+- `cargo test -p tracedraw --lib assistant::panel_input` 与
+  `cargo test -p tracedraw --lib ui::assistant_docker` 覆盖原指令、应用、历史、时间线和渲染回归。
+  `ui_pr374_shots` 检查 180、220、280、320、340 点宽度下的角色、当前步骤、顺序、实际应用及取消，
+  其余时间线测试检查长消息换行和展开收起、无效指令保留待确认预览、失效和跨文档清理。
+- 手动复核可在 100% 和 150% 缩放下输入上述虚构指令，检查应用前后和整批撤销，
+  另输入长文本检查展开和收起。离线渲染不涉及外部服务，也不能代替实机窗口验收。
 
 ## 可回退方法
 
-本任务只新增两个文件（`message_timeline.rs` 与本文档），并在 `apps/tracedraw/src/assistant/mod.rs` 增加一行 `pub mod message_timeline;`。回退时删除这两个文件并移除该行即可恢复原状，不涉及任何既有逻辑或既有测试。
+撤销本 PR 的合并提交即可。没有新增持久化字段，无需迁移文件。

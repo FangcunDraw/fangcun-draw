@@ -413,6 +413,11 @@ impl MessageTimeline {
         }
     }
 
+    /// The same bounded rows with typed roles and states for the panel.
+    pub(crate) fn entries(&self) -> &[TimelineEntry] {
+        &self.entries
+    }
+
     /// The rows for the view, at most [`MAX_ROWS`], oldest first.
     ///
     /// Each row is `(index, kind tag, status code, title)`: the position in
