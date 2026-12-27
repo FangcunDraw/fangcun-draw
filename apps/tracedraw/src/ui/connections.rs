@@ -706,6 +706,7 @@ fn group(
                         "conn_protocol_{}",
                         channel.key()
                     ))
+                    .named("conn.protocol")
                     .width(ui.available_width())
                     .selected_text(tr(protocol_key(current)))
                     .show_ui(ui, |ui| {

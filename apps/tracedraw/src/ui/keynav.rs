@@ -1133,14 +1133,21 @@ fn row_labels(
 #[must_use = "You should call .show*"]
 pub struct ComboBox {
     inner: egui::ComboBox,
+    name: Option<&'static str>,
     shown: String,
 }
 
 impl ComboBox {
+    pub fn named(mut self, key: &'static str) -> Self {
+        self.name = Some(key);
+        self
+    }
+
     pub fn from_label(label: impl Into<egui::WidgetText>) -> Self {
         Self {
             inner: egui::ComboBox::from_label(label).popup_style(list_style()),
             shown: String::new(),
+            name: None,
         }
     }
 
@@ -1148,6 +1155,7 @@ impl ComboBox {
         Self {
             inner: egui::ComboBox::from_id_salt(id_salt).popup_style(list_style()),
             shown: String::new(),
+            name: None,
         }
     }
 
@@ -1297,12 +1305,21 @@ impl ComboBox {
         ui: &mut egui::Ui,
         add: impl FnOnce(&mut egui::Ui) -> R,
     ) -> egui::InnerResponse<Option<R>> {
-        let Self { inner, shown } = self;
+        let Self { inner, shown, name } = self;
         let ir = inner.show_ui(ui, |ui| {
             let r = add(ui);
             scroll_into_view(ui);
             r
         });
+        if let Some(key) = name {
+            ir.response.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(
+                    egui::WidgetType::ComboBox, ir.response.enabled(), crate::i18n::tr(key),
+                );
+                info.current_text_value = Some(shown.clone());
+                info
+            });
+        }
         combo_keys(ui.ctx(), &ir.response, shown);
         // Options > Display > Open lists on hover.
         crate::ui::hover_open::button_list(&ir.response);
@@ -2251,4 +2268,23 @@ mod tests {
         assert!(!egui::Popup::is_id_open(&ctx, target.popup));
         assert_eq!(ctx.memory(|m| m.focused()), Some(target.button));
     }
+}
+
+#[test]
+fn named_combo_and_glyph_expose_action_and_selection() {
+    let ctx = crate::theme::ui_context();
+    ctx.enable_accesskit();
+    let name = crate::i18n::tr("ai.model");
+    let output = ctx.run_ui(Default::default(), |ui| {
+        ComboBox::from_id_salt("test_model")
+            .named("ai.model")
+            .selected_text("Sample")
+            .show_ui(ui, |_| {});
+        crate::ui::tips::named_small(ui, "?", name.clone());
+    });
+    let tree = output.platform_output.accesskit_update.unwrap();
+    assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(name.as_str())
+        && n.value() == Some("Sample")));
+    assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(name.as_str())
+        && n.role() == egui::accesskit::Role::Button));
 }
