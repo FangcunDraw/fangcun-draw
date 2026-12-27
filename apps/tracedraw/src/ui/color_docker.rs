@@ -1252,6 +1252,96 @@ fn hex_row(ui: &mut Ui, c: &mut Color) -> bool {
     changed
 }
 
+/// Text highlighting takes priority over the page. A patterned or
+/// graduated background does not have a single contrast ratio.
+fn contrast_background(app: &App, highlight: Option<&Fill>) -> Option<Color> {
+    let page = app.doc().page(app.page).ok()?;
+    let background = highlight
+        .filter(|f| !matches!(f, Fill::None))
+        .or(page.background.as_ref());
+    match background {
+        None | Some(Fill::None) => Some(Color::WHITE),
+        Some(Fill::Solid(color)) => Some(*color),
+        _ => None,
+    }
+}
+
+/// Shared by the Color docker and the text character controls. Only an
+/// explicit click returns a colour. Hover, scrolling and drawing do not.
+pub(super) fn contrast_row(
+    app: &App,
+    ui: &mut Ui,
+    foreground: Color,
+    highlight: Option<&Fill>,
+) -> Option<Color> {
+    use crate::contrast::{self, ContrastGrade, ContrastTarget, Rgb, Suggestion};
+    let Some(background) = contrast_background(app, highlight) else {
+        ui.label(egui::RichText::new(tr("contrast.uniform")).small());
+        return None;
+    };
+    let rgb = |color: Color| {
+        let [r, g, b] = color.to_rgb8();
+        Rgb::new(r, g, b)
+    };
+    let pair = (rgb(foreground), rgb(background));
+    let report = contrast::report(pair.0, pair.1);
+    let grade = tr(match report.grade {
+        ContrastGrade::Aaa => "contrast.aaa",
+        ContrastGrade::Aa => "contrast.aa",
+        ContrastGrade::AaLarge => "contrast.aa_large",
+        ContrastGrade::Fail => "contrast.fail",
+    });
+    // Cache the bounded HSL search for an unchanged colour pair.
+    let id = ui.id().with("contrast_suggestion");
+    let cached = ui.data(|d| d.get_temp::<((Rgb, Rgb), Option<Suggestion>)>(id));
+    let suggestion = match cached {
+        Some((colors, result)) if colors == pair => result,
+        _ => {
+            let result = contrast::suggest_foreground(pair.0, pair.1, ContrastTarget::Aa);
+            ui.data_mut(|d| d.insert_temp(id, (pair, result)));
+            result
+        }
+    };
+    let mut picked = None;
+    egui::Frame::new()
+        .fill(Tokens::panel())
+        .stroke(Stroke::new(1.0, Tokens::border()))
+        .inner_margin(4)
+        .corner_radius(3)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                swatch(ui.painter(), rect, Some(background), false);
+                swatch(ui.painter(), rect.shrink(4.0), Some(foreground), false);
+                ui.label(trf("contrast.ratio", &[("ratio", &format!("{:.2}", report.ratio))]))
+                    .rich_tip(tr("contrast.tip"));
+                ui.strong(grade);
+            });
+            if let Some(suggestion) = suggestion {
+                let rgb = suggestion.color;
+                let color = Color::rgb8(rgb.r, rgb.g, rgb.b);
+                ui.horizontal_wrapped(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                    swatch(ui.painter(), rect, Some(color), false);
+                    ui.label(rgb.to_hex());
+                    let enabled = !app.selection.is_empty() || app.table_edit.is_some();
+                    let response = ui
+                        .add_enabled(enabled, crate::ui::btn_icons::Ib::new("contrast.apply").small())
+                        .rich_tip(tr("contrast.apply_tip"))
+                        .rich_disabled_tip(tr("contrast.select"));
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("contrast_button"), response.rect));
+                    if response.clicked() {
+                        picked = Some(color);
+                    }
+                });
+            } else if report.ratio < contrast::AA_NORMAL {
+                ui.label(egui::RichText::new(tr("contrast.no_match")).small());
+            }
+        });
+    picked
+}
+
 /// Draw the docker.
 pub fn color(app: &mut App, ui: &mut Ui) {
     follow_selection(app);
@@ -1309,6 +1399,13 @@ pub fn color(app: &mut App, ui: &mut Ui) {
     }
     if app.live_fill.is_some() && !ui.input(|i| i.pointer.any_down()) {
         app.end_live_fill();
+    }
+    let highlight = app.selection.first()
+        .and_then(|id| app.doc().find_shape(*id))
+        .and_then(|shape| app.shown_span(shape))
+        .and_then(|span| span.background);
+    if let Some(color) = contrast_row(app, ui, c, highlight.as_ref()) {
+        c = take_pick(app, color, Some(false));
     }
     actions(app, ui, c);
     ui.add_space(6.0);
@@ -1884,6 +1981,64 @@ fn tint_row(app: &mut App, ui: &mut Ui) {
 pub(crate) mod tests {
     use super::*;
     use tracedraw_core::ShapeKind;
+
+    #[test]
+    fn ui_pr330_shots() {
+        let mut app = App::headless();
+        let id = app.new_shape(ShapeKind::Rect {
+            rect: tracedraw_core::Rect::new(2.0, 3.0, 24.0, 16.0),
+            radius: 0.0,
+            corners: None,
+        }).unwrap();
+        app.select(vec![id]);
+        let light = Color::rgb8(185, 185, 185);
+        app.apply_fill(Fill::Solid(light));
+        assert_eq!(contrast_background(&app, None), Some(Color::WHITE));
+        let highlight = Fill::Solid(Color::BLACK);
+        assert_eq!(contrast_background(&app, Some(&highlight)), Some(Color::BLACK));
+        assert_eq!(contrast_background(
+            &app, Some(&Fill::linear(Color::WHITE, Color::BLACK, 0.0))
+        ), None);
+        let before = app.engine.undo_len();
+        let ctx = crate::theme::ui_context();
+        App::setup_context(&ctx);
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 1040.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| color(app, ui));
+            output.textures_delta.clear();
+        };
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        assert_eq!(app.engine.undo_len(), before);
+        let rect: Rect = ctx.data(|d| d.get_temp(egui::Id::new("contrast_button"))).unwrap();
+        assert!(rect.right() <= 321.0 && rect.is_positive());
+        let at = rect.center();
+        frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            frame(&mut app, vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        assert_eq!(app.engine.undo_len(), before + 1);
+        let [r, g, b] = selected_fill(&app).unwrap().to_rgb8();
+        use crate::contrast::{contrast_ratio, Rgb, AA_NORMAL};
+        assert!(contrast_ratio(Rgb::new(r, g, b), Rgb::WHITE) >= AA_NORMAL);
+        app.undo();
+        assert_eq!(app.doc().find_shape(id).unwrap().fill, Fill::Solid(light));
+        if std::env::var_os("FANGCUN_SHOTS").is_some() {
+            app.select(vec![id]);
+            set_color(&mut app, light);
+            crate::batch_shot::render("330", 320., 520., |ui| color(&mut app, ui));
+        }
+    }
 
     /// The wheel over a colour slider or the tint slider steps it by one
     /// on hover, as over the other sliders, with no click first (#1335).

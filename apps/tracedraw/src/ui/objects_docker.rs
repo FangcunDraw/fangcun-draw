@@ -31,6 +31,7 @@ use tracedraw_core::{
 };
 
 mod batch;
+mod filter;
 
 /// Height of a row.
 const ROW_H: f32 = 22.0;
@@ -55,6 +56,8 @@ struct Actions {
     /// The search text (lower case) while objects not matching it are
     /// left out of the rows drawn now (#4258); empty: all are listed.
     object_filter: String,
+    needle: String,
+    hits: Option<std::sync::Arc<filter::Hits>>,
     layer_plugin: Option<(LayerId, String, usize)>,
     /// Edit Across Layers turned on or off (#3276).
     across: Option<bool>,
@@ -575,26 +578,11 @@ fn paint_grid_icon(p: &Painter, r: Rect) {
 }
 
 /// The open (pointing down) or closed (pointing right) arrow.
-fn paint_arrow(ui: &Ui, r: Rect, open: bool) {
-    let c = r.center();
-    let pts = if open {
-        vec![
-            c + Vec2::new(-3.5, -1.8),
-            c + Vec2::new(3.5, -1.8),
-            c + Vec2::new(0.0, 2.2),
-        ]
-    } else {
-        vec![
-            c + Vec2::new(-1.8, -3.5),
-            c + Vec2::new(2.2, 0.0),
-            c + Vec2::new(-1.8, 3.5),
-        ]
-    };
-    ui.painter().add(egui::Shape::convex_polygon(
-        pts,
-        Tokens::text_dim(),
-        Stroke::NONE,
-    ));
+fn paint_arrow(ui: &Ui, id: egui::Id, r: Rect, open: bool) -> f32 {
+    if !ui.is_rect_visible(r) {
+        return 1.0;
+    }
+    super::panel_motion::arrow(ui, id, open, r.center(), 3.5, Tokens::text_dim())
 }
 
 /// The swatch of an object: its fill (or a crossed box for none) inside
@@ -686,12 +674,16 @@ fn row_of(ui: &mut Ui, look: Look, height: f32) -> (Rect, egui::Response) {
     (rect, resp)
 }
 
+#[path = "tree_row.rs"]
+mod tree_row;
+
 /// The background of a row: selected, active, hovered or plain.
 fn paint_row(ui: &Ui, look: Look, rect: Rect, resp: &egui::Response) {
     let p = ui.painter();
     match look {
         Look::Object { selected: true } | Look::Layer { active: false, selected: true } => {
             p.rect_filled(rect, 0.0, crate::theme::Tokens::selected_row());
+            p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(3., rect.height())), 0., Tokens::ACCENT);
             p.rect_stroke(
                 rect,
                 0.0,
@@ -715,12 +707,20 @@ fn paint_row(ui: &Ui, look: Look, rect: Rect, resp: &egui::Response) {
         }
         _ => {}
     }
+    if resp.has_focus() {
+        p.rect_stroke(rect, 2., Stroke::new(1., Tokens::text()), egui::StrokeKind::Inside);
+    }
 }
 
 /// A clickable square of `size` at `x` in the row `rect`.
 fn hot(ui: &mut Ui, rect: Rect, x: f32, size: f32, id: egui::Id) -> (Rect, egui::Response) {
     let r = square(rect, x, size);
-    (r, ui.interact(r, id, Sense::click()))
+    let resp = ui.interact(r, id, Sense::click());
+    if resp.hovered() || resp.has_focus() {
+        let ink = if resp.has_focus() { Tokens::text() } else { Tokens::ACCENT };
+        ui.painter().rect_stroke(r, 3., Stroke::new(1., ink), egui::StrokeKind::Inside);
+    }
+    (r, resp)
 }
 
 /// The square of `size` at `x`, centred on the row `rect`.
@@ -734,28 +734,9 @@ fn square(rect: Rect, x: f32, size: f32) -> Rect {
 /// The layer search text kept between frames (see [`layer_search`]).
 const LAYER_FILTER: &str = "objects_layer_filter";
 
-/// The search field at the top of the panel, over the tree: the layers whose names hold the text
-/// (any case) stay listed, the others are hidden while it is not empty.
+/// Combined name and category search, with a single reset.
 pub(crate) fn layer_search(ui: &mut Ui) {
-    let id = egui::Id::new(LAYER_FILTER);
-    let mut text = ui.data_mut(|d| d.get_temp::<String>(id).unwrap_or_default());
-    ui.horizontal(|ui| {
-        let width = (ui.available_width() - 24.0).max(40.0);
-        ui.add(
-            egui::TextEdit::singleline(&mut text)
-                .hint_text(tr("docker.search_layers"))
-                .desired_width(width),
-        )
-        .rich_tip(tr("docker.search_layers"));
-        if ui
-            .add_enabled(!text.is_empty(), egui::Button::new("×"))
-            .rich_tip(tr("docker.clear"))
-            .clicked()
-        {
-            text.clear();
-        }
-    });
-    ui.data_mut(|d| d.insert_temp(id, text));
+    filter::show(ui);
 }
 
 /// The search text in lower case, empty when no search is on.
@@ -798,8 +779,10 @@ fn shape_hit(s: &Shape, needle: &str) -> bool {
 pub fn objects_docker(app: &mut App, ui: &mut Ui) {
     // The search field at the top of the panel (#4258).
     layer_search(ui);
-    batch::show(app, ui);
-    let content_h = (ui.available_height() - BAR_H - 4.0).max(40.0);
+    let batch_h = batch::height(app, ui);
+    let gaps = if batch_h > 0. { 2. } else { 1. };
+    let content_h = (ui.available_height() - BAR_H - batch_h - gaps * ui.spacing().item_spacing.y)
+        .max(1.0);
     let mut scroll = egui::ScrollArea::vertical()
         .max_height(content_h)
         .auto_shrink([false, false]);
@@ -808,7 +791,7 @@ pub fn objects_docker(app: &mut App, ui: &mut Ui) {
     }
     let out = scroll.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        objects(app, ui);
+        objects(app, ui)
     });
     ui.ctx().data_mut(|d| {
         d.insert_temp(
@@ -830,6 +813,9 @@ pub fn objects_docker(app: &mut App, ui: &mut Ui) {
         crate::ui::bars::ctrl_wheel_steps(ui, out.inner_rect, egui::Id::new("objects_thumb_wheel"))
     {
         zoom_thumbs(app, steps);
+    }
+    if batch_h > 0. {
+        batch::show(app, ui, out.inner);
     }
     bottom_bar(app, ui);
 }
@@ -945,8 +931,8 @@ pub(crate) fn note_new_layers(app: &mut App) {
 }
 
 /// The tree: the pages and their layers (all of them, or the current
-/// one), then the Master Page.
-pub fn objects(app: &mut App, ui: &mut Ui) {
+/// one), then the Master Page. Return the selection this tree lists in full.
+pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
     note_new_layers(app);
     let scroll_to = scroll_target(app, ui);
     if scroll_to.is_some() {
@@ -964,17 +950,29 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
     {
         let doc = app.doc();
         if doc.page(app.page).is_err() {
-            return;
+            return None;
         }
         let index = doc.pages.iter().position(|p| p.id == app.page).unwrap_or(0);
         let active = app.active_layer();
         ui.spacing_mut().item_spacing.y = 0.0;
         let all = app.settings.objects_all_pages;
         let needle = layer_needle(ui);
+        let hits = filter::hits(app, ui, &needle);
+        let filtering = !needle.is_empty() || hits.is_some();
+        let matches = |layer: &Layer| {
+            !layer.guides && hits.as_ref().map_or_else(
+                || layer_hit(layer, &needle),
+                |h| h.layers.contains(&layer.id),
+            )
+        };
+        act.needle = needle.clone();
+        act.hits = hits.clone();
+        let mut any_page = false;
         for page in doc.pages.iter().filter(|p| {
             (all || p.id == app.page)
-                && (needle.is_empty() || p.layers.iter().any(|l| layer_hit(l, &needle)))
+                && (!filtering || p.layers.iter().any(matches))
         }) {
+            any_page = true;
             let current = page.id == app.page;
             let page_open = !app.objects_closed_pages.contains(&page.id);
             let (toggle, resp) = node_row(
@@ -1046,7 +1044,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
                     .iter()
                     .enumerate()
                     .rev()
-                    .filter(|(_, l)| !l.guides && layer_hit(l, &needle))
+                    .filter(|(_, l)| matches(l))
                 {
                     let place = Place {
                         index: i,
@@ -1058,16 +1056,21 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
                     layer_rows(app, ui, layer, place, active, &mut act);
                 }
                 // The page's own guidelines (#1928).
-                if needle.is_empty() {
+                if !filtering {
                     let objects = page.layers.iter().find(|l| l.guides);
                     guides_row(app, ui, &page.guides, objects, Some(page.id), &mut act);
                 }
             }
         }
         act.row_page = None;
-        let master_hit = doc.master.iter().any(|l| layer_hit(l, &needle));
+        let master_hit = doc.master.iter().any(|l| l.page_range.is_none() && matches(l));
+        let ranges_hit = doc.master.iter().any(|l| l.page_range.is_some() && matches(l));
+        if filtering && !any_page && !master_hit && !ranges_hit {
+            ui.add_space(8.0);
+            ui.label(tr("docker.filter_empty"));
+        }
         let master_open = !app.objects_master_closed;
-        if needle.is_empty() || master_hit {
+        if !filtering || master_hit {
             act.toggle_master = node_row(
                 ui,
                 "objects_master",
@@ -1079,14 +1082,14 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
             )
             .0;
         }
-        if master_open && (needle.is_empty() || master_hit) {
+        if master_open && (!filtering || master_hit) {
             let count = doc.master.len();
             for (i, layer) in doc
                 .master
                 .iter()
                 .enumerate()
                 .rev()
-                .filter(|(_, l)| l.page_range.is_none() && !l.guides && layer_hit(l, &needle))
+                .filter(|(_, l)| l.page_range.is_none() && matches(l))
             {
                 let place = Place {
                     index: i,
@@ -1097,67 +1100,69 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
                 };
                 layer_rows(app, ui, layer, place, active, &mut act);
             }
-            if needle.is_empty() {
+            if !filtering {
                 let objects = doc.master.iter().find(|l| l.guides);
                 guides_row(app, ui, &doc.master_guides, objects, None, &mut act);
                 grid_row(app, ui, &mut act);
             }
         }
-        let ranges_open = !app.objects_ranges_closed;
-        let (toggle, response) = node_row(
-            ui,
-            "objects_ranges",
-            &tr("docker.range_pages"),
-            ranges_open,
-            true,
-            true,
-            "docker.range_pages_desc",
-        );
-        act.toggle_ranges = toggle;
-        response.context_menu(|ui| {
-            if ui.ibutton("docker.new_range_layer").clicked() {
-                act.new_range = true;
-                ui.close();
-            }
-        });
-        if ranges_open {
-            if !doc.master.iter().any(|layer| layer.page_range.is_some()) {
-                ui.horizontal(|ui| {
-                    ui.add_space(INDENT + 20.0);
-                    if ui
-                        .small_button(tr("docker.new_range_layer"))
-                        .rich_tip(crate::ui::tips::pair(
-                            "docker.new_range_layer",
-                            "docker.page_range_desc",
-                        ))
-                        .clicked()
-                    {
-                        act.new_range = true;
-                    }
-                });
-            }
-            let count = doc.master.len();
-            for (i, layer) in doc
-                .master
-                .iter()
-                .enumerate()
-                .rev()
-                .filter(|(_, l)| l.page_range.is_some() && layer_hit(l, &needle))
-            {
-                layer_rows(
-                    app,
-                    ui,
-                    layer,
-                    Place {
-                        index: i,
-                        count,
-                        master: true,
-                        shown: doc.layer_shows_on(layer, index),
-                        page: None,
-                    },
-                    active,
-                    &mut act,
-                );
+        if !filtering || ranges_hit {
+            let ranges_open = !app.objects_ranges_closed;
+            let (toggle, response) = node_row(
+                ui,
+                "objects_ranges",
+                &tr("docker.range_pages"),
+                ranges_open,
+                true,
+                true,
+                "docker.range_pages_desc",
+            );
+            act.toggle_ranges = toggle;
+            response.context_menu(|ui| {
+                if ui.ibutton("docker.new_range_layer").clicked() {
+                    act.new_range = true;
+                    ui.close();
+                }
+            });
+            if ranges_open {
+                if !doc.master.iter().any(|layer| layer.page_range.is_some()) {
+                    ui.horizontal(|ui| {
+                        ui.add_space(INDENT + 20.0);
+                        if ui
+                            .small_button(tr("docker.new_range_layer"))
+                            .rich_tip(crate::ui::tips::pair(
+                                "docker.new_range_layer",
+                                "docker.page_range_desc",
+                            ))
+                            .clicked()
+                        {
+                            act.new_range = true;
+                        }
+                    });
+                }
+                let count = doc.master.len();
+                for (i, layer) in doc
+                    .master
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|(_, l)| l.page_range.is_some() && matches(l))
+                {
+                    layer_rows(
+                        app,
+                        ui,
+                        layer,
+                        Place {
+                            index: i,
+                            count,
+                            master: true,
+                            shown: doc.layer_shows_on(layer, index),
+                            page: None,
+                        },
+                        active,
+                        &mut act,
+                    );
+                }
             }
         }
     }
@@ -1168,7 +1173,9 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
         ui.ctx().request_repaint();
     }
     app.object_thumbs = thumbs;
+    let listed = batch::listed_selection(app, &mut act);
     apply(app, ui, act);
+    listed
 }
 
 /// The page or Master Page node: an arrow, the page icon and the title in
@@ -1187,7 +1194,7 @@ fn node_row(
     let x = rect.left() + 3.0;
     let (ar, a) = hot(ui, rect, x, 14.0, egui::Id::new((id, "arrow")));
     let a = a.rich_tip_with(|| crate::ui::tips::keyed("docker.expand_row"));
-    paint_arrow(ui, ar, open);
+    paint_arrow(ui, a.id, ar, open);
     paint_page_icon(ui.painter(), square(rect, x + 16.0, 16.0), master);
     // The current page in bold among the others.
     ui.painter().text(
@@ -1277,13 +1284,14 @@ fn layer_rows(
     let mut x = rect.left() + 3.0 + INDENT;
     let (ar, a) = hot(ui, rect, x, 14.0, base.with("arrow"));
     let a = a.rich_tip_with(|| crate::ui::tips::keyed("docker.expand_row"));
-    paint_arrow(ui, ar, open);
+    let fraction = paint_arrow(ui, a.id, ar, open);
     if a.clicked() {
         act.collapse = Some(layer.id);
     }
     x += 16.0;
     let (er, e) = hot(ui, rect, x, 18.0, base.with("eye"));
     paint_eye(ui, er, layer.visible);
+    e.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("docker.show_hide")));
     if e.rich_tip(tr("docker.show_hide")).clicked() {
         act.visible = Some((layer.id, !layer.visible));
     }
@@ -1296,6 +1304,7 @@ fn layer_rows(
     x += 20.0;
     let (lr, l) = hot(ui, rect, x, 18.0, base.with("lock"));
     paint_lock(ui, lr, layer.locked);
+    l.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("docker.lock_layer")));
     if l.rich_tip(tr("docker.lock_layer")).clicked() {
         act.locked = Some((layer.id, !layer.locked));
     }
@@ -1307,20 +1316,24 @@ fn layer_rows(
     } else {
         egui::FontId::proportional(13.0)
     };
-    let color = if at.shown {
+    let color = if !act.needle.is_empty() && layer_name_hit(layer, &act.needle) {
+        crate::theme::link_color()
+    } else if at.shown {
         Tokens::text()
     } else {
         Tokens::text_dim()
     };
     // Renamed in place: an edit box over the name (#4472).
+    let right = (rect.right() - if holds { 18. } else { 3. }).max(x);
+    let name_clip = Rect::from_min_max(rect.min, Pos2::new(right, rect.bottom()));
     let field = Rect::from_min_max(
         Pos2::new(x - 2.0, rect.top() + 1.0),
-        Pos2::new((rect.right() - 64.0).max(x + 40.0), rect.bottom() - 1.0),
+        Pos2::new(right, rect.bottom() - 1.0),
     );
     let name = if inline_field(ui, field, RenameTarget::Layer(layer.id), act) {
         field
     } else {
-        ui.painter().text(
+        ui.painter().with_clip_rect(name_clip).text(
             Pos2::new(x, rect.center().y),
             egui::Align2::LEFT_CENTER,
             &layer.name,
@@ -1340,7 +1353,7 @@ fn layer_rows(
         notes.push(tr("docker.in_front"));
     }
     if !notes.is_empty() {
-        ui.painter().text(
+        ui.painter().with_clip_rect(name_clip).text(
             Pos2::new(name.right() + 6.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             notes.join(", "),
@@ -1381,12 +1394,12 @@ fn layer_rows(
         act.pick = Some(layer.id);
     }
     crate::ui::context_menus::filter_popup(
-        egui::Popup::context_menu(&resp),
+        egui::Popup::context_menu(&resp).style(crate::ui::menus::menu_popup_style),
         &app.settings.context_menus,
         "objects_layer",
     )
-    .show(|ui| {
-        use crate::ui::context_menus::show_item;
+    .show(|ui| crate::ui::menus::body(ui, |ui| {
+        use crate::ui::menus::{check, item, item_tip, radio};
         let _scope =
             crate::ui::context_menus::Scope::new(&app.settings.context_menus, "objects_layer");
         let new_key = if at.master && layer.page_range.is_some() {
@@ -1448,13 +1461,13 @@ fn layer_rows(
         {
             match key {
                 "docker.rename" => {
-                    if show_item(ui, "docker.rename") && ui.ibutton("docker.rename").clicked() {
+                    if item(ui, "docker.rename", "", true) {
                         act.rename_layer = Some((layer.id, layer.name.clone()));
                         ui.close();
                     }
                 }
                 candidate if candidate == new_key => {
-                    if show_item(ui, new_key) && ui.ibutton(new_key).clicked() {
+                    if item(ui, new_key, "", true) {
                         if at.master && layer.page_range.is_some() {
                             act.new_range = true;
                         } else if at.master {
@@ -1467,14 +1480,7 @@ fn layer_rows(
                     }
                 }
                 "docker.select_layer_objects" => {
-                    if show_item(ui, "docker.select_layer_objects")
-                        && ui
-                            .add_enabled(
-                                has,
-                                crate::ui::btn_icons::Ib::new("docker.select_layer_objects"),
-                            )
-                            .clicked()
-                    {
+                    if item(ui, "docker.select_layer_objects", "", has) {
                         act.goto = elsewhere;
                         act.select_layer = Some(layer.id);
                         ui.close();
@@ -1492,16 +1498,14 @@ fn layer_rows(
                     .into_iter()
                     .find(|(_, candidate, _)| *candidate == key)
                     {
-                        if !show_item(ui, key) {
-                            continue;
-                        }
-                        let action = ui.add_enabled(on, crate::ui::btn_icons::Ib::new(key));
-                        let action = if what == LayerClip::Paste && !range_available {
-                            action.rich_disabled_tip(tr("docker.range_no_current_page"))
-                        } else {
-                            action
+                        let shortcut = match what {
+                            LayerClip::Cut => "Ctrl+X",
+                            LayerClip::Copy => "Ctrl+C",
+                            LayerClip::Paste => "Ctrl+V",
                         };
-                        if action.clicked() {
+                        let why = (what == LayerClip::Paste && !range_available)
+                            .then(|| tr("docker.range_no_current_page"));
+                        if item_tip(ui, key, shortcut, on, why.as_deref()) {
                             act.goto = elsewhere;
                             act.layer_clip = Some((layer.id, what));
                             ui.close();
@@ -1510,72 +1514,41 @@ fn layer_rows(
                 }
                 "docker.show_hide" => {
                     crate::ui::menus::sep(ui);
-                    let mut visible = layer.visible;
-                    if show_item(ui, "docker.show_hide")
-                        && ui.checkbox(&mut visible, tr("docker.show_hide")).clicked()
-                    {
-                        act.visible = Some((layer.id, visible));
+                    let visible = layer.visible;
+                    if check(ui, key, "", visible) {
+                        act.visible = Some((layer.id, !visible));
                         ui.close();
                     }
                 }
                 "docker.print_layer" => {
-                    let mut printable = layer.printable;
-                    if show_item(ui, "docker.print_layer")
-                        && ui
-                            .checkbox(&mut printable, tr("docker.print_layer"))
-                            .clicked()
-                    {
-                        act.printable = Some((layer.id, printable));
+                    let printable = layer.printable;
+                    if check(ui, key, "", printable) {
+                        act.printable = Some((layer.id, !printable));
                         ui.close();
                     }
                 }
                 "docker.lock_layer" => {
-                    let mut locked = layer.locked;
-                    if show_item(ui, "docker.lock_layer")
-                        && ui.checkbox(&mut locked, tr("docker.lock_layer")).clicked()
-                    {
-                        act.locked = Some((layer.id, locked));
+                    let locked = layer.locked;
+                    if check(ui, key, "", locked) {
+                        act.locked = Some((layer.id, !locked));
                         ui.close();
                     }
                 }
                 "docker.edit_across_layers" => {
-                    let mut across = app.settings.edit_across_layers;
-                    if show_item(ui, key)
-                        && ui
-                            .checkbox(&mut across, tr(key))
-                            .rich_tip(crate::ui::tips::pair(
-                                "docker.edit_across_layers",
-                                "docker.edit_across_layers_tip",
-                            ))
-                            .clicked()
-                    {
-                        act.across = Some(across);
+                    if check(ui, key, "", app.settings.edit_across_layers) {
+                        act.across = Some(!app.settings.edit_across_layers);
                         ui.close();
                     }
                 }
                 "docker.move_up" => {
                     crate::ui::menus::sep(ui);
-                    if show_item(ui, "docker.move_up")
-                        && ui
-                            .add_enabled(
-                                at.index + 1 < at.count,
-                                crate::ui::btn_icons::Ib::new("docker.move_up"),
-                            )
-                            .clicked()
-                    {
+                    if item(ui, "docker.move_up", "", at.index + 1 < at.count) {
                         act.reorder = Some((layer.id, at.index + 1));
                         ui.close();
                     }
                 }
                 "docker.move_down" => {
-                    if show_item(ui, "docker.move_down")
-                        && ui
-                            .add_enabled(
-                                at.index > 0,
-                                crate::ui::btn_icons::Ib::new("docker.move_down"),
-                            )
-                            .clicked()
-                    {
+                    if item(ui, "docker.move_down", "", at.index > 0) {
                         act.reorder = Some((layer.id, at.index.saturating_sub(1)));
                         ui.close();
                     }
@@ -1594,10 +1567,8 @@ fn layer_rows(
                                     .settings
                                     .context_menus
                                     .is_visible("objects_layer", "docker.range_pages"));
-                        if has_scope && show_item(ui, "docker.show_on") {
-                            ui.imenu_button("docker.show_on", |ui| {
-                                let _branch =
-                                    crate::ui::context_menu_filter::Branch::new("docker.show_on");
+                        if has_scope {
+                            crate::ui::menus::sub_dynamic(ui, "docker.show_on", true, |ui| {
                                 let scopes =
                                     [MasterScope::All, MasterScope::Odd, MasterScope::Even];
                                 let keys = scopes.map(scope_key);
@@ -1610,26 +1581,13 @@ fn layer_rows(
                                     else {
                                         continue;
                                     };
-                                    if show_item(ui, scope_key(scope))
-                                        && ui
-                                            .selectable_label(
-                                                layer.page_range.is_none() && layer.scope == scope,
-                                                tr(scope_key(scope)),
-                                            )
-                                            .clicked()
-                                    {
+                                    if radio(ui, key, "", layer.page_range.is_none() && layer.scope == scope) {
                                         act.scope = Some((layer.id, scope));
                                         ui.close();
                                     }
                                 }
                                 if !layer.desktop
-                                    && show_item(ui, "docker.range_pages")
-                                    && ui
-                                        .selectable_label(
-                                            layer.page_range.is_some(),
-                                            tr("docker.range_pages"),
-                                        )
-                                        .clicked()
+                                    && radio(ui, "docker.range_pages", "", layer.page_range.is_some())
                                 {
                                     act.edit_range = Some(layer.id);
                                     ui.close();
@@ -1640,44 +1598,32 @@ fn layer_rows(
                 }
                 "docker.master_in_front" => {
                     if at.master {
-                        let mut front = layer.in_front;
-                        if show_item(ui, "docker.master_in_front")
-                            && ui
-                                .checkbox(&mut front, tr("docker.master_in_front"))
-                                .clicked()
-                        {
-                            act.in_front = Some((layer.id, front));
+                        let front = layer.in_front;
+                        if check(ui, key, "", front) {
+                            act.in_front = Some((layer.id, !front));
                             ui.close();
                         }
                     }
                 }
                 "docker.desktop_takes_beside_page" => {
-                    if at.master && layer.desktop && show_item(ui, key) {
-                        let mut takes = app.settings.desktop_takes_objects_beside_page;
-                        if ui
-                            .checkbox(&mut takes, tr(key))
-                            .on_hover_text(tr("docker.desktop_takes_beside_page_tip"))
-                            .clicked()
-                        {
-                            act.desktop_takes = Some(takes);
+                    if at.master && layer.desktop {
+                        let takes = app.settings.desktop_takes_objects_beside_page;
+                        if check(ui, key, "", takes) {
+                            act.desktop_takes = Some(!takes);
                             ui.close();
                         }
                     }
                 }
                 "docker.master_to_page" => {
                     if at.master
-                        && show_item(ui, "docker.master_to_page")
-                        && ui.ibutton("docker.master_to_page").clicked()
-                    {
+                        && item(ui, "docker.master_to_page", "", true) {
                         act.master_to_page = Some(layer.id);
                         ui.close();
                     }
                 }
                 "docker.layer_to_master" => {
                     if !at.master
-                        && show_item(ui, "docker.layer_to_master")
-                        && ui.ibutton("docker.layer_to_master").clicked()
-                    {
+                        && item(ui, "docker.layer_to_master", "", true) {
                         act.layer_to_master = Some(layer.id);
                         ui.close();
                     }
@@ -1691,10 +1637,8 @@ fn layer_rows(
                         .filter(|p| Some(p.id) != at.page)
                         .map(|p| (p.id, p.name.clone()))
                         .collect();
-                    if !others.is_empty() && show_item(ui, "docker.move_to_page") {
-                        ui.imenu_button("docker.move_to_page", |ui| {
-                            let _branch =
-                                crate::ui::context_menu_filter::Branch::new("docker.move_to_page");
+                    if !others.is_empty() {
+                        crate::ui::menus::sub_dynamic(ui, "docker.move_to_page", true, |ui| {
                             for (page, name) in &others {
                                 if crate::ui::menus::item_label_keyed(
                                     ui,
@@ -1712,9 +1656,7 @@ fn layer_rows(
                 }
                 "docker.layer_properties" => {
                     crate::ui::menus::sep(ui);
-                    if show_item(ui, "docker.layer_properties")
-                        && ui.ibutton("docker.layer_properties").clicked()
-                    {
+                    if item(ui, "docker.layer_properties", "", true) {
                         act.layer_props = Some(layer.id);
                         ui.close();
                     }
@@ -1729,36 +1671,30 @@ fn layer_rows(
                     if collapse {
                         crate::ui::menus::sep(ui);
                     }
-                    if show_item(ui, key) && ui.ibutton(key).clicked() {
+                    if item(ui, key, "", true) {
                         act.collapse_all = Some(collapse);
                         ui.close();
                     }
                 }
                 "docker.layers_start_collapsed" => {
-                    let mut on = app.settings.objects_layers_start_collapsed;
-                    if show_item(ui, key) && ui.itoggle(&mut on, key).clicked() {
-                        act.start_collapsed = Some(on);
+                    let on = app.settings.objects_layers_start_collapsed;
+                    if check(ui, key, "", on) {
+                        act.start_collapsed = Some(!on);
                         ui.close();
                     }
                 }
                 // Only the layers listed, back and forth (#5800).
                 "docker.layers_only" => {
-                    let mut on = app.settings.objects_layers_only;
-                    if show_item(ui, key) && ui.itoggle(&mut on, key).clicked() {
-                        act.layers_only = Some(on);
+                    let on = app.settings.objects_layers_only;
+                    if check(ui, key, "", on) {
+                        act.layers_only = Some(!on);
                         ui.close();
                     }
                 }
                 "docker.delete_layer" => {
                     crate::ui::menus::sep(ui);
-                    if show_item(ui, "docker.delete_layer")
-                        && ui
-                            .add_enabled(
-                                !deletable_layers_from(app.doc(), &target_layers(app, layer.id))
-                                    .is_empty(),
-                                crate::ui::btn_icons::Ib::new("docker.delete_layer"),
-                            )
-                            .clicked()
+                    if item(ui, "docker.delete_layer", "", !deletable_layers_from(app.doc(), &target_layers(app, layer.id))
+                                    .is_empty())
                     {
                         act.delete_layer = Some(layer.id);
                         ui.close();
@@ -1766,14 +1702,7 @@ fn layer_rows(
                 }
                 "docker.delete_empty_layers" => {
                     if app.settings.layer_menu_delete_empty
-                        && show_item(ui, key)
-                        && ui
-                            .add_enabled(
-                                !empty_layers(app.doc()).is_empty(),
-                                crate::ui::btn_icons::Ib::new("docker.delete_empty_layers"),
-                            )
-                            .clicked()
-                    {
+                        && item(ui, key, "", !empty_layers(app.doc()).is_empty()) {
                         act.delete_empty_layers = true;
                         ui.close();
                     }
@@ -1781,8 +1710,10 @@ fn layer_rows(
                 _ => {}
             }
         }
-    });
+    }));
     if open {
+        let previous_opacity = ui.opacity();
+        ui.multiply_opacity(0.55 + 0.45 * fraction);
         // While a PowerClip's contents are edited they stay listed inside
         // it (#3846: the frame showed as an object of its own beside
         // them), so a content can still be dragged out of it.
@@ -1796,14 +1727,17 @@ fn layer_rows(
         let (away, here) = spread_borrowed(app, at.page, layer.id);
         // A search that the layer's own name does not answer lists only
         // the objects that do, and the groups holding them (#4258).
-        let needle = layer_needle(ui);
-        act.object_filter = if needle.is_empty() || layer_name_hit(layer, &needle) {
+        let needle = &act.needle;
+        act.object_filter = if act.hits.is_some() || needle.is_empty() || layer_name_hit(layer, needle) {
             String::new()
         } else {
-            needle
+            needle.clone()
         };
         for s in here.iter().filter_map(|id| app.doc().find_shape(*id)) {
-            if act.object_filter.is_empty() || shape_hit(s, &act.object_filter) {
+            if act.hits.as_ref().map_or_else(
+                || act.object_filter.is_empty() || shape_hit(s, &act.object_filter),
+                |h| h.shows(s.id),
+            ) {
                 object_rows(app, ui, s, LAYER_OBJECT_DEPTH, act);
             }
         }
@@ -1828,7 +1762,10 @@ fn layer_rows(
             if contents.contains(&s.id) || away.contains(&s.id) {
                 continue;
             }
-            if !act.object_filter.is_empty() && !shape_hit(s, &act.object_filter) {
+            if act.hits.as_ref().map_or_else(
+                || !act.object_filter.is_empty() && !shape_hit(s, &act.object_filter),
+                |h| !h.shows(s.id),
+            ) {
                 continue;
             }
             if let Some(k) = skip.as_mut() {
@@ -1840,11 +1777,12 @@ fn layer_rows(
             }
             object_rows(app, ui, s, LAYER_OBJECT_DEPTH, act);
             if Some(s.id) == frame {
+                let hits = act.hits.clone();
                 for c in app
                     .page_layers()
                     .iter()
                     .flat_map(|l| l.shapes.iter().rev())
-                    .filter(|c| contents.contains(&c.id))
+                    .filter(|c| contents.contains(&c.id) && hits.as_ref().is_none_or(|h| h.shows(c.id)))
                 {
                     object_rows(app, ui, c, LAYER_OBJECT_DEPTH + 1, act);
                 }
@@ -1854,6 +1792,7 @@ fn layer_rows(
             k.flush(ui);
         }
         act.object_filter.clear();
+        ui.set_opacity(previous_opacity);
     }
 }
 
@@ -2414,7 +2353,7 @@ fn guides_row(
             base.with("arrow"),
         );
         let a = a.rich_tip_with(|| crate::ui::tips::keyed("docker.expand_row"));
-        paint_arrow(ui, ar, open);
+        paint_arrow(ui, a.id, ar, open);
         if a.clicked() {
             ui.data_mut(|d| d.insert_temp(open_id, !open));
         }
@@ -2424,6 +2363,7 @@ fn guides_row(
     let shown = app.show_guides && app.doc().guides_shown(page);
     let (er, e) = hot(ui, rect, x, 18.0, base.with("eye"));
     paint_eye(ui, er, shown);
+    e.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("docker.show_hide")));
     if e.rich_tip(tr("docker.show_hide")).clicked() {
         act.toggle_guides = Some((page, !shown));
     }
@@ -2503,7 +2443,8 @@ fn guide_rows(
         let (er, e) = hot(ui, rect, x, 18.0, id.with("eye"));
         paint_eye(ui, er, set_shown && !g.hidden);
         let mut done = None;
-        if e.rich_tip(tr("docker.show_hide")).clicked() {
+        e.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("docker.show_hide")));
+    if e.rich_tip(tr("docker.show_hide")).clicked() {
             done = Some(GuideRowAct::Hide(!g.hidden));
         }
         x += 20.0;
@@ -2731,6 +2672,7 @@ fn grid_row(app: &App, ui: &mut Ui, act: &mut Actions) {
     let mut x = rect.left() + 3.0 + INDENT + 16.0;
     let (er, e) = hot(ui, rect, x, 18.0, egui::Id::new("objects_grid_eye"));
     paint_eye(ui, er, app.show_grid);
+    e.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("docker.show_hide")));
     if e.rich_tip(tr("docker.show_hide")).clicked() {
         act.toggle_grid = true;
     }
@@ -2791,7 +2733,9 @@ fn object_rows(app: &App, ui: &mut Ui, s: &Shape, depth: usize, act: &mut Action
     } else {
         filter.clone()
     };
-    let expanded = app.objects_open_groups.contains(&s.id) || !inner.is_empty();
+    let expanded = app.objects_open_groups.contains(&s.id)
+        || !inner.is_empty()
+        || act.hits.as_ref().is_some_and(|h| h.ancestors.contains(&s.id));
     // Rows scrolled out of sight are only laid out: nothing is drawn or
     // asked of them, so a long list costs little.
     if let (Some(resp), true) = (resp, visible) {
@@ -2801,7 +2745,10 @@ fn object_rows(app: &App, ui: &mut Ui, s: &Shape, depth: usize, act: &mut Action
     }
     if let (Some(children), true) = (children, expanded) {
         for c in children.iter().rev() {
-            if inner.is_empty() || shape_hit(c, &inner) {
+            if act.hits.as_ref().map_or_else(
+                || inner.is_empty() || shape_hit(c, &inner),
+                |h| h.shows(c.id),
+            ) {
                 act.object_filter = inner.clone();
                 object_rows(app, ui, c, depth + 1, act);
             }
@@ -2821,12 +2768,12 @@ fn object_row(
     expanded: bool,
     act: &mut Actions,
 ) {
-    let mut x = rect.left() + 3.0 + depth as f32 * INDENT;
-    let opens = match &s.kind {
-        ShapeKind::Group { .. } => true,
-        ShapeKind::ClipFrame { contents, .. } => !contents.is_empty(),
-        _ => false,
-    };
+    let fx = fx_mark(s);
+    let end = if fx.is_some() { 70.0 } else { 48.0 };
+    let layout = tree_row::layout(rect.width(), end, depth, act.thumb_size);
+    let mut x = rect.left() + layout.indent;
+    let opens = crate::layer_tree::is_container(&s.kind)
+        && !matches!(&s.kind, ShapeKind::ClipFrame { contents, .. } if contents.is_empty());
     if opens {
         let (ar, a) = hot(
             ui,
@@ -2836,13 +2783,15 @@ fn object_row(
             egui::Id::new(("objects_group", s.id.raw())),
         );
         let a = a.rich_tip_with(|| crate::ui::tips::keyed("docker.expand_row"));
-        paint_arrow(ui, ar, expanded);
+        paint_arrow(ui, a.id, ar, expanded);
         if a.clicked() {
             act.expand_group = Some(s.id);
         }
     }
     x += 16.0;
-    let size = act.thumb_size;
+    let size = layout.size;
+    let kind = crate::layer_tree::row_kind(&s.kind);
+    tree_row::kind_mark(ui, kind, square(rect, x - 16., 14.), opens);
     paint_thumb(
         app,
         ui,
@@ -2855,6 +2804,10 @@ fn object_row(
     );
     x += size + 7.0;
     let label = object_label(s);
+    let matched = act.hits.as_ref().map_or_else(
+        || !act.needle.is_empty() && label.to_lowercase().contains(&act.needle),
+        |h| h.direct.contains(&s.id),
+    );
     let desc = if s.locked && depth == LAYER_OBJECT_DEPTH {
         "docker.batch_unlock_desc"
     } else {
@@ -2866,17 +2819,12 @@ fn object_row(
     } else {
         Tokens::text_dim()
     };
-    // An object with effects has an "fx" mark before its eye (#4680),
-    // bitmap effects included.
-    let fx = fx_mark(s);
-    let has_fx = fx.is_some();
-    // The name stops short of the eye and padlock (and the fx mark).
-    let end = if has_fx { 70.0 } else { 48.0 };
+    // The name and inline editor must stop before both state buttons and fx.
     let name_room = Rect::from_min_max(rect.min, Pos2::new(rect.right() - end, rect.max.y));
     // Renamed in place: an edit box over the name (#4472).
     let field = Rect::from_min_max(
         Pos2::new(x - 2.0, rect.top() + 1.0),
-        Pos2::new(name_room.right().max(x + 40.0), rect.bottom() - 1.0),
+        Pos2::new(name_room.right().max(x), rect.bottom() - 1.0),
     );
     if !inline_field(ui, field, RenameTarget::Object(s.id), act) {
         ui.painter().with_clip_rect(name_room).text(
@@ -2884,7 +2832,7 @@ fn object_row(
             egui::Align2::LEFT_CENTER,
             &label,
             egui::FontId::proportional(13.0),
-            color,
+            if matched { crate::theme::link_color() } else { color },
         );
     }
     // Its own eye and padlock at the right end of the row, so an object
@@ -2894,6 +2842,7 @@ fn object_row(
     let eye_x = lock_x - 20.0;
     let (er, e) = hot(ui, rect, eye_x, 18.0, base.with("eye"));
     paint_eye(ui, er, s.visible);
+    e.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("docker.show_hide")));
     if e.rich_tip(tr("docker.show_hide")).clicked() {
         act.object_visible = Some((s.id, !s.visible));
     }
@@ -2912,6 +2861,7 @@ fn object_row(
     } else {
         "menu.object.lock_object"
     };
+    l.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr(lock_tip)));
     if l.rich_tip(tr(lock_tip)).clicked() {
         act.object_locked = Some((s.id, !s.locked));
     }
@@ -4613,6 +4563,7 @@ pub(crate) fn canvas_drag_over(app: &App, rect: Rect) -> bool {
 }
 
 fn paint_drop_line(ui: &Ui, rect: Rect, y: f32) {
+    ui.painter().circle_filled(Pos2::new(rect.left() + 3., y), 3., Tokens::ACCENT);
     ui.painter().line_segment(
         [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
         Stroke::new(2.0, Tokens::ACCENT),
@@ -6839,6 +6790,38 @@ pub(crate) mod tests {
         ]
     }
 
+    #[test]
+    fn ui_pr380_shots() {
+        let mut app = App::headless();
+        let a = app.new_shape(rect_kind()).expect("rectangle");
+        let b = app.new_shape(ShapeKind::Text {
+            spans: vec![tracedraw_core::TextSpan::new("Title", "Arial", 22.)],
+            origin: tracedraw_core::Point::new(20., 30.),
+            frame: None,
+            align: tracedraw_core::TextAlign::Left,
+            para: Default::default(),
+            on_path: None,
+        }).expect("text");
+        rename_target(&mut app, RenameTarget::Object(a), "Rectangle".into());
+        app.select(vec![b]);
+        let ctx = crate::theme::ui_context();
+        let id = egui::Id::new(("objects_object", b.raw())).with("lock");
+        frame(&ctx, &mut app, 320., Vec::new());
+        frame(&ctx, &mut app, 320., Vec::new());
+        let button = ctx.read_response(id).expect("lock button");
+        assert!(button.rect.right() <= 320.);
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame(&ctx, &mut app, 320., vec![egui::Event::Key {
+            key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(app.doc().find_shape(b).expect("text").locked);
+        app.undo();
+        assert!(!app.doc().find_shape(b).expect("text").locked);
+        app.select(vec![b]);
+        crate::batch_shot::render("380", 302., 352., |ui| objects_docker(&mut app, ui));
+    }
+
     /// Each object row shows a thumbnail of the object, drawn once and
     /// drawn again only when that object changes (#896).
     #[test]
@@ -7252,6 +7235,44 @@ pub(crate) mod tests {
         assert!(app.objects_open_groups.is_empty());
     }
 
+    /// E156: a group made with Object > Group starts shown open, and the
+    /// groups a drawing shows open are kept with it: saved into the
+    /// drawing and restored when the drawing is opened again. Groups
+    /// undone away are not kept.
+    #[test]
+    fn open_groups_start_open_and_are_restored_on_reopen() {
+        let mut app = App::headless();
+        let a = app.new_shape(rect_kind()).expect("shape");
+        let b = app.new_shape(rect_kind()).expect("shape");
+        app.select(vec![a, b]);
+        app.group_selection();
+        let group = app.selection[0];
+        assert!(
+            app.objects_open_groups.contains(&group),
+            "a new group starts open"
+        );
+
+        // Folded again, and a group that is gone from the drawing: only
+        // the groups that exist are kept.
+        app.objects_open_groups.remove(&group);
+        app.objects_open_groups.insert(ShapeId(999_999));
+        app.keep_objects_open_groups();
+        assert!(app.doc().objects_open_groups.is_empty());
+
+        app.objects_open_groups.insert(group);
+        app.engine.mark_saved();
+        app.keep_objects_open_groups();
+        assert!(app.doc().objects_open_groups.contains(&group));
+        assert!(!app.engine.is_dirty(), "keeping them marks no change");
+
+        // Reopening the drawing (the document a saved file holds) shows
+        // the group as it was.
+        let doc = app.doc().clone();
+        let mut back = App::headless();
+        back.open_document(doc, None);
+        assert!(back.objects_open_groups.contains(&group));
+    }
+
     /// A long flat layer lays out the rows out of sight in runs (#4521):
     /// at every scroll offset the rows in sight have the same places and
     /// ids as when each row is laid out, and the list is as tall.
@@ -7281,7 +7302,7 @@ pub(crate) mod tests {
                     .vertical_scroll_offset(offset)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        objects(app, ui);
+                        let _ = objects(app, ui);
                     });
                 height = out.content_size.y;
             });

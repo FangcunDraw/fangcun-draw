@@ -9,10 +9,8 @@ use egui::{RichText, Ui};
 
 pub(super) fn show(app: &mut App, ui: &mut Ui) -> egui::Response {
     let target = history::target(app);
-    let title = tr("assistant.history_section");
     let status_text = tr(history::status(app));
-    super::card(ui, |ui| {
-        super::section_header(ui, &title);
+    super::body(ui, |ui| {
         // The full-width pill keeps its label on one line in narrow dockers.
         let undo = ui
             .push_id(("assistant_history", app.engine.instance(), target), |ui| {
@@ -46,11 +44,13 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> egui::Response {
             .max_height(ui.text_style_height(&egui::TextStyle::Small) * 8.0)
             .auto_shrink([false, true])
             .show(ui, |ui| {
+                let now = jiff::Timestamp::now().as_second();
                 for entry in history::recent(app) {
+                    let ago = crate::ui::time_text::ago_text((now - entry.at).max(0) as u64);
                     let summary = trf(
                         "assistant.history_row",
                         &[
-                            ("time", &entry.time),
+                            ("time", &ago),
                             ("action", &tr(entry.name)),
                             ("n", &entry.count.to_string()),
                         ],

@@ -97,6 +97,8 @@ pub struct SystemPrefs {
     pub text_scale_known: bool,
     /// The system's contrast setting could be read.
     pub contrast_known: bool,
+    /// The desktop requests fewer transitions.
+    pub reduce_motion: bool,
     /// The desktop asks programs for dark windows (#2748): the theme
     /// is then a dark one until another is picked.
     pub dark: bool,
@@ -109,6 +111,7 @@ impl Default for SystemPrefs {
             high_contrast: None,
             text_scale_known: false,
             contrast_known: false,
+            reduce_motion: false,
             dark: false,
         }
     }
@@ -388,6 +391,25 @@ fn reg_query(key: &str) -> Option<String> {
 }
 
 #[cfg(windows)]
+fn windows_reduce_motion() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    let mut enabled: i32 = 1;
+    // SAFETY: the query writes a BOOL to the supplied live, aligned i32.
+    let ok = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, std::ptr::addr_of_mut!(enabled).cast(), 0)
+    };
+    if ok != 0 {
+        enabled == 0
+    } else {
+        reg_query(r"HKCU\Control Panel\Desktop\WindowMetrics")
+            .and_then(|s| parse_sz(&s, "MinAnimate"))
+            .is_some_and(|s| s == "0")
+    }
+}
+
+#[cfg(windows)]
 fn read_now() -> SystemPrefs {
     let text = reg_query(r"HKCU\Software\Microsoft\Accessibility");
     let text_scale = text.as_deref().map(text_scale_from).unwrap_or(1.0);
@@ -408,6 +430,7 @@ fn read_now() -> SystemPrefs {
         // The value is missing while the text size was never changed.
         text_scale_known: true,
         contrast_known: contrast.is_some(),
+        reduce_motion: windows_reduce_motion(),
         dark,
     }
 }
@@ -443,12 +466,13 @@ fn output_of(program: &str, args: &[&str]) -> Option<String> {
 
 /// The JavaScript for `osascript` that asks AppKit whether "Increase
 /// contrast" is on and whether the windows are dark: "contrast dark",
-/// "normal light" and so on.
+/// "normal light" and so on, followed by "reduce" or "full".
 pub const MACOS_SCRIPT: &str = "ObjC.import('AppKit'); \
 var w = $.NSWorkspace.sharedWorkspace; \
 var style = ObjC.unwrap($.NSUserDefaults.standardUserDefaults.stringForKey('AppleInterfaceStyle')); \
 (w.accessibilityDisplayShouldIncreaseContrast ? 'contrast' : 'normal') + ' ' + \
-(style === 'Dark' ? 'dark' : 'light')";
+(style === 'Dark' ? 'dark' : 'light') + ' ' + \
+(w.accessibilityDisplayShouldReduceMotion ? 'reduce' : 'full')";
 
 /// What [`MACOS_SCRIPT`] printed: (contrast on, dark windows); `None`
 /// for anything else.
@@ -469,8 +493,8 @@ pub fn parse_macos(output: &str) -> Option<(bool, bool)> {
 
 #[cfg(target_os = "macos")]
 fn read_now() -> SystemPrefs {
-    let read = output_of("osascript", &["-l", "JavaScript", "-e", MACOS_SCRIPT])
-        .and_then(|o| parse_macos(&o));
+    let output = output_of("osascript", &["-l", "JavaScript", "-e", MACOS_SCRIPT]);
+    let read = output.as_deref().and_then(parse_macos);
     SystemPrefs {
         text_scale: 1.0,
         high_contrast: read
@@ -479,6 +503,8 @@ fn read_now() -> SystemPrefs {
         // macOS has no system text size for programs of this kind.
         text_scale_known: false,
         contrast_known: read.is_some(),
+        reduce_motion: output.as_deref()
+            .is_some_and(|s| s.split_whitespace().nth(2) == Some("reduce")),
         dark: read.is_some_and(|(_, dark)| dark),
     }
 }
@@ -669,12 +695,19 @@ fn read_now() -> SystemPrefs {
         high_contrast: (contrast == Some(true)).then(|| ContrastColors::for_dark(contrast_dark)),
         text_scale_known: text.is_some(),
         contrast_known: contrast.is_some(),
+        reduce_motion: if kde {
+            kde_general(&kdeglobals, "AnimationDurationFactor")
+                .and_then(|s| s.parse::<f32>().ok()).is_some_and(|v| v <= 0.0)
+        } else {
+            gsettings("org.gnome.desktop.interface", "enable-animations")
+                .is_some_and(|s| gsettings_value(&s) == "false")
+        },
         dark,
     }
 }
 
-/// What the Android activity answered: "font-scale contrast dark", such
-/// as "1.3 1 0".
+/// Android reports "font-scale contrast dark [reduce-motion]".
+/// Older activities omit the last flag.
 pub fn parse_android(answer: &str) -> Option<SystemPrefs> {
     let mut words = answer.split_whitespace();
     let scale = words
@@ -689,6 +722,7 @@ pub fn parse_android(answer: &str) -> Option<SystemPrefs> {
         high_contrast: contrast.then(|| ContrastColors::for_dark(dark)),
         text_scale_known: true,
         contrast_known: true,
+        reduce_motion: words.next() == Some("1"),
         dark,
     })
 }
@@ -711,6 +745,7 @@ fn read_now() -> SystemPrefs {
         text_scale_known: a.font_px.is_some(),
         contrast_known: true,
         dark: a.dark,
+        reduce_motion: a.reduce_motion,
     }
 }
 
@@ -876,6 +911,8 @@ mod tests {
         assert!((p.text_scale - 1.3).abs() < 1e-6);
         assert_eq!(p.high_contrast, Some(ContrastColors::WHITE));
         assert!(p.text_scale_known && p.contrast_known);
+        assert!(!p.reduce_motion);
+        assert!(parse_android("1 0 1 1").is_some_and(|p| p.reduce_motion));
         let p = parse_android("0.85 0 1").expect("read");
         assert_eq!(p.high_contrast, None);
         assert_eq!(

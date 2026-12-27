@@ -46,7 +46,7 @@ pub enum JobStatus {
     Done,
     /// The service refused or could not finish the job.
     Failed,
-    /// The service reported a timeout, or submit got no answer in time.
+    /// The service reported a timeout, or no submit receipt was recorded.
     Timeout,
     /// The job was cancelled (or the service reported it cancelled).
     Cancelled,
@@ -140,8 +140,8 @@ pub struct JobRecord {
     /// SHA-256 hex of the canonical request; also the `Idempotency-Key`
     /// sent on submit.
     pub request_key: String,
-    /// The remote task id; `None` when no id came back (submit timed out
-    /// or its answer was unusable).
+    /// The remote task id, or `None` while awaiting a submit receipt or
+    /// if no usable id could be recorded.
     pub task_id: Option<String>,
     pub document_id: String,
     pub asset_sha256: String,
@@ -229,6 +229,8 @@ pub struct ResumeReport {
 pub struct JobStore {
     dir: PathBuf,
     records: Vec<JobRecord>,
+    // A submit receipt is known in memory but not yet on disk.
+    pending_receipt: bool,
 }
 
 impl JobStore {
@@ -247,6 +249,7 @@ impl JobStore {
         Ok(JobStore {
             dir: dir.to_path_buf(),
             records,
+            pending_receipt: false,
         })
     }
 
@@ -257,10 +260,9 @@ impl JobStore {
 
     /// Submit `request` once. A request already in the store is refused
     /// with [`JobError::Duplicate`] and sends no POST, before or after a
-    /// restart. When the answer is uncertain (timeout, transport failure,
-    /// unreadable 2xx answer or a 2xx answer without a usable task id) a
-    /// record with no task id is saved, so the same request is not posted
-    /// again.
+    /// restart. Reserve the request on disk before sending it, so even a
+    /// failed receipt write leaves a record with no task id. A non-success
+    /// HTTP response releases the reservation unless it reports a timeout.
     pub fn submit<T: Transport>(
         &mut self,
         transport: &T,
@@ -291,43 +293,44 @@ impl JobStore {
             asset_sha256: request.asset_sha256.trim().to_ascii_lowercase(),
             factor: request.factor,
             model: request.model.trim().to_string(),
-            status: JobStatus::Queued,
+            // The v1 store permits a missing id for an uncertain submission.
+            status: JobStatus::Timeout,
         };
-        let response = match send(transport, &http) {
-            Ok(response) => response,
-            Err(err) => {
-                // No usable answer: the task may exist remotely, so keep
-                // a record without a task id to refuse a second POST.
-                record.status = if err == JobError::Timeout {
-                    JobStatus::Timeout
-                } else {
-                    JobStatus::Failed
-                };
-                self.push_and_save(record)?;
-                return Err(err);
-            }
-        };
-        match parse_submit(&response) {
+        let index = self.records.len();
+        self.push_and_save(record.clone())?;
+        match send(transport, &http).and_then(|response| parse_submit(&response)) {
             Ok((task_id, status)) => {
                 if self.records.iter().any(|r| {
                     r.service == record.service && r.task_id.as_deref() == Some(task_id.as_str())
                 }) {
-                    record.status = JobStatus::Failed;
-                    self.push_and_save(record)?;
+                    self.update(index, JobStatus::Failed)?;
                     return Err(JobError::Malformed("task_id"));
                 }
                 record.task_id = Some(task_id);
                 record.status = status;
-                self.push_and_save(record.clone())?;
+                // Keep the id available to query in this session even if
+                // the disk still only holds the reservation.
+                self.records[index] = record.clone();
+                self.pending_receipt = true;
+                self.save()?;
                 Ok(record)
             }
-            Err(JobError::Http { status }) => Err(JobError::Http { status }),
+            // A timeout from the server or a gateway does not rule out
+            // acceptance upstream. Keep the reservation and the HTTP code.
+            Err(err @ JobError::Http { status: 408 | 504 | 524 }) => Err(err),
+            Err(err @ JobError::Http { .. }) => {
+                self.records.pop();
+                if let Err(error) = self.save() {
+                    self.records.push(record);
+                    return Err(error);
+                }
+                Err(err)
+            }
             Err(err) => {
-                // The service answered 2xx but the answer could not be
-                // read: the task may exist remotely, so keep a record
-                // without a task id to refuse a second POST.
-                record.status = JobStatus::Failed;
-                self.push_and_save(record)?;
+                // The task may exist remotely. Retain the reservation.
+                if err != JobError::Timeout {
+                    self.update(index, JobStatus::Failed)?;
+                }
                 Err(err)
             }
         }
@@ -429,6 +432,7 @@ impl JobStore {
         secret: &Secret,
     ) -> Result<ResumeReport, JobError> {
         let base = parse_base(base_url)?;
+        self.flush_receipt()?;
         let service = base.to_string();
         let active: Vec<(usize, String)> = self
             .records
@@ -484,6 +488,7 @@ impl JobStore {
         index: usize,
         task_id: &str,
     ) -> Result<JobRecord, JobError> {
+        self.flush_receipt()?;
         if self.records[index].status.is_terminal() {
             return Ok(self.records[index].clone());
         }
@@ -516,7 +521,15 @@ impl JobStore {
         Ok(())
     }
 
-    fn save(&self) -> Result<(), JobError> {
+    // Recover the id even when polling returns the same status or fails.
+    fn flush_receipt(&mut self) -> Result<(), JobError> {
+        if self.pending_receipt {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    fn save(&mut self) -> Result<(), JobError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let seq = NEXT.fetch_add(1, Ordering::Relaxed);
         let nonce = web_time::SystemTime::now()
@@ -543,7 +556,9 @@ impl JobStore {
         if result.is_err() {
             let _ = fs::remove_file(&tmp);
         }
-        result.map_err(|e| JobError::Store(e.to_string()))
+        result.map_err(|e| JobError::Store(e.to_string()))?;
+        self.pending_receipt = false;
+        Ok(())
     }
 }
 
@@ -1509,6 +1524,30 @@ mod tests {
     }
 
     #[test]
+    fn http_timeouts_keep_the_reservation_after_restart() {
+        for status in [408, 504, 524] {
+            let dir = temp_dir(&format!("http-timeout-{status}"));
+            let transport = fixture(vec![(status, "")]);
+            let mut store = open(&dir);
+            assert_eq!(
+                store.submit(&transport, BASE, &secret(), &request()),
+                Err(JobError::Http { status })
+            );
+            assert_eq!(transport.sent().len(), 1);
+            drop(store);
+            let retry = fixture(vec![]);
+            let mut reopened = open(&dir);
+            assert!(matches!(
+                reopened.submit(&retry, BASE, &secret(), &request()),
+                Err(JobError::Duplicate { record })
+                    if record.task_id.is_none() && record.status == JobStatus::Timeout
+            ));
+            assert!(retry.sent().is_empty());
+            fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
     fn invalid_requests_settings_and_secrets_send_nothing() {
         let dir = temp_dir("invalid");
         let mut store = open(&dir);
@@ -1644,6 +1683,7 @@ mod tests {
             assert_eq!(err, JobError::Http { status });
             assert_eq!(transport.sent().len(), 1);
             assert!(store.jobs().is_empty());
+            assert!(open(&dir).jobs().is_empty());
             no_secret(&format!("{err:?} {err}"));
         }
 
@@ -1866,6 +1906,96 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    fn failed_receipt_store(root: &Path) -> JobStore {
+        struct Accepted {
+            dir: PathBuf,
+            backup: PathBuf,
+            posts: Cell<usize>,
+        }
+        impl Transport for Accepted {
+            fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+                assert_eq!(request.method, "POST");
+                self.posts.set(self.posts.get() + 1);
+                // The service accepts the job, but the disk becomes
+                // unavailable before the client can save the receipt.
+                fs::rename(&self.dir, &self.backup).unwrap();
+                fs::write(&self.dir, "blocker").unwrap();
+                Ok(HttpResponse {
+                    status: 202,
+                    body: r#"{"task_id":"up-accepted","status":"queued"}"#.to_string(),
+                    retry_after: None,
+                })
+            }
+        }
+        let dir = root.join("store");
+        let transport = Accepted {
+            dir: dir.clone(),
+            backup: root.join("pending"),
+            posts: Cell::new(0),
+        };
+        let mut store = open(&dir);
+        assert!(matches!(
+            store.submit(&transport, BASE, &secret(), &request()),
+            Err(JobError::Store(_))
+        ));
+        assert_eq!(transport.posts.get(), 1);
+        let retry = fixture(vec![]);
+        assert!(matches!(
+            store.submit(&retry, BASE, &secret(), &request()),
+            Err(JobError::Duplicate { record }) if record.task_id.as_deref() == Some("up-accepted")
+        ));
+        assert!(retry.sent().is_empty());
+        fs::remove_file(&dir).unwrap();
+        fs::rename(&transport.backup, &dir).unwrap();
+        no_secret(&store_text(&dir));
+        store
+    }
+
+    #[test]
+    fn failed_receipt_save_blocks_a_second_post_after_restart() {
+        let root = temp_dir("receipt-save");
+        drop(failed_receipt_store(&root));
+        let retry = fixture(vec![]);
+        let mut reopened = open(&root.join("store"));
+        assert!(matches!(
+            reopened.submit(&retry, BASE, &secret(), &request()),
+            Err(JobError::Duplicate { record })
+                if record.task_id.is_none() && record.status == JobStatus::Timeout
+        ));
+        assert_eq!(
+            reopened.resume(&retry, BASE, &secret()).unwrap(),
+            ResumeReport::default()
+        );
+        assert!(retry.sent().is_empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn query_and_resume_recover_the_receipt_even_when_still_queued() {
+        for resume in [false, true] {
+            let root = temp_dir("receipt-recovery");
+            let mut store = failed_receipt_store(&root);
+            let poll = fixture(vec![(200, r#"{"task_id":"up-accepted","status":"queued"}"#)]);
+            if resume {
+                let report = store.resume(&poll, BASE, &secret()).unwrap();
+                assert_eq!(report.updated, store.jobs());
+                assert!(report.failed.is_empty());
+            } else {
+                let job = store.query(&poll, BASE, &secret(), "up-accepted").unwrap();
+                assert_eq!(job.status, JobStatus::Queued);
+            }
+            assert_eq!(poll.sent().len(), 1);
+            assert_eq!(poll.sent()[0].method, "GET");
+            drop(store);
+
+            let reopened = open(&root.join("store"));
+            assert_eq!(reopened.jobs().len(), 1);
+            assert_eq!(reopened.jobs()[0].task_id.as_deref(), Some("up-accepted"));
+            assert_eq!(reopened.jobs()[0].status, JobStatus::Queued);
+            fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
     #[test]
     fn save_failures_roll_back_memory_and_keep_the_stored_status() {
         let dir = temp_dir("rollback");
@@ -1895,6 +2025,7 @@ mod tests {
             store.submit(&next, BASE, &secret(), &req),
             Err(JobError::Store(_))
         ));
+        assert!(next.sent().is_empty(), "a failed reservation must not POST");
         assert_eq!(store.jobs().len(), 1);
         fs::remove_file(&dir).unwrap();
         fs::rename(&backup, &dir).unwrap();

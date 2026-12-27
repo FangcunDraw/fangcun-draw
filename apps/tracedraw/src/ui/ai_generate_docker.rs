@@ -16,6 +16,18 @@ use crate::ui::ai_ui::{banner, Need};
 use crate::ui::tips::RichTip;
 use egui::{Color32, RichText, Sense, Ui, Vec2};
 
+#[path = "ai_mode_strip.rs"]
+mod mode_strip;
+
+#[path = "ai_generation_controls.rs"]
+mod controls;
+
+#[path = "ai_generation_progress.rs"]
+mod progress;
+
+#[path = "ai_empty_card.rs"]
+mod empty_card;
+
 const ERROR: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
 
 /// A section title with a Reset button at the right. True when Reset was
@@ -54,35 +66,14 @@ fn model_note(model: &str) -> String {
 }
 
 pub fn ai_generate(app: &mut App, ui: &mut Ui) {
-    // The modes as picture buttons, and the information page at the right.
-    ui.horizontal(|ui| {
-        for (mode, glyph, key) in [
-            (Mode::Create, "\u{1F5BC}", "aigen.mode_create"),
-            (Mode::Remix, "\u{1F504}", "aigen.mode_remix"),
-            (Mode::Vector, "\u{2712}", "aigen.mode_vector"),
-            (Mode::Draw, "\u{270F}", "aigen.mode_draw"),
-        ] {
-            let on = app.ai_image.mode == mode && !app.ai_image.info;
-            if ui
-                .selectable_label(on, RichText::new(glyph).size(16.0))
-                .rich_tip(tr(key))
-                .clicked()
-            {
-                app.ai_image.mode = mode;
-                app.ai_image.info = false;
-            }
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .selectable_label(app.ai_image.info, RichText::new("\u{2139}").size(16.0))
-                .rich_tip(tr("aigen.info"))
-                .clicked()
-            {
-                app.ai_image.info = !app.ai_image.info;
-            }
-        });
-    });
+    mode_strip::show(app, ui);
+    if (app.ai_image.info || app.ai_image.mode == Mode::Draw || app.ai_image.results.is_empty())
+        && crate::ai_gallery::gallery(|g| g.enlarged)
+    {
+        close_enlarged(ui.ctx());
+    }
     if app.ai_image.info {
+        progress::show(app, ui);
         egui::ScrollArea::vertical()
             .id_salt("aigen_info")
             .auto_shrink([false, false])
@@ -94,20 +85,8 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
     }
     let mode = app.ai_image.mode;
     if mode == Mode::Draw {
-        // Draw with words: the drawing service makes and changes objects.
-        ui.label(RichText::new(tr("aigen.draw_title")).strong());
-        ui.label(
-            RichText::new(tr("aigen.draw_about"))
-                .color(Tokens::text_dim())
-                .size(11.0),
-        );
-        egui::ScrollArea::vertical()
-            .id_salt("aigen_draw")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width() - 10.0);
-                crate::ui::ai_docker::ai_drawing(app, ui);
-            });
+        progress::show(app, ui);
+        mode_strip::drawing_page(app, ui);
         return;
     }
     let svg = mode == Mode::Vector && app.ai_image.vector_engine == VectorEngine::Svg;
@@ -123,7 +102,7 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
     // high as it came out last time (its lines wrap in a narrow panel, so
     // no fixed height fits: 118 points cut its last line off, #2040). In
     // a panel too low for both, the footer scrolls with the rest.
-    let footer_key = egui::Id::new("aigen_footer_height");
+    let footer_key = egui::Id::new(("aigen_footer_height", mode as u8));
     let footer_h = ui
         .data(|d| d.get_temp::<f32>(footer_key))
         .unwrap_or(FOOTER_H);
@@ -142,8 +121,11 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
         ui.set_width(ui.available_width() - 10.0);
         // Offline mock: outside the ready-gated body, so it can be turned on
         // before any service is set up.
-        ui.checkbox(&mut app.settings.ai.mock, tr("aigen.mock"))
-            .rich_tip(tr("aigen.mock_tip"));
+        ui.add_enabled(
+            !app.ai_image.busy(),
+            egui::Checkbox::new(&mut app.settings.ai.mock, tr("aigen.mock")),
+        )
+        .rich_tip_always(tr("aigen.mock_tip"));
         if app.settings.ai.mock {
             ui.label(
                 RichText::new(tr("aigen.mock_tip"))
@@ -151,7 +133,10 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
                     .size(11.0),
             );
         }
-        banner(app, ui, need);
+        if !ready && !empty_card::show(app, ui, mode, false) {
+            banner(app, ui, need);
+        }
+        image_failure_notice(app, ui, mode, ready);
         ui.add_enabled_ui(ready && !app.ai_image.busy(), |ui| body(app, ui, mode, svg));
         results(app, ui);
         candidates(app, ui);
@@ -172,6 +157,11 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
     }
     if (measured - footer_h).abs() > 0.5 {
         ui.data_mut(|d| d.insert_temp(footer_key, measured));
+        // Reserving the old height after a resize can clip the primary
+        // action for one frame. Lay out again before painting that frame.
+        if !together && measured > footer_h {
+            ui.ctx().request_discard("image generation footer grew");
+        }
         ui.ctx().request_repaint();
     }
 }
@@ -185,7 +175,7 @@ const MIN_SCROLL_H: f32 = 140.0;
 /// its bottom with [`MIN_SCROLL_H`] of settings above it: the footer
 /// then scrolls with the settings.
 fn scrolls_together(room: f32, footer_h: f32) -> bool {
-    room - footer_h < MIN_SCROLL_H
+    !crate::ai_panel_chrome::ActionBar::footer_fits(room, MIN_SCROLL_H, footer_h)
 }
 
 /// How many tiles go in a row `available` wide, and how wide each is:
@@ -202,47 +192,133 @@ fn tile_columns(available: f32, most: usize) -> (usize, f32) {
 /// How many quick presets show under the prompt before "More".
 const PRESETS_SHOWN: usize = 3;
 
-/// The prompt: the first thing in the panel, a large box with its
-/// character count and Reset above it.
+fn prompt_fraction(chars: usize) -> f32 {
+    chars.min(MAX_PROMPT) as f32 / MAX_PROMPT as f32
+}
+
+#[cfg(test)]
+#[test]
+fn prompt_meter_clamps_the_ring_without_hiding_overflow() {
+    assert_eq!(prompt_fraction(0), 0.0);
+    assert_eq!(
+        prompt_fraction(MAX_PROMPT / 2),
+        (MAX_PROMPT / 2) as f32 / MAX_PROMPT as f32
+    );
+    assert_eq!(prompt_fraction(MAX_PROMPT + 1), 1.0);
+}
+
+/// The prompt card stays above the presets in every mode.
 fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
-    let reset = heading(ui, "aigen.prompt", true);
+    let text_id = egui::Id::new("aigen_prompt");
+    let mut card = egui::Frame::new()
+        .fill(Tokens::panel())
+        .stroke(egui::Stroke::new(1.0, Tokens::border()))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::same(6))
+        .begin(ui);
+    let body = &mut card.content_ui;
+    body.set_width(body.available_width());
     let text = match mode {
         Mode::Remix => &mut app.ai_image.remix_prompt,
         _ => &mut app.ai_image.prompt,
     };
-    if reset {
-        text.clear();
-    }
-    ui.add(
-        egui::TextEdit::multiline(text)
-            .id(egui::Id::new("aigen_prompt"))
-            .hint_text(tr(match mode {
-                Mode::Remix => "aigen.remix_hint",
-                _ => "aigen.prompt_hint",
-            }))
-            .font(egui::FontId::proportional(15.0))
-            .char_limit(MAX_PROMPT)
-            .desired_rows(7)
-            .desired_width(f32::INFINITY),
-    );
-    // Characters typed, against the most that is sent. Over the limit
-    // the count turns red (the prompt is cut at the limit when sent).
+    body.horizontal(|ui| {
+        let w = (ui.available_width() - 26. - ui.spacing().item_spacing.x).max(1.);
+        ui.add_sized(
+            [w, 24.],
+            egui::Label::new(RichText::new(tr("aigen.prompt")).strong()).truncate(),
+        );
+        let id = text_id.with("clear");
+        let (_, rect) = ui.allocate_space(Vec2::splat(24.));
+        let clear = ui.interact(rect, id, Sense::click());
+        let ink = ui.style().interact(&clear);
+        ui.painter().rect_filled(rect, 4., ink.weak_bg_fill);
+        crate::ui::btn_icons::draw(
+            ui.painter(),
+            rect.shrink(5.),
+            "pixel.batch.clear",
+            ink.text_color(),
+        );
+        crate::ui::keyboard_actions::mark(ui, &clear);
+        clear.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, clear.enabled(), tr("aigen.reset"))
+        });
+        if clear.rich_tip_always(tr("aigen.reset")).clicked() {
+            text.clear();
+        }
+    });
+    // Keep the meter and the clear action visible even on a long paste.
+    let edit = egui::ScrollArea::vertical()
+        .id_salt(("aigen_prompt_scroll", mode == Mode::Remix))
+        .auto_shrink([false, true])
+        .max_height(152.)
+        .show(body, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(text)
+                    .id(text_id)
+                    .hint_text(tr(match mode {
+                        Mode::Remix => "aigen.remix_hint",
+                        _ => "aigen.prompt_hint",
+                    }))
+                    .font(egui::FontId::proportional(15.0))
+                    // One overflow character marks a clipped paste. Both
+                    // Generate and Retry reject it until it is edited.
+                    .char_limit(MAX_PROMPT + 1)
+                    .desired_rows(7)
+                    .desired_width(f32::INFINITY),
+            )
+        })
+        .inner;
     let chars = text.chars().count();
     let count = trf(
         "aigen.chars",
-        &[
-            ("n", &chars.to_string()),
-            ("max", &MAX_PROMPT.to_string()),
-        ],
+        &[("n", &chars.to_string()), ("max", &MAX_PROMPT.to_string())],
     );
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let colour = if chars > MAX_PROMPT {
-            ERROR
-        } else {
-            Tokens::text_dim()
-        };
-        ui.label(RichText::new(count).color(colour).size(11.0));
-    });
+    let colour = if chars > MAX_PROMPT {
+        ERROR
+    } else {
+        Tokens::text_dim()
+    };
+    // Limit the counter row to its content even inside a tall scroll area.
+    body.allocate_ui_with_layout(
+        Vec2::new(body.available_width(), 18.0),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+            let center = rect.center();
+            ui.painter()
+                .circle_stroke(center, 6.0, egui::Stroke::new(1.0, Tokens::border()));
+            if chars > 0 {
+                let points = (0..=24)
+                    .map(|step| {
+                        let angle = std::f32::consts::TAU * prompt_fraction(chars) * step as f32 / 24.0
+                            - std::f32::consts::FRAC_PI_2;
+                        center + Vec2::new(angle.cos(), angle.sin()) * 6.0
+                    })
+                    .collect();
+                let ink = if chars > MAX_PROMPT {
+                    ERROR
+                } else {
+                    Tokens::ACCENT
+                };
+                ui.painter()
+                    .add(egui::Shape::line(points, egui::Stroke::new(1.5, ink)));
+            }
+            ui.add(egui::Label::new(RichText::new(count).color(colour).size(11.0)).truncate());
+        },
+    );
+    card.frame.stroke.color = if edit.has_focus() && edit.enabled() {
+        Tokens::ACCENT
+    } else if edit.hovered() && edit.enabled() {
+        crate::theme::link_color()
+    } else {
+        Tokens::border()
+    };
+    card.end(ui);
+    if ui.data_mut(|d| d.remove_temp::<bool>(text_id.with("guide_focus"))) == Some(true) {
+        edit.request_focus();
+        edit.scroll_to_me(Some(egui::Align::Center));
+    }
 }
 
 /// One quick preset's button; its response carries the `clicked` state
@@ -255,12 +331,17 @@ fn preset_chip(ui: &mut Ui, name: &str) -> egui::Response {
     )
 }
 
+#[path = "ai_prompt_presets.rs"]
+mod prompt_presets;
+
 /// The quick presets under the prompt (Create image): the first few,
 /// then More for the rest. A click fills or extends the prompt; it
 /// never sends a request.
 fn quick_presets(app: &mut App, ui: &mut Ui) {
     let open_id = egui::Id::new("aigen_presets_open");
     let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    let focus_new = open
+        && ui.data_mut(|d| d.remove_temp::<bool>(open_id.with("guide_focus"))) == Some(true);
     let shown = if open {
         QUICK_PRESETS.len()
     } else {
@@ -269,9 +350,14 @@ fn quick_presets(app: &mut App, ui: &mut Ui) {
     let mut add: Option<&'static str> = None;
     let mut toggle = false;
     ui.horizontal_wrapped(|ui| {
-        for (key, template) in QUICK_PRESETS.iter().take(shown) {
+        for (i, (key, template)) in QUICK_PRESETS.iter().take(shown).enumerate() {
             let name = tr(key);
-            if preset_chip(ui, &name).rich_tip(*template).clicked() {
+            let chip = preset_chip(ui, &name).rich_tip(*template);
+            if focus_new && i == PRESETS_SHOWN {
+                chip.request_focus();
+                chip.scroll_to_me(Some(egui::Align::Center));
+            }
+            if chip.clicked() {
                 add = Some(*template);
             }
         }
@@ -284,6 +370,9 @@ fn quick_presets(app: &mut App, ui: &mut Ui) {
         if preset_chip(ui, &more).clicked() {
             toggle = true;
         }
+        if preset_chip(ui, &tr("aigen.my_presets")).clicked() {
+            prompt_presets::toggle(ui.ctx());
+        }
     });
     if let Some(template) = add {
         crate::ai_image::apply_prompt_preset(&mut app.ai_image.prompt, template);
@@ -291,6 +380,7 @@ fn quick_presets(app: &mut App, ui: &mut Ui) {
     if toggle {
         ui.data_mut(|d| d.insert_temp(open_id, !open));
     }
+    prompt_presets::show(app, ui);
 }
 
 /// What the image is made with: the model in use, from the service's
@@ -355,6 +445,22 @@ fn model_row(app: &mut App, ui: &mut Ui, svg: bool) {
                 });
         });
     });
+    if !svg && !app.settings.ai.mock && app.ai_image_prefs().is_some() {
+        if ui
+            .add_enabled(!app.ai_image.busy(), egui::Button::new("↻"))
+            .rich_tip(tr("ai.refresh_models"))
+            .clicked()
+        {
+            app.ai_image_fetch_models();
+        }
+    }
+    if !svg && app.ai_image.models_fallback {
+        ui.add(egui::Label::new(
+            RichText::new(tr("aigen.models_fallback"))
+                .color(Tokens::text_dim())
+                .size(11.0),
+        ).wrap());
+    }
 }
 
 /// Aspect ratio of the picture, with Match reference image while a
@@ -388,6 +494,9 @@ fn aspect_row(app: &mut App, ui: &mut Ui) {
 fn create_body(app: &mut App, ui: &mut Ui) {
     prompt(app, ui, Mode::Create);
     quick_presets(app, ui);
+    if ui.is_enabled() {
+        empty_card::show(app, ui, Mode::Create, true);
+    }
     if ui
         .button(format!("\u{1F4A1} {}", tr("aigen.inspire")))
         .clicked()
@@ -485,24 +594,35 @@ fn provider_row(app: &mut App, ui: &mut Ui) {
         .map(|p| p.provider)
         .unwrap_or(ImageProvider::Gemini);
     let width = (ui.available_width() - 2.0).max(40.0);
-    crate::ui::keynav::ComboBox::from_id_salt("aigen_provider")
-        .width(width)
-        .truncate()
-        .selected_text(tr(current.key()))
-        .show_ui(ui, |ui| {
-            for p in [
-                ImageProvider::Gemini,
-                ImageProvider::OpenAi,
-                ImageProvider::OpenRouter,
-            ] {
-                if ui
-                    .selectable_label(current == p, tr(p.key()))
-                    .clicked()
-                {
-                    app.ai_image_set_provider(p);
+    ui.add_enabled_ui(!app.ai_image.busy(), |ui| {
+        crate::ui::keynav::ComboBox::from_id_salt("aigen_provider")
+            .width(width)
+            .truncate()
+            .selected_text(tr(current.key()))
+            .show_ui(ui, |ui| {
+                for p in [
+                    ImageProvider::Gemini,
+                    ImageProvider::OpenAi,
+                    ImageProvider::OpenRouter,
+                ] {
+                    if ui
+                        .selectable_label(current == p, tr(p.key()))
+                        .clicked()
+                    {
+                        app.ai_image_set_provider(p);
+                    }
                 }
-            }
-        });
+            })
+            .response
+            .rich_tip(tr("aigen.provider_switch_tip"));
+    });
+    if !app.ai.key.trim().is_empty() || !app.settings.ai.key.trim().is_empty() {
+        ui.add(egui::Label::new(
+            RichText::new(tr("aigen.provider_switch_tip"))
+                .color(Tokens::text_dim())
+                .size(11.0),
+        ).wrap());
+    }
 }
 
 /// Aspect ratio and resolution of Create image, one under the other so
@@ -566,37 +686,7 @@ fn size_row(app: &mut App, ui: &mut Ui) {
 
 /// Generation mode, how many pictures and how many in each round.
 fn generation_row(app: &mut App, ui: &mut Ui) {
-    ui.add_space(6.0);
-    ui.add(egui::Label::new(RichText::new(tr("aigen.gen_mode")).strong()).wrap());
-    let current = app.ai_image.gen_mode;
-    let width = (ui.available_width() - 2.0).max(40.0);
-    crate::ui::keynav::ComboBox::from_id_salt("aigen_gen_mode")
-        .width(width)
-        .truncate()
-        .selected_text(tr(current.key()))
-        .show_ui(ui, |ui| {
-            for m in ImageGenMode::ALL {
-                ui.selectable_value(&mut app.ai_image.gen_mode, m, tr(m.key()));
-            }
-        });
-    ui.add_space(4.0);
-    ui.add(egui::Label::new(tr("aigen.images")).wrap());
-    ui.add(crate::ui::field::NumField::new(&mut app.ai_image.count).range(1..=MAX_COUNT));
-    ui.add_space(4.0);
-    ui.add(egui::Label::new(tr("aigen.per_round")).wrap());
-    ui.add(crate::ui::field::NumField::new(&mut app.ai_image.per_round).range(1..=MAX_COUNT));
-    ui.checkbox(&mut app.ai_image.auto_place, tr("aigen.auto_place"))
-        .rich_tip(tr("aigen.auto_place_tip"));
-    if app.settings.ai.mock {
-        ui.add(
-            egui::Label::new(
-                RichText::new(tr("aigen.mock_tip"))
-                    .color(Tokens::text_dim())
-                    .size(11.0),
-            )
-            .wrap(),
-        );
-    }
+    controls::show(app, ui);
 }
 
 /// Style and palette tiles, folded away by default in Create so the
@@ -677,6 +767,9 @@ fn body(app: &mut App, ui: &mut Ui, mode: Mode, svg: bool) {
             pick = IDEAS[(n + 1) % IDEAS.len()];
         }
         app.ai_image.prompt = pick.to_string();
+    }
+    if ui.is_enabled() {
+        empty_card::show(app, ui, mode, true);
     }
     // The reference picture: needed to remix, optional otherwise.
     if !svg {
@@ -858,13 +951,32 @@ fn source(app: &mut App, ui: &mut Ui, mode: Mode) {
     });
 }
 
-/// Preview the pictures of the last Generate. Only the action buttons edit
-/// the drawing, so comparing candidates does not create undo steps.
+#[path = "ai_result_cards.rs"]
+mod result_cards;
+
+/// The gallery of the results of the last Generate (#179): the grid of
+/// the pictures, the picture shown large, the comparison with another
+/// picture, making it again with the same settings and throwing a
+/// picture away. Only the action buttons edit the drawing, so
+/// comparing candidates does not create undo steps.
 fn results(app: &mut App, ui: &mut Ui) {
+    use result_cards::Action;
     if app.ai_image.results.is_empty() {
         return;
     }
-    let mut chosen = None;
+    // The gallery keeps the parameters the pictures were made with and
+    // the comparison; the panel only reads them and gives the
+    // commands.
+    let count = app.ai_image.results.len();
+    crate::ai_gallery::gallery_mut(|g| g.sync(app));
+    let shown = crate::ai_gallery::gallery(|g| g.select(app.ai_image.result_index, count));
+    app.ai_image.result_index = shown;
+    // What the user asked for in this frame, acted on below the panel
+    // (the panel itself is drawn from the state).
+    let mut card = None;
+    let mut compare_with = None;
+    let mut step = 0;
+    let mut enlarge = false;
     egui::CollapsingHeader::new(RichText::new(tr("aigen.results")).strong())
         .id_salt("aigen_results")
         .default_open(true)
@@ -876,57 +988,77 @@ fn results(app: &mut App, ui: &mut Ui) {
                         .size(11.0),
                 );
             }
-            ui.horizontal_wrapped(|ui| {
-                let n = app.ai_image.results.len();
-                let side = if n == 1 {
-                    ui.available_width().min(240.0)
-                } else {
-                    ((ui.available_width() - 8.0) / 2.0).min(120.0)
-                };
-                for (i, r) in app.ai_image.results.iter().enumerate() {
-                    if let Some(tex) = texture(ui.ctx(), &r.png) {
-                        let s = tex.size_vec2();
-                        let scale = side / s.x.max(s.y);
-                        let resp = ui
-                            .add(egui::Image::new((tex.id(), s * scale)).sense(Sense::click()))
-                            .rich_tip(tr("aigen.candidate_note"));
-                        if resp.clicked() {
-                            chosen = Some(i);
-                        }
-                        if i == app.ai_image.result_index {
-                            ui.painter().rect_stroke(
-                                resp.rect,
-                                2.0,
-                                egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
-                                egui::StrokeKind::Inside,
-                            );
-                        }
-                    }
-                }
-            });
+            let compare = crate::ai_gallery::gallery(|g| g.compare);
+            card = result_cards::grid(app, ui, shown, compare);
+            // The picture shown large, with the picture it is compared
+            // with beside it.
+            detail(app, ui, shown, &mut compare_with, &mut step, &mut enlarge);
             ui.label(
                 RichText::new(tr("aigen.candidate_note"))
                     .color(Tokens::text_dim())
                     .size(11.0),
             );
         });
-    if let Some(i) = chosen {
-        app.ai_image.result_index = i;
+    // A card targets its own picture, even if a different one was selected.
+    // The detail controls and card tools share the same dispatch below.
+    let mut tool = None;
+    if let Some((i, action)) = card {
+        if action == Action::Discard {
+            crate::ai_gallery::throw_away(app, i);
+        } else {
+            app.ai_image.result_index = i;
+            crate::ai_gallery::gallery_mut(|g| g.shown_changed(i));
+            tool = Some(action);
+        }
+    }
+    if step != 0 {
+        let next = crate::ai_gallery::gallery(|g| g.step(shown, step, count));
+        app.ai_image.result_index = next;
+    }
+    if let Some(other) = compare_with {
+        crate::ai_gallery::gallery_mut(|g| g.set_compare(other, shown, count));
+    }
+    if enlarge || tool == Some(Action::Enlarge) {
+        crate::ai_gallery::gallery_mut(|g| g.enlarged = true);
     }
     if app.ai_image.result_index < app.ai_image.results.len() {
         let can_replace = app.ai_source_bitmap().is_some() && !app.ai_image.busy();
-        let (insert, replace) = ui.horizontal_wrapped(|ui| {
-            let insert = ui
-                .add_enabled_ui(!app.ai_image.busy(), |ui| ui.ibutton("aigen.place_again"))
-                .inner
-                .clicked();
-            let replace = ui
-                .add_enabled_ui(can_replace, |ui| ui.ibutton("toolbar.replace_bitmap"))
-                .inner
-                .rich_tip(tr("aigen.candidate_note"))
-                .clicked();
-            (insert, replace)
-        }).inner;
+        // Keep each button in the wrapping row. A nested enabled UI starts
+        // at the remaining width and cannot move its first item to a new line.
+        let (insert, replace, make_again) = ui
+            .horizontal_wrapped(|ui| {
+                use crate::ui::btn_icons::Ib;
+                let idle = !app.ai_image.busy();
+                let insert = ui.add_enabled(idle, Ib::new("aigen.place_again")).clicked();
+                let replace = ui
+                    .add_enabled(can_replace, Ib::new("toolbar.replace_bitmap"))
+                    .rich_tip(tr("aigen.candidate_note"))
+                    .clicked();
+                let make_again = ui
+                    .add_enabled(idle, Ib::new("aigen.make_again"))
+                    .rich_tip(tr("aigen.make_again_note"))
+                    .clicked();
+                (insert, replace, make_again)
+            })
+            .inner;
+        if tool == Some(Action::Download) {
+            if let Some(image) = app.ai_image.results.get(app.ai_image.result_index) {
+                let png = image.png.clone();
+                crate::files::Dialog::new()
+                    .add_filter("PNG", &["png"])
+                    .set_file_name(format!("image-{}.png", app.ai_image.result_index + 1))
+                    .save_bytes(app, png);
+            }
+        }
+        if make_again || tool == Some(Action::Again) {
+            // Making the picture again fills the panel only: nothing is
+            // sent and nothing is billed until the user presses
+            // Generate.
+            let params = crate::ai_gallery::gallery(|g| g.batch.clone());
+            crate::ai_gallery::fill_panel(app, &params);
+            crate::ai_gallery::gallery_mut(|g| g.set_note("aigen.again_filled"));
+        }
+        let insert = insert || tool == Some(Action::Insert);
         if insert || replace {
             if let Some(img) = app.ai_image.results.get(app.ai_image.result_index).cloned() {
                 if insert {
@@ -936,6 +1068,186 @@ fn results(app: &mut App, ui: &mut Ui) {
                 }
             }
         }
+    }
+    // What just happened, under the pictures. The note shows once and
+    // then goes.
+    let note = crate::ai_gallery::gallery_mut(|g| g.take_note());
+    if let Some(key) = note {
+        ui.label(
+            RichText::new(tr(key))
+                .color(Tokens::text_dim())
+                .size(11.0),
+        );
+    }
+    // The enlarged picture, in a window of its own.
+    enlarged_window(app, ui.ctx());
+}
+
+/// The picture shown large, with the picture it is compared with
+/// beside it, and the buttons that compare, enlarge and step through
+/// the pictures.
+fn detail(
+    app: &App,
+    ui: &mut Ui,
+    shown: usize,
+    compare_with: &mut Option<usize>,
+    step: &mut i32,
+    enlarge: &mut bool,
+) {
+    let count = app.ai_image.results.len();
+    let compare = crate::ai_gallery::gallery(|g| g.compare);
+    // The width of the panel, taken before the row: inside a wrapped
+    // row the width left is endless, and a picture that took it would
+    // push the panel wide.
+    let panel_w = ui.available_width();
+    ui.horizontal_wrapped(|ui| {
+        if let Some(r) = app.ai_image.results.get(shown) {
+            if let Some(tex) = texture(ui.ctx(), &r.png) {
+                let s = tex.size_vec2();
+                let side = panel_w.min(240.0);
+                let scale = side / s.x.max(s.y);
+                ui.add(egui::Image::new((tex.id(), s * scale)));
+            }
+        }
+        // The picture compared with, beside the one shown.
+        if let Some(other) = compare {
+            if let Some(r) = app.ai_image.results.get(other) {
+                if let Some(tex) = texture(ui.ctx(), &r.png) {
+                    let s = tex.size_vec2();
+                    let side = panel_w.min(180.0);
+                    let scale = side / s.x.max(s.y);
+                    ui.add(egui::Image::new((tex.id(), s * scale)));
+                }
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        let (before, after) = crate::ai_gallery::neighbours(shown, count);
+        if before.is_some()
+            && ui
+                .add(crate::ui::btn_icons::Ib::with_text(
+                    "aigen.gallery_previous",
+                    "",
+                ))
+                .rich_tip(tr("aigen.gallery_previous"))
+                .clicked()
+        {
+            *step = -1;
+        }
+        if after.is_some()
+            && ui
+                .add(crate::ui::btn_icons::Ib::with_text("aigen.gallery_next", ""))
+                .rich_tip(tr("aigen.gallery_next"))
+                .clicked()
+        {
+            *step = 1;
+        }
+        // The picture to compare with: the next one that is not the one
+        // shown.
+        if count > 1
+            && ui
+                .ibutton("aigen.gallery_compare")
+                .rich_tip(tr("aigen.gallery_compare_note"))
+                .clicked()
+        {
+            *compare_with = Some((shown + 1) % count);
+        }
+        if ui
+            .ibutton("aigen.gallery_enlarge")
+            .rich_tip(tr("aigen.gallery_enlarge_note"))
+            .clicked()
+        {
+            *enlarge = true;
+        }
+    });
+}
+
+/// The picture enlarged in a window of its own, as large as the screen
+/// allows. The window is a view: nothing in it changes the drawing.
+fn enlarged_window(app: &mut App, ctx: &egui::Context) {
+    let open = crate::ai_gallery::gallery(|g| g.enlarged);
+    if !open {
+        return;
+    }
+    let count = app.ai_image.results.len();
+    let shown = app.ai_image.result_index;
+    if count == 0 || shown >= count {
+        close_enlarged(ctx);
+        return;
+    }
+    let id = egui::Id::new("aigen_enlarged");
+    let mut open = true;
+    let screen = ctx.content_rect();
+    let max = Vec2::new(
+        (screen.width() - 40.0).max(1.0),
+        (screen.height() - 96.0).max(1.0),
+    );
+    let mut zoom = crate::ai_gallery::gallery(|g| g.zoom);
+    let mut step = 0;
+    egui::Window::new(tr("aigen.gallery_enlarge"))
+        .id(id.with("window"))
+        .open(&mut open)
+        .resizable(true)
+        .min_size(max.min(Vec2::new(226.0, 140.0)))
+        .max_size(max)
+        .default_size(max.min(Vec2::new(1000.0, 760.0)))
+        .show(ctx, |ui| {
+            // Lay out the controls first. The image takes only the space left
+            // after the toolbar, including when the controls wrap.
+            let slider_width = (ui.available_width() - 128.0).clamp(48.0, 100.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().slider_width = slider_width;
+                if count > 1 {
+                    if ui
+                        .add(crate::ui::btn_icons::Ib::with_text(
+                            "aigen.gallery_previous",
+                            "",
+                        ))
+                        .rich_tip(tr("aigen.gallery_previous"))
+                        .clicked()
+                    {
+                        step = -1;
+                    }
+                    if ui
+                        .add(crate::ui::btn_icons::Ib::with_text("aigen.gallery_next", ""))
+                        .rich_tip(tr("aigen.gallery_next"))
+                        .clicked()
+                    {
+                        step = 1;
+                    }
+                }
+                ui.add(egui::Slider::new(&mut zoom, 0.25..=4.0).suffix("x"));
+            });
+            let room = ui.available_size().max(Vec2::splat(1.0));
+            let Some(result) = app.ai_image.results.get(shown) else {
+                return;
+            };
+            let Some(tex) = enlarged_texture(ctx, &result.png) else {
+                return;
+            };
+            let pixels = tex.size_vec2();
+            let fit = (room.x / pixels.x).min(room.y / pixels.y);
+            let size = pixels * (fit * zoom);
+            egui::ScrollArea::both()
+                .id_salt("aigen_enlarged_picture")
+                .min_scrolled_width(0.0)
+                .min_scrolled_height(0.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let (_, canvas) = ui.allocate_space(room.max(size));
+                    let at = egui::Rect::from_center_size(canvas.center(), size);
+                    // The painter samples normalized UVs, not pixel coordinates.
+                    let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                    ui.painter().image(tex.id(), at, uv, Color32::WHITE);
+                });
+        });
+    crate::ai_gallery::gallery_mut(|g| g.set_zoom(zoom));
+    if step != 0 {
+        let next = crate::ai_gallery::gallery(|g| g.step(shown, step, count));
+        app.ai_image.result_index = next;
+    }
+    if !open {
+        close_enlarged(ctx);
     }
 }
 
@@ -1024,6 +1336,72 @@ fn source_label(source: crate::ai_image_result::ImageSource) -> String {
     }
 }
 
+fn can_generate(app: &App, mode: Mode, ready: bool) -> bool {
+    let text = match mode {
+        Mode::Remix => &app.ai_image.remix_prompt,
+        _ => &app.ai_image.prompt,
+    };
+    ready
+        && !app.ai_image.busy()
+        && !text.trim().is_empty()
+        && text.chars().nth(MAX_PROMPT).is_none()
+        && (mode != Mode::Remix
+            || app.ai_image.source.is_some()
+            || app.ai_source_bitmap().is_some())
+}
+
+fn notice_frame(accent: Color32) -> egui::Frame {
+    egui::Frame::new()
+        .fill(Tokens::panel())
+        .stroke(egui::Stroke::new(1.0, accent))
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::same(6))
+}
+
+fn image_failure_notice(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) {
+    let ImageStatus::Failed(error) = &app.ai_image.status else {
+        return;
+    };
+    let details = crate::ai_candidates::redact_message(error);
+    let first_line = details.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
+    let mut summary: String = first_line.chars().take(80).collect();
+    if first_line.chars().nth(80).is_some() {
+        summary.push('…');
+    }
+    if summary.is_empty() {
+        summary = tr("conn.cap_state_failed");
+    }
+    let can_retry = can_generate(app, mode, ready);
+    notice_frame(ERROR).show(ui, |ui| {
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!("! {summary}")).strong(),
+            )
+            .wrap(),
+        );
+        egui::CollapsingHeader::new(tr("font_manager.details"))
+            .id_salt("ai_image_error_details")
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(details.as_str()).wrap());
+            });
+        let action = |icon: &str, key: &str| {
+            egui::Button::new(format!("{icon} {}", tr(key))).wrap()
+        };
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(can_retry, action("↻", "macros.retry")).clicked() {
+                app.generate_from_panel();
+                ui.ctx().request_repaint();
+            }
+            if ui.add(action("⚙", "aiui.set_up")).clicked() {
+                crate::ui::ai_ui::open_options(app, crate::ui::dialogs::OptionsPage::AiService);
+            }
+            if ui.add(action("▣", "menu.edit.copy")).clicked() {
+                ui.ctx().copy_text(details.clone());
+            }
+        });
+    });
+}
+
 /// What will be sent, Generate (or the spinner and Cancel) and the
 /// outcome. Returns its height, with the gap after it.
 fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
@@ -1043,18 +1421,29 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
                 .size(11.0),
         );
     } else {
-        let service = match app.ai_image_prefs() {
-            Some(p) if !svg => tr(p.provider.key()),
-            _ => tr(app.settings.ai.provider.key()),
-        };
-        let requests = if svg {
-            1
-        } else {
-            app.ai_image.count.clamp(1, MAX_COUNT) as usize
+        let active = app.ai_image.active_create_requests();
+        let (service, requests) = match (active, app.ai_image_prefs()) {
+            (Some((provider, requests)), _) => (tr(provider.key()), requests),
+            (_, Some(p)) if mode == Mode::Create => {
+                let requests = app.ai_image.create_plan().map_or(0, |plan| {
+                    plan.requests(p.provider, app.ai_image.source.is_some())
+                });
+                (tr(p.provider.key()), requests)
+            }
+            (_, Some(p)) if !svg => (tr(p.provider.key()), crate::ai_image::picture_requests(
+                p.provider, mode == Mode::Remix || app.ai_image.source.is_some(), app.ai_image.count,
+            )),
+            _ => (tr(app.settings.ai.provider.key()), if svg { 1 } else {
+                app.ai_image.count.clamp(1, MAX_COUNT) as usize
+            }),
         };
         ui.label(
             RichText::new(trf(
-                "aigen.requests",
+                if mode == Mode::Create || active.is_some() {
+                    "aigen.round_requests"
+                } else {
+                    "aigen.requests"
+                },
                 &[("n", &requests.to_string()), ("service", &service)],
             ))
             .color(Tokens::text_dim())
@@ -1072,44 +1461,15 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
         }
     }
     if app.ai_image.busy() {
-        // The button says it is working, with the progress and Cancel.
-        let label = match app.ai_image.status {
-            ImageStatus::Waiting { done, total } if total > 1 => trf(
-                "aigen.waiting",
-                &[("done", &done.to_string()), ("total", &total.to_string())],
-            ),
-            _ => tr("aigen.in_progress"),
-        };
-        // The button's words wrap inside it, and Cancel goes under it
-        // in a panel too narrow for both.
-        ui.horizontal_wrapped(|ui| {
-            let w = (ui.available_width() - 90.0).max(80.0);
-            ui.add_enabled(
-                false,
-                egui::Button::new(format!("\u{2728} {label}"))
-                    .wrap()
-                    .min_size(Vec2::new(w, 30.0)),
-            );
-            ui.spinner();
-            if ui
-                .button(tr("dialog.cancel"))
-                .rich_tip(crate::ui::tips::keyed("dialog.cancel"))
-                .clicked()
-            {
-                app.ai_image_cancel();
-            }
-        });
+        progress::show(app, ui);
         // The service was busy: the request is about to go again.
         if let Some(note) = app.ai_image.retry_note() {
-            ui.label(RichText::new(note).color(Tokens::text_dim()).size(11.0));
+            notice_frame(Tokens::text_dim()).show(ui, |ui| {
+                ui.add(egui::Label::new(format!("↻ {note}")).wrap());
+            });
         }
     } else {
-        let has_source = app.ai_image.source.is_some() || app.ai_source_bitmap().is_some();
-        let can = ready
-            && match mode {
-                Mode::Remix => has_source && !app.ai_image.remix_prompt.trim().is_empty(),
-                _ => !app.ai_image.prompt.trim().is_empty(),
-            };
+        let can = can_generate(app, mode, ready);
         let label = if mode == Mode::Create {
             tr("aigen.start_generate")
         } else {
@@ -1120,17 +1480,14 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
             .wrap()
             .min_size(Vec2::new(ui.available_width(), height));
         if ui.add_enabled(can, button).clicked() {
-            app.ai_generate();
+            app.generate_from_panel();
+            ui.ctx().request_repaint();
         }
     }
-    match &app.ai_image.status {
-        ImageStatus::Done(n) => {
+    if mode != Mode::Create || !controls::outcome(app, ui) {
+        if let ImageStatus::Done(n) = &app.ai_image.status {
             ui.label(trf("aigen.done", &[("n", &n.to_string())]));
         }
-        ImageStatus::Failed(e) => {
-            ui.label(RichText::new(e.as_str()).color(ERROR));
-        }
-        _ => {}
     }
     ui.cursor().top() - top
 }
@@ -1212,14 +1569,60 @@ fn texture(ctx: &egui::Context, png: &[u8]) -> Option<egui::TextureHandle> {
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
         return Some(t);
     }
+    let t = load_gallery_texture(ctx, png, 256)?;
+    ctx.data_mut(|d| d.insert_temp(key, t.clone()));
+    Some(t)
+}
+
+// The optional slot lets the last handle leave the context before it drops.
+type PreviewSlot = Option<((u64, u32), egui::TextureHandle)>;
+
+fn preview_key() -> egui::Id {
+    egui::Id::new("aigen_large_texture")
+}
+
+fn close_enlarged(ctx: &egui::Context) {
+    crate::ai_gallery::gallery_mut(|g| g.enlarged = false);
+    drop(ctx.data_mut(|d| d.remove_temp::<PreviewSlot>(preview_key())));
+}
+
+/// Keep just one larger texture. Switching candidates replaces this slot
+/// without retaining a high-resolution copy of every result.
+fn enlarged_texture(ctx: &egui::Context, png: &[u8]) -> Option<egui::TextureHandle> {
+    use std::hash::{Hash, Hasher};
+    let limit = ctx.input(|i| i.max_texture_side.clamp(1, 2048)) as u32;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    png.hash(&mut h);
+    let signature = (h.finish(), limit);
+    let key = preview_key();
+    if let Some((_, texture)) = ctx
+        .data(|d| d.get_temp::<PreviewSlot>(key).flatten())
+        .filter(|(cached, _)| *cached == signature)
+    {
+        return Some(texture);
+    }
+    let texture = load_gallery_texture(ctx, png, limit)?;
+    let old = ctx.data_mut(|d| {
+        let old = d.remove_temp::<PreviewSlot>(key);
+        d.insert_temp(key, Some((signature, texture.clone())));
+        old
+    });
+    drop(old);
+    Some(texture)
+}
+
+fn load_gallery_texture(
+    ctx: &egui::Context,
+    png: &[u8],
+    limit: u32,
+) -> Option<egui::TextureHandle> {
     let img = crate::bitmap_fx::decode(png)?;
-    // Thumbnails stay small.
-    let img = if img.width().max(img.height()) > 256 {
-        let s = 256.0 / img.width().max(img.height()) as f32;
+    let img = if img.width().max(img.height()) > limit {
+        let s = limit as f32 / img.width().max(img.height()) as f32;
         crate::bitmap_fx::resample(
             &img,
-            ((img.width() as f32 * s) as u32).max(1),
-            ((img.height() as f32 * s) as u32).max(1),
+            ((img.width() as f32 * s).round() as u32).clamp(1, limit),
+            ((img.height() as f32 * s).round() as u32).clamp(1, limit),
         )
     } else {
         img
@@ -1228,9 +1631,7 @@ fn texture(ctx: &egui::Context, png: &[u8]) -> Option<egui::TextureHandle> {
         [img.width() as usize, img.height() as usize],
         img.as_raw(),
     );
-    let t = ctx.load_texture("aigen", image, egui::TextureOptions::LINEAR);
-    ctx.data_mut(|d| d.insert_temp(key, t.clone()));
-    Some(t)
+    Some(ctx.load_texture("aigen", image, egui::TextureOptions::LINEAR))
 }
 
 /// A tile `w` wide with a picture and a name under it.
@@ -1433,6 +1834,224 @@ fn style_swatch(p: &egui::Painter, r: egui::Rect, i: usize) {
 mod tests {
     use super::*;
 
+    // Exercise the real panel and its buttons with local, synthetic inputs.
+    use crate::ai_empty_state::EmptyReason;
+    use crate::ui::dialogs::{Dialog, OptionsPage};
+
+    #[test]
+    fn empty_guide_actions_stay_local_and_follow_the_active_prompt() {
+        crate::i18n::with_thread_language("en", || {
+            let ctx = crate::theme::ui_context();
+            // Resolve focus-driven scrolling before locating the next button.
+            ctx.global_style_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::none());
+            let mut app = App::headless();
+            app.settings.ai_enabled = true;
+            let press = |app: &mut App, key: &str| {
+                assert!(click_label(&ctx, app, 320., 930., &tr(key)), "{key}");
+            };
+            press(&mut app, "ai.empty.action.configure_provider");
+            assert_eq!(app.dialog, Dialog::Options);
+            assert_eq!(app.options_page, OptionsPage::AiService);
+            app.dialog = Dialog::None;
+            press(&mut app, "ai.empty.help");
+            assert!(app.ai_image.info);
+            app.ai_image.info = false;
+            app.settings.ai.mock = true;
+            press(&mut app, "ai.empty.write");
+            assert!(ctx.memory(|m| m.has_focus(egui::Id::new("aigen_prompt"))));
+            press(&mut app, "ai.empty.action.insert_example");
+            assert_eq!(app.ai_image.prompt, tr("ai.empty.example"));
+            press(&mut app, "ai.empty.action.open_presets");
+            assert!(ctx
+                .data(|d| d.get_temp::<bool>(egui::Id::new("aigen_presets_open")))
+                .unwrap_or(false));
+            press(&mut app, "ai.empty.edit");
+            assert!(ctx.memory(|m| m.has_focus(egui::Id::new("aigen_prompt"))));
+            app.ai_image.mode = Mode::Remix;
+            press(&mut app, "ai.empty.action.insert_example");
+            assert_eq!(app.ai_image.remix_prompt, tr("ai.empty.remix_example"));
+            assert_eq!(app.ai_image.prompt, tr("ai.empty.example"));
+            assert!(!app.ai_image.busy() && app.ai_image.sent.is_empty());
+        });
+    }
+
+    #[test]
+    fn empty_guide_reaches_the_new_presets_in_a_short_panel() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = true;
+        app.ai_image.prompt = "A lighthouse".into();
+        let open = egui::Id::new("aigen_presets_open");
+        ctx.data_mut(|d| {
+            d.insert_temp(open, true);
+            d.insert_temp(open.with("guide_focus"), true);
+        });
+        widgets(&ctx, &mut app, 180., 240., Vec::new());
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+            modifiers: egui::Modifiers::NONE,
+        };
+        widgets(&ctx, &mut app, 180., 240., vec![enter]);
+        assert!(app.ai_image.prompt.ends_with(QUICK_PRESETS[PRESETS_SHOWN].1));
+        assert!(app.ai_image.sent.is_empty());
+    }
+
+    #[test]
+    fn empty_guide_fits_narrow_panels_and_yields_to_progress_errors_and_results() {
+        for lang in ["en", "zh-CN"] {
+            crate::i18n::with_thread_language(lang, || {
+                let mut app = App::headless();
+                app.settings.ai_enabled = true;
+                for (ready, text, reason) in [
+                    (false, "", EmptyReason::NoProvider),
+                    (true, "", EmptyReason::NoPrompt),
+                    (true, "A lighthouse", EmptyReason::NoResults),
+                ] {
+                    app.settings.ai.mock = ready;
+                    app.ai_image.prompt = text.to_string();
+                    let ctx = crate::theme::ui_context();
+                    let title = tr(reason.title_key());
+                    let labels = drawn_texts(&ctx, &mut app, 320., 980.);
+                    assert!(labels.iter().any(|(s, _)| *s == title), "{title}: {labels:?}");
+                    let (x, y, last) = overflow(&ctx, &mut app, 180., 580.);
+                    assert!(x <= 0.5 && y <= 0.5, "{lang} {reason:?} {last}: {x}, {y}");
+                }
+                for status in [
+                    ImageStatus::Waiting { done: 0, total: 1 },
+                    ImageStatus::Failed("offline".to_owned()),
+                ] {
+                    app.ai_image.status = status;
+                    assert_eq!(empty_card::reason(&app, Mode::Create, true), None);
+                }
+                app.ai_image.status = ImageStatus::Done(1);
+                app.ai_image.results.push(gallery_picture(4));
+                assert_eq!(empty_card::reason(&app, Mode::Create, true), None);
+                assert_eq!(empty_card::reason(&app, Mode::Create, false), None);
+            });
+        }
+    }
+
+    #[test]
+    fn ui_pr412_shots() {
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        crate::batch_shot::render("412", 320., 348., |ui| {
+            for (ready, prompt) in [(false, ""), (true, ""), (true, "A lighthouse")] {
+                app.settings.ai.mock = ready;
+                app.ai_image.prompt = prompt.to_owned();
+                assert!(empty_card::show(&mut app, ui, Mode::Create, ready));
+                ui.add_space(5.);
+            }
+        });
+    }
+
+    #[test]
+    fn ui_pr366_shots() {
+        let ctx = crate::theme::ui_context();
+        let edit = egui::Id::new("aigen_prompt");
+        let clear = edit.with("clear");
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = true;
+        let frame = |app: &mut App, width: f32, mode: Mode, events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 280.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    prompt(app, ui, mode);
+                    let rect = ui.min_rect();
+                    assert!(
+                        rect.right() <= width + 1. && rect.bottom() <= 280.,
+                        "{rect:?}"
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            out
+        };
+        let red = |out: &egui::FullOutput| {
+            out.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Path(p)
+                    if matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if c == ERROR)
+                        && p.points.len() == 25)
+            })
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+            modifiers: egui::Modifiers::NONE,
+        };
+        app.ai_image.source = Some(crate::ai_image::SourceImage {
+            png: vec![],
+            width: 1,
+            height: 1,
+            shape: None,
+        });
+        for (mode, width) in [
+            (Mode::Create, 180.),
+            (Mode::Remix, 240.),
+            (Mode::Vector, 340.),
+        ] {
+            frame(&mut app, width, mode, vec![]);
+            ctx.memory_mut(|m| m.request_focus(edit));
+            let over = frame(
+                &mut app,
+                width,
+                mode,
+                vec![egui::Event::Paste("样".repeat(MAX_PROMPT + 35))],
+            );
+            let count = trf(
+                "aigen.chars",
+                &[
+                    ("n", &(MAX_PROMPT + 1).to_string()),
+                    ("max", &MAX_PROMPT.to_string()),
+                ],
+            );
+            assert!(over
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == count)));
+            assert!(red(&over));
+            assert!(!can_generate(&app, mode, true));
+            let at_limit = frame(&mut app, width, mode, vec![key(egui::Key::Backspace)]);
+            assert!(!red(&at_limit));
+            assert!(can_generate(&app, mode, true));
+            let text = if mode == Mode::Remix {
+                &app.ai_image.remix_prompt
+            } else {
+                &app.ai_image.prompt
+            };
+            assert_eq!(text.chars().count(), MAX_PROMPT);
+            ctx.memory_mut(|m| m.request_focus(clear));
+            let cleared = frame(&mut app, width, mode, vec![key(egui::Key::Enter)]);
+            assert!(!red(&cleared));
+            assert!(app.ai_image.prompt.is_empty() && app.ai_image.remix_prompt.is_empty());
+            assert!(!can_generate(&app, mode, true));
+        }
+        crate::ai_image::apply_prompt_preset(&mut app.ai_image.prompt, QUICK_PRESETS[0].1);
+        assert_eq!(app.ai_image.prompt, QUICK_PRESETS[0].1);
+        assert!(can_generate(&app, Mode::Create, true));
+        assert!(app.ai_image.sent.is_empty() && !app.ai_image.busy());
+        if std::env::var_os("FANGCUN_SHOTS").is_some() {
+            crate::batch_shot::render("366", 304., 218., |ui| {
+                ui.memory_mut(|m| m.request_focus(edit));
+                prompt(&mut app, ui, Mode::Create);
+            });
+        }
+    }
+
     fn frame(ctx: &egui::Context, app: &mut App) {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -1525,8 +2144,12 @@ mod tests {
                                 app.ai.key = "k".into();
                             }
                             app.ai_image.mode = mode;
-                            app.ai_image.status =
-                                ImageStatus::Failed("The service answered with a long message that has to wrap in a narrow panel.".into());
+                            let image_error = if ready {
+                                "The service answered with a long message that has to wrap in a narrow panel."
+                            } else {
+                                "The service is not configured."
+                            };
+                            app.ai_image.status = ImageStatus::Failed(image_error.into());
                             app.ai.status = crate::ai::AiStatus::Failed(
                                 "The service answered with a long message that has to wrap in a narrow panel.".into(),
                             );
@@ -1702,15 +2325,44 @@ mod tests {
     fn click_label(ctx: &egui::Context, app: &mut App, w: f32, h: f32, label: &str) -> bool {
         // A settling frame first, so the buttons lie where they stay.
         widgets(ctx, app, w, h, Vec::new());
-        let found = widgets(ctx, app, w, h, Vec::new())
-            .into_iter()
-            .find(|(role, text, _)| {
-                *role == egui::accesskit::Role::Button && text.as_str() == label
-            });
-        let Some((_, _, r)) = found else {
+        let button_rect = |app: &mut App| {
+            widgets(ctx, app, w, h, Vec::new())
+                .into_iter()
+                .find(|(role, text, _)| {
+                    *role == egui::accesskit::Role::Button && text.as_str() == label
+                })
+                .map(|(_, _, rect)| rect)
+        };
+        let Some(rect) = button_rect(app) else {
             return false;
         };
-        let at = r.center();
+        // AccessKit also reports controls outside the scroll area's clip.
+        // Bring the requested control into view, then read its new position.
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
+            ..Default::default()
+        };
+        // The floating preview is independent of the settings scroll area.
+        let mut scrolled = label == "Close window";
+        let mut repositioned = ctx.run_ui(input, |ui| {
+            if !scrolled {
+                let id = ui.make_persistent_id(egui::IdSalt::new("aigen_scroll"));
+                if let Some(mut state) = egui::scroll_area::State::load(ctx, id) {
+                    state.offset.y = (state.offset.y + rect.center().y - h / 2.0).max(0.0);
+                    state.store(ctx, id);
+                }
+                scrolled = true;
+            }
+            ai_generate(app, ui);
+        });
+        repositioned.textures_delta.clear();
+        let Some(rect) = button_rect(app) else {
+            return false;
+        };
+        let at = rect.center();
+        if !ctx.content_rect().contains(at) {
+            return false;
+        }
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -1842,6 +2494,269 @@ mod tests {
             let mut wrong: Vec<String> = Vec::new();
             for w in [240.0, 280.0, 320.0] {
                 for h in [900.0, 320.0] {
+                    let mut over = (0.0f32, 0.0f32, String::new());
+                    for _ in 0..3 {
+                        over = overflow(&ctx, &mut app, w, h);
+                    }
+                    if over.0 > 0.5 || over.1 > 0.5 {
+                        wrong.push(format!(
+                            "{w}x{h}: {:.0} too wide ({}), {:.0} too high",
+                            over.0.max(0.0),
+                            over.2,
+                            over.1.max(0.0)
+                        ));
+                    }
+                }
+            }
+            assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        });
+    }
+
+    /// #411 and #414 share the settings scroll. Both preset sections and
+    /// the second row of count buttons must still fit in a short docker.
+    #[test]
+    fn my_presets_and_sequential_generation_fit_short_narrow_panels() {
+        use egui::accesskit::Role;
+
+        crate::i18n::with_thread_language("en", || {
+            for w in [180., 240., 320.] {
+                let h = 320.;
+                let ctx = crate::theme::ui_context();
+                let mut app = App::headless();
+                app.settings.ai_enabled = true;
+                app.settings.ai.mock = true;
+                app.ai_image.mode = Mode::Create;
+                app.ai_image.prompt = "Morning".into();
+                app.ai_image.gen_mode = ImageGenMode::Sequential;
+                app.ai_image.count = 3;
+                app.ai_image.per_round = 2;
+                let name = "X".repeat(crate::assistant::presets::MAX_NAME_CHARS);
+                app.settings
+                    .image_prompt_presets
+                    .save_prompt(&name, "Blue hills")
+                    .unwrap();
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("aigen_presets_open"), true));
+                prompt_presets::toggle(&ctx);
+
+                // Let the measured footer and the nested scroll areas settle.
+                let mut over = (0., 0., String::new());
+                for _ in 0..4 {
+                    over = overflow(&ctx, &mut app, w, h);
+                }
+                assert!(over.0 <= 0.5 && over.1 <= 0.5, "{w}x{h}: {over:?}");
+                let tree = widgets(&ctx, &mut app, w, h, Vec::new());
+                for (role, id) in [
+                    (Role::MultilineTextInput, egui::Id::new("aigen_prompt")),
+                    (
+                        Role::TextInput,
+                        egui::Id::new("aigen_prompt_presets").with("name"),
+                    ),
+                ] {
+                    let input = ctx.read_response(id).expect("editable field");
+                    assert!(input.enabled() && input.rect.width() > 0., "{w}: {role:?}");
+                    assert!(
+                        tree.iter()
+                            .any(|(r, _, bounds)| { *r == role && bounds.intersects(input.rect) }),
+                        "{w}: {role:?} missing from accessibility tree"
+                    );
+                }
+                let buttons = |label: &str| {
+                    tree.iter()
+                        .filter(|(role, text, _)| *role == Role::Button && text == label)
+                        .count()
+                };
+                for key in ["aigen.presets_less", "dialog.save", "aigen.mode_sequential"] {
+                    assert!(buttons(&tr(key)) > 0, "{w}: {key}");
+                }
+                assert!(buttons("2") >= 2, "{w}: total and per-round buttons");
+                assert!(click_label(&ctx, &mut app, w, h, &name), "{w}: preset");
+                assert_eq!(app.ai_image.prompt, "Morning\n\nBlue hills");
+                assert_eq!((app.ai_image.count, app.ai_image.per_round), (3, 2));
+                assert!(app.ai_image.sent.is_empty() && !app.ai_image.busy());
+            }
+        });
+    }
+
+    /// A picture of the gallery: a small PNG of its own colour.
+    fn gallery_picture(seed: u8) -> crate::ai_image::GenImage {
+        let img = image::RgbaImage::from_pixel(
+            8,
+            8,
+            image::Rgba([seed, seed.wrapping_add(40), 120, 255]),
+        );
+        let png = crate::bitmap_fx::encode(&img).expect("the picture encodes");
+        crate::ai_image::GenImage {
+            png,
+            width: 8,
+            height: 8,
+        }
+    }
+
+    #[test]
+    fn enlarged_gallery_uses_more_detail_than_the_thumbnail() {
+        let ctx = crate::theme::ui_context();
+        let img = image::RgbaImage::from_fn(640, 320, |x, y| {
+            image::Rgba([x as u8, y as u8, 30, 255])
+        });
+        let png = crate::bitmap_fx::encode(&img).expect("encode wide image");
+        let thumb = texture(&ctx, &png).expect("thumbnail");
+        let large = enlarged_texture(&ctx, &png).expect("preview");
+        assert_eq!(thumb.size(), [256, 128]);
+        assert_eq!(large.size(), [640, 320]);
+        assert_eq!(enlarged_texture(&ctx, &png).unwrap().id(), large.id());
+        let other = enlarged_texture(&ctx, &gallery_picture(42).png).unwrap();
+        assert_ne!(other.id(), large.id());
+        assert_eq!(other.size(), [8, 8]);
+    }
+
+    #[test]
+    fn enlarged_gallery_samples_the_whole_picture_and_keeps_zoom_visible() {
+        for (width, height, zoom) in [(320.0, 400.0, 1.0), (1280.0, 800.0, 4.0)] {
+            let ctx = crate::theme::ui_context();
+            ctx.enable_accesskit();
+            let mut app = ready_app();
+            crate::ai_gallery::reset();
+            crate::ai_gallery::gallery_mut(|g| {
+                g.enlarged = true;
+                g.set_zoom(zoom);
+            });
+            app.ai_image.results = vec![gallery_picture(12), gallery_picture(90)];
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+            let mut frame = || {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |_| enlarged_window(&mut app, &ctx));
+                // No GPU upload in this test. Inspect the mesh and widget bounds below.
+                out.textures_delta.clear();
+                out
+            };
+            // Let the floating window finish its initial sizing pass.
+            for _ in 0..3 {
+                let _ = frame();
+            }
+            let out = frame();
+            let tex = enlarged_texture(&ctx, &app.ai_image.results[0].png).unwrap();
+            let update = out.platform_output.accesskit_update.expect("widget bounds");
+            let slider = update
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == egui::accesskit::Role::Slider)
+                .and_then(|(_, n)| n.bounds())
+                .expect("zoom slider");
+            assert!(slider.x0 >= 0.0 && slider.x1 <= f64::from(width));
+            assert!(slider.y0 >= 0.0 && slider.y1 <= f64::from(height));
+            let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
+            let picture = primitives
+                .iter()
+                .find_map(|p| match &p.primitive {
+                    egui::epaint::Primitive::Mesh(m) if m.texture_id == tex.id() => Some(m),
+                    _ => None,
+                })
+                .expect("painted gallery image");
+            assert!(picture.vertices.iter().any(|v| v.uv == egui::Pos2::ZERO));
+            assert!(picture.vertices.iter().any(|v| v.uv == egui::pos2(1.0, 1.0)));
+            assert!(picture.vertices.iter().all(|v| v.pos.y >= slider.y1 as f32));
+            crate::ai_gallery::reset();
+        }
+    }
+
+    /// #179: the gallery shows the results as a grid, the picture shown
+    /// can be compared with another one, enlarged, made again with the
+    /// settings it was made with and thrown away. Throwing a picture
+    /// away leaves the drawing alone and the file on the disk alone.
+    #[test]
+    fn the_gallery_shows_compares_enlarges_again_and_throws_away() {
+        crate::i18n::with_thread_language("en", || {
+            let ctx = crate::theme::ui_context();
+            let mut app = ready_app();
+            // The gallery is shared by the session: it starts fresh.
+            crate::ai_gallery::reset();
+            app.ai_image.results = vec![gallery_picture(10), gallery_picture(90)];
+            // The words the pictures were made with.
+            app.ai_image.prompt = "a fox in the snow".into();
+            let shapes_before = app.doc().all_layers().map(|l| l.shapes.len()).sum::<usize>();
+            // The grid, the picture shown and the buttons are there.
+            let tree = widgets(&ctx, &mut app, 360.0, 900.0, Vec::new());
+            let has_button = |tree: &[(egui::accesskit::Role, String, egui::Rect)], label: &str| {
+                tree.iter().any(|(role, text, _)| {
+                    *role == egui::accesskit::Role::Button && text == label
+                })
+            };
+            assert!(has_button(&tree, &tr("aigen.gallery_compare")));
+            assert!(has_button(&tree, &tr("aigen.gallery_enlarge")));
+            assert!(has_button(&tree, &tr("aigen.make_again")));
+            assert!(has_button(&tree, &tr("aigen.discard")));
+            // Comparing: the picture beside the one shown is the other
+            // one, and no request goes out.
+            assert!(click_label(
+                &ctx,
+                &mut app,
+                360.0,
+                900.0,
+                &tr("aigen.gallery_compare")
+            ));
+            assert_eq!(crate::ai_gallery::gallery(|g| g.compare), Some(1));
+            assert!(app.ai_image.sent.is_empty());
+            // Enlarging: the window opens.
+            assert!(click_label(
+                &ctx,
+                &mut app,
+                360.0,
+                900.0,
+                &tr("aigen.gallery_enlarge")
+            ));
+            assert!(crate::ai_gallery::gallery(|g| g.enlarged));
+            let cached = || ctx.data(|d| d.get_temp::<PreviewSlot>(preview_key()).flatten().is_some());
+            assert!(cached());
+            // Dismiss the floating preview before clicking the panel underneath.
+            assert!(click_label(&ctx, &mut app, 360.0, 900.0, "Close window"));
+            assert!(!crate::ai_gallery::gallery(|g| g.enlarged));
+            assert!(!cached());
+            // Making the picture again: the panel takes the settings of
+            // the pictures, and nothing is sent and nothing is billed
+            // until the user presses Generate.
+            app.ai_image.prompt = "changed".into();
+            assert!(click_label(
+                &ctx,
+                &mut app,
+                360.0,
+                900.0,
+                &tr("aigen.make_again")
+            ));
+            assert!(app.ai_image.sent.is_empty());
+            assert!(!app.ai_image.busy());
+            // The panel holds the words the pictures were made with.
+            assert_eq!(app.ai_image.prompt, "a fox in the snow");
+            // Throwing a picture away: it leaves the list, the drawing
+            // is untouched and no undo step is made.
+            let undo_before = app.doc().all_layers().map(|l| l.shapes.len()).sum::<usize>();
+            assert!(click_label(
+                &ctx,
+                &mut app,
+                360.0,
+                900.0,
+                &tr("aigen.discard")
+            ));
+            assert_eq!(app.ai_image.results.len(), 1);
+            assert_eq!(app.doc().all_layers().map(|l| l.shapes.len()).sum::<usize>(), undo_before);
+            assert_eq!(shapes_before, app.doc().all_layers().map(|l| l.shapes.len()).sum::<usize>());
+        });
+    }
+
+    /// #179: the gallery fits a narrow panel, in every language, with
+    /// pictures to show, compare and enlarge.
+    #[test]
+    fn the_gallery_fits_narrow_panels() {
+        crate::i18n::with_thread_language("en", || {
+            let ctx = crate::theme::ui_context();
+            let mut app = ready_app();
+            crate::ai_gallery::reset();
+            app.ai_image.results = vec![gallery_picture(10), gallery_picture(90)];
+            let mut wrong: Vec<String> = Vec::new();
+            for w in [240.0, 320.0, 400.0] {
+                for h in [900.0, 400.0] {
                     let mut over = (0.0f32, 0.0f32, String::new());
                     for _ in 0..3 {
                         over = overflow(&ctx, &mut app, w, h);

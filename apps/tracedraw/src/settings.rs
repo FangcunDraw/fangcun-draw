@@ -316,6 +316,43 @@ impl ContextMenuPreferences {
 /// (#4340).
 pub const SPLASH_MAX_SECONDS: f32 = 10.0;
 
+/// Ignore a malformed width without losing unrelated preferences or other tabs.
+fn read_panel_widths<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, u16>, D::Error> {
+    use crate::app::DockerTab;
+    let mut widths = BTreeMap::new();
+    if let serde_json::Value::Object(values) = serde_json::Value::deserialize(deserializer)? {
+        let tabs = DockerTab::ALL
+            .into_iter()
+            .chain(DockerTab::PIXEL)
+            .chain([DockerTab::Assistant, DockerTab::External]);
+        for key in tabs.map(DockerTab::key).chain(["toolbox"]) {
+            if let Some(width) = values.get(key).and_then(serde_json::Value::as_u64) {
+                if (1..=crate::panel_width::MAX_PANEL_WIDTH as u64).contains(&width) {
+                    widths.insert(key.to_owned(), width as u16);
+                }
+            }
+        }
+    }
+    Ok(widths)
+}
+
+#[test]
+fn panel_widths_keep_other_settings_and_skip_bad_entries() {
+    let settings: Settings = serde_json::from_str(
+        r#"{"language":"zh-TW","panel_widths":{"toolbox":98,"docker.undo":-1,
+            "docker.color":79000,"docker.objects":"bad","unknown":90}}"#,
+    ).unwrap();
+    assert_eq!(settings.language, "zh-TW");
+    assert_eq!(settings.panel_widths, BTreeMap::from([("toolbox".into(), 98)]));
+    let settings: Settings = serde_json::from_str(
+        r#"{"language":"fr","panel_widths":false}"#,
+    ).unwrap();
+    assert_eq!(settings.language, "fr");
+    assert!(settings.panel_widths.is_empty());
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -340,6 +377,16 @@ pub struct Settings {
     /// kept on this computer only. Built-in presets are not stored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assistant_presets: Vec<crate::assistant::presets::Preset>,
+    /// Local image prompts. Never include these in assistant commands.
+    #[serde(
+        default,
+        with = "crate::preset_manager::images",
+        skip_serializing_if = "crate::preset_manager::PresetManager::is_empty"
+    )]
+    pub(crate) image_prompt_presets: crate::preset_manager::PresetManager,
+    /// Local assistant session summaries, with no prompts or document data.
+    #[serde(default, skip_serializing_if = "crate::assistant::sessions::Store::is_default")]
+    pub(crate) assistant_sessions: crate::assistant::sessions::Store,
     pub recent_files: Vec<PathBuf>,
     /// Options > General: how many documents the recent list keeps, 1 to
     /// `RECENT_DOCUMENTS_MAX` (#4608); the Welcome Screen shows them all,
@@ -376,6 +423,10 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_box_size: Option<[f32; 2]>,
     pub show_welcome_on_start: bool,
+    /// Only a new installation offers the tour automatically. Older
+    /// settings and completed tours leave it available from Help.
+    #[serde(default)]
+    pub onboarding_pending: bool,
     /// Help > Mark New Features, kept across starts and updates (#4325).
     pub mark_new_features: bool,
     /// Help > Mark TraceDraw-Only Features (#4680).
@@ -1116,6 +1167,9 @@ pub struct Settings {
     /// Appearance: the high contrast theme while the desktop has one on.
     #[serde(default = "default_true")]
     pub follow_high_contrast: bool,
+    /// Keep panel switches, disclosures and tree nodes instantaneous.
+    #[serde(default)]
+    pub reduce_panel_motion: bool,
     /// Options > Tools > Pick: a marquee also takes the objects it only
     /// touches (off by default; Alt does it either way round).
     #[serde(default)]
@@ -1583,6 +1637,9 @@ pub struct Settings {
     /// Dockers' own choices.
     #[serde(default)]
     pub panels: PanelPrefs,
+    /// Widths explicitly chosen for the toolbox and individual docker tabs.
+    #[serde(default, deserialize_with = "read_panel_widths", skip_serializing_if = "BTreeMap::is_empty")]
+    pub panel_widths: BTreeMap<String, u16>,
     /// The Time Tracker's toolbar and idle time.
     #[serde(default)]
     pub time_tracker: TimeTrackerPrefs,
@@ -3464,6 +3521,8 @@ impl Default for ViewPrefs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelPrefs {
+    /// Customization > Appearance. Applies to the panel body only.
+    pub density: crate::panel_density::Density,
     /// The Color docker's slider model (`Color::convert_to` names) and
     /// its viewer, sliders and palette views.
     pub color_model: String,
@@ -3497,6 +3556,7 @@ pub struct PanelPrefs {
 impl Default for PanelPrefs {
     fn default() -> Self {
         PanelPrefs {
+            density: Default::default(),
             color_model: "CMYK".into(),
             color_views: [true, true, false],
             color_lock: false,
@@ -3755,6 +3815,8 @@ impl Default for Settings {
             interface_terms: Vec::new(),
             saved_palettes: Vec::new(),
             assistant_presets: Vec::new(),
+            image_prompt_presets: Default::default(),
+            assistant_sessions: Default::default(),
             recent_files: Vec::new(),
             recent_documents: default_recent_documents(),
             recent_as_tiles: false,
@@ -3767,6 +3829,7 @@ impl Default for Settings {
             search_field: true,
             search_box_size: None,
             show_welcome_on_start: true,
+            onboarding_pending: false,
             mark_new_features: false,
             mark_own_features: false,
             last_run_version: String::new(),
@@ -3885,6 +3948,7 @@ impl Default for Settings {
             comment_author: String::new(),
             follow_text_size: true,
             follow_high_contrast: true,
+            reduce_panel_motion: false,
             marquee_touching: false,
             marquee_by_direction: false,
             shaping_frees_pictures: false,
@@ -3982,6 +4046,7 @@ impl Default for Settings {
             tools: ToolPrefs::default(),
             view: ViewPrefs::default(),
             panels: PanelPrefs::default(),
+            panel_widths: BTreeMap::new(),
             autocorrect: crate::autocorrect::AutocorrectPrefs::default(),
             spelling: SpellingPrefs::default(),
             thesaurus_file: None,
@@ -4241,6 +4306,8 @@ impl Settings {
         Settings {
             saved_palettes: self.saved_palettes.clone(),
             assistant_presets: self.assistant_presets.clone(),
+            image_prompt_presets: self.image_prompt_presets.clone(),
+            assistant_sessions: self.assistant_sessions.clone(),
             recent_files: self.recent_files.clone(),
             last_dir: self.last_dir.clone(),
             pattern_folder: self.pattern_folder.clone(),
@@ -4533,6 +4600,7 @@ impl Settings {
     /// as it was for them and for the tests.
     pub fn first_run() -> Settings {
         let mut settings = Settings {
+            onboarding_pending: true,
             theme: crate::theme::Theme::Dark.id().to_string(),
             colored_icons: true,
             // A first start shows the AI Generate panel in front, with
@@ -4562,6 +4630,11 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        self.try_save();
+    }
+
+    /// Callers that can restore the last state may check the write result.
+    pub(crate) fn try_save(&self) -> bool {
         #[cfg(target_arch = "wasm32")]
         {
             if let Ok(s) = serde_json::to_string(self) {
@@ -4569,13 +4642,15 @@ impl Settings {
                 // effect in this tab (#1414).
                 if let Err(full) = crate::web::storage_set(WEB_KEY, &s) {
                     crate::storage_full::report(crate::storage_full::Kept::Settings, full);
+                    return false;
                 }
+                return true;
             }
-            return;
+            return false;
         }
         #[allow(unreachable_code)]
         let Some(p) = Self::path() else {
-            return;
+            return cfg!(test);
         };
         match serde_json::to_string_pretty(self) {
             Ok(s) => {
@@ -4584,16 +4659,21 @@ impl Settings {
                 // imported workspace) must not reach the tests that start
                 // after it, so they never write the file.
                 if cfg!(test) {
-                    return;
+                    return true;
                 }
                 if let Some(dir) = p.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
                 if let Err(e) = std::fs::write(&p, s) {
                     log::warn!("could not save settings: {e}");
+                    return false;
                 }
+                true
             }
-            Err(e) => log::warn!("could not serialise settings: {e}"),
+            Err(e) => {
+                log::warn!("could not serialise settings: {e}");
+                false
+            }
         }
     }
 
@@ -4997,6 +5077,7 @@ mod tests {
             high_contrast: Some(ContrastColors::BLACK),
             text_scale_known: true,
             contrast_known: true,
+            reduce_motion: false,
             dark: false,
         };
         assert!((effective_ui_size_with(&s, big) - 1.5).abs() < 1e-6);

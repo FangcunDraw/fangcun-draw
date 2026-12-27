@@ -823,9 +823,17 @@ pub fn plugin_info(src: &str) -> Result<Plugin, String> {
     }
     let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let field = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
+    // Script plugins have display names, including spaces and Unicode.
+    // Do not accept a path or a control character as a settings key.
     let name = field("name");
     if name.is_empty() {
         return Err("TraceDrawPlugin has no name".into());
+    }
+    if matches!(name.as_str(), "." | "..")
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+    {
+        return Err(crate::i18n::tr("dialog.bad_name").to_string());
     }
     let labels = |key: &str| -> Vec<String> {
         v[key]

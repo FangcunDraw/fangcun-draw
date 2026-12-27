@@ -11,6 +11,7 @@ use crate::i18n::{tr, trf};
 use crate::scripting::{self, Plugin};
 
 mod catalog;
+mod installed;
 
 /// What Tools > Plugins > New Plugin puts in the Scripts panel.
 pub const TEMPLATE: &str = r#"// A plugin adds its commands to Tools > Plugins.
@@ -128,14 +129,46 @@ impl App {
         self.settings.save();
     }
 
-    pub fn set_plugin_enabled(&mut self, name: &str, on: bool) {
+    pub fn set_plugin_enabled(&mut self, name: &str, on: bool) -> bool {
+        match self.update_plugin_enabled(name, on, crate::settings::Settings::try_save) {
+            Ok(()) => true,
+            Err(key) => {
+                self.status = tr(key);
+                false
+            }
+        }
+    }
+
+    fn update_plugin_enabled(
+        &mut self,
+        name: &str,
+        on: bool,
+        save: impl FnOnce(&crate::settings::Settings) -> bool,
+    ) -> Result<(), &'static str> {
+        // Names are the keys used by the menu. Never toggle a different
+        // plugin if the settings changed while the manager was open.
+        let mut matches = self.settings.plugins.iter_mut().filter(|p| p.name == name);
+        let p = matches.next().ok_or("plugin.manager_invalid")?;
+        if matches.next().is_some()
+            || (on && (name.is_empty()
+                || (p.commands.is_empty() && p.layer_commands.is_empty() && p.canvas_tools.is_empty())))
+        {
+            return Err("plugin.manager_invalid");
+        }
+        if p.enabled == on {
+            return Ok(());
+        }
+        p.enabled = on;
+        if !save(&self.settings) {
+            if let Some(p) = self.settings.plugins.iter_mut().find(|p| p.name == name) {
+                p.enabled = !on;
+            }
+            return Err("plugin.manager_save_failed");
+        }
         if !on {
             self.stop_canvas_tool_for(name);
         }
-        if let Some(p) = self.settings.plugins.iter_mut().find(|p| p.name == name) {
-            p.enabled = on;
-            self.settings.save();
-        }
+        Ok(())
     }
 
     fn stop_canvas_tool_for(&mut self, name: &str) {
@@ -369,7 +402,7 @@ pub fn menu_items(app: &mut App, ui: &mut egui::Ui) {
         .settings
         .plugins
         .iter()
-        .filter(|p| p.enabled && !p.commands.is_empty())
+        .filter(|p| p.enabled && (!p.commands.is_empty() || !p.canvas_tools.is_empty()))
         .cloned()
         .collect();
     for p in &plugins {
@@ -416,15 +449,14 @@ pub fn menu_items(app: &mut App, ui: &mut egui::Ui) {
 /// Plugin and New Plugin below.
 pub fn manager(app: &mut App, ctx: &egui::Context, close: &mut bool) {
     use crate::ui::tips::RichTip as _;
-    let mut toggle: Option<(String, bool)> = None;
-    let mut reload = None;
-    let mut edit: Option<String> = None;
-    let mut remove: Option<String> = None;
+    let mut action = None;
     let mut install = false;
     let mut new = false;
+    let mut example = None;
     crate::ui::dialogs::window(ctx, tr("dialog.plugins")).show(ctx, |ui| {
-        ui.set_width((ctx.content_rect().width() - 72.0).clamp(242.0, 440.0));
-        if catalog::show(ui) {
+        let (browsing, requested) = catalog::show(ui, &app.settings.plugins);
+        example = requested;
+        if browsing {
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
@@ -442,69 +474,9 @@ pub fn manager(app: &mut App, ctx: &egui::Context, close: &mut bool) {
             egui::RichText::new(tr("dialog.plugins_hint")).color(crate::theme::Tokens::text_dim()),
         );
         ui.add_space(6.0);
-        if app.settings.plugins.is_empty() {
-            ui.label(tr("dialog.plugins_none"));
-        }
-        egui::ScrollArea::vertical()
-            .max_height(320.0)
-            .show(ui, |ui| {
-                for p in &app.settings.plugins {
-                    ui.group(|ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            let mut on = p.enabled;
-                            let title = if p.version.is_empty() {
-                                p.name.clone()
-                            } else {
-                                format!("{} {}", p.name, p.version)
-                            };
-                            if ui
-                                .checkbox(&mut on, egui::RichText::new(title).strong())
-                                .rich_tip(crate::ui::tips::keyed("dialog.plugins_on"))
-                                .changed()
-                            {
-                                toggle = Some((p.name.clone(), on));
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .small_button(tr("docker.remove"))
-                                        .rich_tip(crate::ui::tips::keyed("dialog.plugins_remove"))
-                                        .clicked()
-                                    {
-                                        remove = Some(p.name.clone());
-                                    }
-                                    if let Some(path) = &p.source_path {
-                                        if ui.small_button("Reload from file").clicked() {
-                                            reload = Some((p.name.clone(), path.clone()));
-                                        }
-                                    }
-                                    if ui
-                                        .small_button(tr("docker.edit"))
-                                        .rich_tip(crate::ui::tips::keyed("dialog.plugins_edit"))
-                                        .clicked()
-                                    {
-                                        edit = Some(p.source.clone());
-                                    }
-                                },
-                            );
-                        });
-                        if !p.description.is_empty() {
-                            ui.label(&p.description);
-                        }
-                        ui.label(
-                            egui::RichText::new(trf(
-                                "dialog.plugins_commands",
-                                &[("list", &p.commands.iter().chain(&p.layer_commands).cloned().collect::<Vec<_>>().join(", "))],
-                            ))
-                            .color(crate::theme::Tokens::text_dim()),
-                        );
-                    });
-                }
-            });
+        action = installed::show(ui, &app.settings.plugins);
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             install = ui
                 .ibutton("menu.tools.plugin_install")
                 .rich_tip(crate::ui::tips::keyed("menu.tools.plugin_install"))
@@ -513,32 +485,22 @@ pub fn manager(app: &mut App, ctx: &egui::Context, close: &mut bool) {
                 .ibutton("menu.tools.plugin_new")
                 .rich_tip(crate::ui::tips::keyed("menu.tools.plugin_new"))
                 .clicked();
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .button(tr("dialog.close"))
-                    .rich_tip(crate::ui::tips::keyed("dialog.close"))
-                    .clicked()
-                {
-                    *close = true;
-                }
-            });
+            if ui
+                .ibutton("dialog.close")
+                .rich_tip(crate::ui::tips::keyed("dialog.close"))
+                .clicked()
+            {
+                *close = true;
+            }
         });
     });
-    if let Some((name, on)) = toggle {
-        app.set_plugin_enabled(&name, on);
-    }
-    if let Some(name) = remove {
-        app.remove_plugin(&name);
-    }
-    if let Some((name, path)) = reload {
-        match crate::files::read_to_string(&path) {
-            Ok(src) => { app.install_plugin_source(&src, Some(path), Some(&name)); }
-            Err(err) => app.status = format!("{}: {err}", path.display()),
+    if let Some(example) = example {
+        if example.button(&app.settings.plugins) == crate::plugin_catalog::InstallButton::Installable {
+            app.install_plugin_source(example.source, None, Some(example.name));
         }
     }
-    if let Some(src) = edit {
-        app.edit_plugin(&src);
-        *close = true;
+    if let Some(action) = action {
+        action.apply(app, ctx, close);
     }
     if new {
         app.edit_plugin(TEMPLATE);
@@ -582,6 +544,20 @@ mod tests {
             app.set_plugin_enabled(name, true);
             assert!(installed(&app));
         }
+    }
+
+    #[test]
+    fn invalid_plugin_names_do_not_change_the_installed_list() {
+        let mut app = App::headless();
+        assert!(app.install_plugin(TEMPLATE));
+        for name in ["a/b", r"a\\b", ".", "..", r"a\nb"] {
+            let src = TEMPLATE.replace("My Plugin", name);
+            assert!(!app.install_plugin(&src), "{name}");
+        }
+        assert_eq!(app.settings.plugins.len(), 1);
+        assert_eq!(app.settings.plugins[0].name, "My Plugin");
+        assert!(app.settings.plugins[0].enabled);
+        assert!(app.install_plugin(&TEMPLATE.replace("My Plugin", "排版 工具")));
     }
 
     #[test]

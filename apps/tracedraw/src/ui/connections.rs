@@ -10,15 +10,20 @@ use crate::assistant::capability_check::{Capability as CheckCapability, Outcome}
 use crate::assistant::provider::{ConfigError, ProviderProtocol};
 use crate::assistant::scale_recommendation::{recommend, Reason};
 use crate::connections::{key_ref_supported, Channel, Connection};
+use crate::connection_overview::PanelArea;
+use connection_status::Jump;
+
+#[path = "connection_status.rs"]
+mod connection_status;
 use crate::i18n::{tr, trf};
 use crate::theme::Tokens;
+use crate::ui::panel_components::{BannerVariant, HintBanner, PillStatus, SectionCard, StatusPill};
 use egui::{Color32, Id, Ui};
 
 const OK: Color32 = Color32::from_rgb(0x2E, 0x7D, 0x32);
 const ERROR: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
 const SESSION_KEYS: &str = "connections_session_keys";
-/// Corner radius of the connection cards, pixels.
-const CARD_RADIUS: f32 = 9.0;
+const CARD_RADIUS: f32 = 6.0;
 
 /// The accent for headings and icons: the link colour, which stays
 /// readable on dark panels.
@@ -62,15 +67,9 @@ fn card_shadow() -> egui::epaint::Shadow {
     }
 }
 
-/// The rounded card of the connection manager: panel fill, 1 px border,
-/// 9 px corners and 12 px padding.
+/// Keep the manager's optional shadow outside the shared card.
 fn card() -> egui::Frame {
-    egui::Frame::new()
-        .fill(Tokens::panel())
-        .stroke(egui::Stroke::new(1.0, Tokens::border()))
-        .corner_radius(CARD_RADIUS)
-        .inner_margin(egui::Margin::same(12))
-        .shadow(card_shadow())
+    SectionCard::frame().shadow(card_shadow())
 }
 
 /// A smaller tile nested in a card: form groups, capability rows and
@@ -85,31 +84,20 @@ fn tile() -> egui::Frame {
 
 /// A short status capsule: tinted fill, tinted line and bold text.
 fn pill(ui: &mut Ui, text: &str, ink: Color32) {
-    egui::Frame::new()
-        .fill(wash(ink, 28))
-        .stroke(egui::Stroke::new(1.0, wash(ink, 96)))
-        .corner_radius(10.0)
-        .inner_margin(egui::Margin::symmetric(7, 2))
-        .show(ui, |ui| {
-            // Kept on one line; a pill is only placed where it fits whole.
-            ui.add(
-                egui::Label::new(egui::RichText::new(text).size(11.0).strong().color(ink))
-                    .extend(),
-            );
-        });
+    let status = if ink == error_ink() {
+        PillStatus::Error
+    } else if ink == Tokens::text_dim() {
+        PillStatus::Off
+    } else {
+        PillStatus::Ok
+    };
+    StatusPill::show(ui, status, text, ink, false);
 }
 
-/// A full-width rounded hint bar for longer messages and failure reasons.
+/// Show the service's full diagnostic even when it wraps to several lines.
 fn notice(ui: &mut Ui, text: &str, ink: Color32) {
-    egui::Frame::new()
-        .fill(wash(ink, 20))
-        .stroke(egui::Stroke::new(1.0, wash(ink, 64)))
-        .corner_radius(6.0)
-        .inner_margin(egui::Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(text).size(11.0).color(ink));
-        });
+    let variant = if ink == error_ink() { BannerVariant::Error } else { BannerVariant::Info };
+    HintBanner::plain(ui, variant, ink, text);
 }
 
 fn status_dot(ui: &mut Ui, ink: Color32) {
@@ -118,15 +106,7 @@ fn status_dot(ui: &mut Ui, ink: Color32) {
 }
 
 fn paint_chevron(painter: &egui::Painter, rect: egui::Rect, openness: f32, color: Color32) {
-    let c = rect.center();
-    let stroke = egui::Stroke::new(1.8, color);
-    if openness > 0.5 {
-        painter.line_segment([c + egui::vec2(-4.0, -2.0), c + egui::vec2(0.0, 2.5)], stroke);
-        painter.line_segment([c + egui::vec2(0.0, 2.5), c + egui::vec2(4.0, -2.0)], stroke);
-    } else {
-        painter.line_segment([c + egui::vec2(-2.0, -4.0), c + egui::vec2(2.5, 0.0)], stroke);
-        painter.line_segment([c + egui::vec2(2.5, 0.0), c + egui::vec2(-2.0, 4.0)], stroke);
-    }
+    SectionCard::paint_chevron(painter, rect, openness > 0.5, color);
 }
 
 /// Two linked rings on a tinted square: the icon of the whole manager.
@@ -206,7 +186,7 @@ fn collapsible_card(
     title_key: &str,
     badge: Option<(String, Color32)>,
     default_open: bool,
-    add_body: impl FnOnce(&mut Ui),
+    add_body: impl FnOnce(&mut Ui, bool),
 ) {
     let id = ui.make_persistent_id(salt);
     let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -216,31 +196,38 @@ fn collapsible_card(
     );
     let openness = state.openness(ui.ctx());
     let with_badge = badge.is_some();
-    let response = card()
+    let header = badge.as_ref().filter(|_| title_key == "conn.title").and_then(|badge| {
+        super::panel_header::connections(ui, id, state.is_open(), badge)
+    });
+    let draw_card = || card()
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
+                SectionCard::title_bar(ui);
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
                 paint_chevron(ui.painter(), rect, openness, accent_ink());
-                if with_badge {
+                if with_badge && ui.available_width() >= 180.0 {
                     section_icon(ui);
                 }
-                ui.label(
-                    egui::RichText::new(tr(title_key))
-                        .size(if with_badge { 14.0 } else { 13.0 })
-                        .strong()
-                        .color(Tokens::text()),
-                );
+                let font = if with_badge { 14.0 } else { 13.0 };
+                let reserve = badge.as_ref().map_or(0., |(text, ink)| {
+                    ui.painter().layout_no_wrap(
+                        text.clone(), egui::FontId::proportional(11.5), *ink,
+                    ).size().x + 24.
+                });
+                let width = (ui.available_width() - reserve).max(1.);
+                ui.add_sized([width, 20.], egui::Label::new(
+                    egui::RichText::new(tr(title_key)).size(font).strong().color(Tokens::text()),
+                ).truncate());
                 if let Some((text, ink)) = badge {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        pill(ui, &text, ink);
-                    });
+                    pill(ui, &text, ink);
                 }
             });
         })
         .response
         .interact(egui::Sense::click());
+    let (response, arrow) = header.unwrap_or_else(|| (draw_card(), false));
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         ui.painter().rect_stroke(
@@ -250,10 +237,10 @@ fn collapsible_card(
             egui::StrokeKind::Inside,
         );
     }
-    if response.clicked() {
+    if arrow || response.clicked() {
         state.toggle(ui);
     }
-    let _ = state.show_body_unindented(ui, add_body);
+    let _ = state.show_body_unindented(ui, |ui| add_body(ui, openness >= 1.0));
 }
 
 /// The collapsible connection manager at the bottom of the assistant
@@ -262,7 +249,18 @@ pub fn section(app: &mut App, ui: &mut Ui) {
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(6.0);
-    let ready = overview(app, ui);
+    let (ready, jump) = overview(app, ui);
+    let id = ui.make_persistent_id("connections_section");
+    let target_id = id.with("repair");
+    if let Some(target) = jump {
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ui.ctx(), id, false,
+        );
+        state.set_open(true);
+        state.store(ui.ctx());
+        ui.data_mut(|data| data.insert_temp(target_id, target));
+        ui.ctx().request_repaint();
+    }
     ui.add_space(8.0);
     let total = Channel::ALL.len();
     let ink = if ready == total {
@@ -276,17 +274,30 @@ pub fn section(app: &mut App, ui: &mut Ui) {
         "conn.title",
         Some((format!("{ready}/{total}"), ink)),
         false,
-        |ui| body(app, ui),
+        |ui, fully_open| {
+            // Scrolling before the opening animation ends would stop short.
+            let jump = if fully_open {
+                ui.data_mut(|data| data.remove_temp::<Jump>(target_id))
+            } else {
+                None
+            };
+            body_at(app, ui, jump);
+        },
     );
+    // Edits in the expanded body must cancel a pending step before it runs.
+    connection_status::advance(app, ui);
 }
 
-fn overview(app: &mut App, ui: &mut Ui) -> usize {
+fn overview(app: &mut App, ui: &mut Ui) -> (usize, Option<Jump>) {
     let offline = !app.ai_features_on();
     let panel = &mut app.assistant_capabilities;
     let ready = Channel::ALL.map(|channel| {
         let conn = app.settings.connections.channel(channel);
         (channel, panel.sync_configuration(channel, conn, false))
     });
+    if offline {
+        panel.stop_checks();
+    }
     // Collect a manual check even after the user folds the manager.
     if panel.poll() {
         ui.ctx().request_repaint();
@@ -295,59 +306,12 @@ fn overview(app: &mut App, ui: &mut Ui) -> usize {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
-    let mut ready_count = 0;
+    let ready_count = ready.iter().filter(|(_, valid)| *valid).count();
+    let mut jump = None;
     card().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            section_icon(ui);
-            ui.label(
-                egui::RichText::new(tr("conn.overview"))
-                    .strong()
-                    .size(13.0)
-                    .color(Tokens::text()),
-            );
-            if offline {
-                ui.label(
-                    egui::RichText::new(tr("conn.overview_off"))
-                        .size(11.0)
-                        .strong()
-                        .color(error_ink()),
-                );
-            }
-        });
-        ui.add_space(6.0);
-        tile().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            for (channel, valid) in ready {
-                if valid {
-                    ready_count += 1;
-                }
-                let name = match channel {
-                    Channel::Text => "conn.overview_text",
-                    Channel::Image => "conn.cap_image",
-                };
-                let state = if valid {
-                    "conn.overview_ready"
-                } else {
-                    "conn.overview_setup"
-                };
-                let ink = if valid {
-                    ok_ink()
-                } else {
-                    Tokens::text_dim()
-                };
-                ui.horizontal_wrapped(|ui| {
-                    status_dot(ui, ink);
-                    ui.label(egui::RichText::new(tr(name)).size(12.0));
-                    ui.label(
-                        egui::RichText::new(tr(state))
-                            .size(11.0)
-                            .strong()
-                            .color(ink),
-                    );
-                });
-            }
-        });
+        jump = connection_status::show(app, ui, ready);
+        let panel = &app.assistant_capabilities;
         ui.add_space(6.0);
         ui.label(
             egui::RichText::new(tr("conn.overview_registry"))
@@ -396,11 +360,19 @@ fn overview(app: &mut App, ui: &mut Ui) -> usize {
             }
         });
     });
-    ready_count
+    (ready_count, jump)
 }
 
 /// The two connection groups; drawn on their own by the render tests.
+#[cfg(test)]
 pub(crate) fn body(app: &mut App, ui: &mut Ui) {
+    body_at(app, ui, None);
+}
+
+fn body_at(app: &mut App, ui: &mut Ui, jump: Option<Jump>) {
+    if jump == Some(Jump::Enable) {
+        ui.scroll_to_cursor(Some(egui::Align::TOP));
+    }
     ui.add_space(6.0);
     card().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -412,6 +384,14 @@ pub(crate) fn body(app: &mut App, ui: &mut Ui) {
             notice(ui, &tr("aiui.banner_off"), error_ink());
         }
         ui.add_space(6.0);
+        // Shared AI service presets are separate from these two check channels.
+        if ui
+            .add(crate::ui::btn_icons::Ib::with_text("aiui.set_up", tr("aipreset.shared")))
+            .on_hover_text(tr("aipreset.tip"))
+            .clicked()
+        {
+            crate::ui::ai_ui::open_options(app, crate::ui::dialogs::OptionsPage::AiService);
+        }
         ui.label(
             egui::RichText::new(tr("conn.hint"))
                 .color(Tokens::text_dim())
@@ -427,7 +407,7 @@ pub(crate) fn body(app: &mut App, ui: &mut Ui) {
     for (index, channel) in Channel::ALL.into_iter().enumerate() {
         ui.add_space(8.0);
         let input = if index == 0 { &mut keys.0 } else { &mut keys.1 };
-        let key_changed = group(app, ui, channel, input);
+        let key_changed = group(app, ui, channel, input, jump);
         if key_changed || previous.channel(channel) != app.settings.connections.channel(channel) {
             app.assistant_capabilities.sync_configuration(
                 channel,
@@ -439,6 +419,9 @@ pub(crate) fn body(app: &mut App, ui: &mut Ui) {
     }
     ui.add_space(8.0);
     crate::assistant::upscale_budget::panel::section(app, ui, || selected_resolution(app), |key| examples().0.get(key).map(|e| (e.input, e.version, e.scale, e.max_pixels)));
+    if jump == Some(Jump::Checks) {
+        ui.scroll_to_cursor(Some(egui::Align::TOP));
+    }
     capability_checks(app, ui, &keys);
     ui.add_space(8.0);
     collapsible_card(
@@ -447,7 +430,7 @@ pub(crate) fn body(app: &mut App, ui: &mut Ui) {
         "dialog.preview",
         None,
         true,
-        |ui| capability_preview(app, ui),
+        |ui, _| capability_preview(app, ui),
     );
     ui.data_mut(|d| d.insert_temp(Id::new(SESSION_KEYS), keys));
     if previous != app.settings.connections {
@@ -586,7 +569,7 @@ fn capability_preview(app: &App, ui: &mut Ui) {
         ui.add_space(6.0);
         tile().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new(entry.service)
                         .strong()
@@ -669,8 +652,23 @@ fn protocol_key(protocol: ProviderProtocol) -> &'static str {
     }
 }
 
-fn group(app: &mut App, ui: &mut Ui, channel: Channel, key_input: &mut String) -> bool {
+#[path = "connection_secret.rs"]
+mod secret_input;
+
+fn group(
+    app: &mut App,
+    ui: &mut Ui,
+    channel: Channel,
+    key_input: &mut String,
+    jump: Option<Jump>,
+) -> bool {
+    let seek = |ui: &mut Ui, area| {
+        if jump == Some(Jump::Field(channel, area)) {
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+        }
+    };
     let mut key_changed = false;
+    let mut bookmark_action: Option<BookmarkAction> = None;
     let conn = app.settings.connections.channel_mut(channel);
     let supported = key_ref_supported(&conn.key_ref);
     let (badge_key, badge_ink) = if !supported {
@@ -708,9 +706,11 @@ fn group(app: &mut App, ui: &mut Ui, channel: Channel, key_input: &mut String) -
                 ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(8);
                 ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(8);
                 ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(8);
+                seek(ui, PanelArea::Provider);
                 field(ui, "conn.name", |ui| {
                     ui.add(egui::TextEdit::singleline(&mut conn.name).desired_width(f32::INFINITY));
                 });
+                seek(ui, PanelArea::Url);
                 field(ui, "conn.base_url", |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut conn.base_url)
@@ -743,12 +743,15 @@ fn group(app: &mut App, ui: &mut Ui, channel: Channel, key_input: &mut String) -
             });
         });
         ui.add_space(6.0);
+        bookmark_tile(ui, channel, conn, &mut bookmark_action);
+        ui.add_space(6.0);
         tile().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.scope(|ui| {
                 ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(8);
                 ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(8);
                 ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(8);
+                seek(ui, PanelArea::Model);
                 field(ui, "conn.model", |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut conn.model)
@@ -756,6 +759,7 @@ fn group(app: &mut App, ui: &mut Ui, channel: Channel, key_input: &mut String) -
                             .desired_width(f32::INFINITY),
                     );
                 });
+                seek(ui, PanelArea::Key);
                 field(ui, "conn.key_ref", |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut conn.key_ref)
@@ -763,17 +767,7 @@ fn group(app: &mut App, ui: &mut Ui, channel: Channel, key_input: &mut String) -
                             .desired_width(f32::INFINITY),
                     );
                 });
-                // The key itself: session memory only, masked, never saved.
-                field(ui, "conn.key_session", |ui| {
-                    key_changed = ui
-                        .add(
-                            egui::TextEdit::singleline(key_input)
-                                .password(true)
-                                .hint_text(tr("conn.key_session_hint"))
-                                .desired_width(f32::INFINITY),
-                        )
-                        .changed();
-                });
+                key_changed = secret_input::show(ui, channel, key_input);
                 key_status(ui, conn, key_input);
             });
         });
@@ -786,7 +780,142 @@ fn group(app: &mut App, ui: &mut Ui, channel: Channel, key_input: &mut String) -
             Err(e) => notice(ui, &tr(error_key(e)), error_ink()),
         }
     });
+    // Bookmark actions run after the field borrow ends; the caller then
+    // notices the changed connection and re-syncs like any provider edit.
+    if let Some(action) = bookmark_action {
+        let conn = app.settings.connections.channel_mut(channel);
+        let changed = match action {
+            BookmarkAction::Save => conn.save_bookmark(),
+            BookmarkAction::Apply(index) => conn.apply_bookmark(index),
+            BookmarkAction::Rename(index, name) => conn.rename_bookmark(index, &name),
+            BookmarkAction::Delete(index) => conn.delete_bookmark(index),
+        };
+        if changed {
+            ui.ctx().request_repaint();
+        }
+    }
     key_changed
+}
+
+/// What the bookmark block asked the connection to do; applied after
+/// the field borrow ends so `settings.connections` is free again.
+#[derive(Debug, Clone)]
+enum BookmarkAction {
+    Save,
+    Apply(usize),
+    Rename(usize, String),
+    Delete(usize),
+}
+
+/// A small square icon button for the row-end rename and delete.
+fn small_icon(ui: &mut Ui, glyph: &str) -> egui::Response {
+    ui.add_sized(
+        [18.0, 18.0],
+        egui::Button::new(egui::RichText::new(glyph).size(10.0)),
+    )
+}
+
+/// E139: the endpoint bookmark block between the address and the model
+/// fields: save the current endpoint as a bookmark, list the saved
+/// ones (name plus truncated address), click one to switch the
+/// endpoint, and rename or delete at the row end. Only names and
+/// addresses are shown and stored, never a key.
+fn bookmark_tile(
+    ui: &mut Ui,
+    channel: Channel,
+    conn: &Connection,
+    action: &mut Option<BookmarkAction>,
+) {
+    let edit_id = ui.make_persistent_id(("conn_bookmark_edit", channel));
+    let mut edit: Option<(usize, String, bool)> = ui.data(|d| d.get_temp(edit_id));
+    tile().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if ui
+            .add(crate::ui::btn_icons::Ib::with_text(
+                "aiui.set_up",
+                tr("conn.bookmark_save"),
+            ))
+            .clicked()
+        {
+            *action = Some(BookmarkAction::Save);
+        }
+        if conn.bookmarks.is_empty() {
+            ui.label(
+                egui::RichText::new(tr("conn.bookmark_empty"))
+                    .size(11.0)
+                    .color(Tokens::text_dim()),
+            );
+        }
+        for index in 0..conn.bookmarks.len() {
+            let Some(bookmark) = conn.bookmarks.get(index) else {
+                continue;
+            };
+            ui.add_space(4.0);
+            let editing = edit.as_ref().is_some_and(|(row, _, _)| *row == index);
+            if editing {
+                let (_, buffer, request_focus) = edit.as_mut().unwrap();
+                let response =
+                    ui.add(egui::TextEdit::singleline(buffer).desired_width(f32::INFINITY));
+                if *request_focus {
+                    response.request_focus();
+                    *request_focus = false;
+                }
+                if response.lost_focus() {
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        edit = None;
+                    } else {
+                        *action = Some(BookmarkAction::Rename(index, buffer.trim().to_string()));
+                        edit = None;
+                    }
+                }
+                continue;
+            }
+            ui.horizontal(|ui| {
+                // Two 18 px row-end buttons plus spacing stay inside the
+                // 240 px panel; the name truncates instead of wrapping.
+                let width = (ui.available_width() - 44.0).max(40.0);
+                let active = conn.base_url.trim() == bookmark.url;
+                let mut label = egui::RichText::new(&bookmark.name).size(11.5);
+                if active {
+                    label = label.strong().color(ok_ink());
+                }
+                if ui
+                    .add_sized([width, 18.0], egui::Button::new(label).truncate())
+                    .on_hover_text(&bookmark.url)
+                    .clicked()
+                {
+                    *action = Some(BookmarkAction::Apply(index));
+                }
+                if small_icon(ui, "✎")
+                    .on_hover_text(tr("conn.bookmark_rename"))
+                    .clicked()
+                {
+                    edit = Some((index, bookmark.name.clone(), true));
+                }
+                if small_icon(ui, "✕")
+                    .on_hover_text(tr("conn.bookmark_delete"))
+                    .clicked()
+                {
+                    *action = Some(BookmarkAction::Delete(index));
+                }
+            });
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&bookmark.url)
+                        .size(10.5)
+                        .color(Tokens::text_dim()),
+                )
+                .truncate(),
+            );
+        }
+    });
+    ui.data_mut(|d| {
+        if let Some(value) = edit {
+            d.insert_temp(edit_id, value);
+        } else {
+            d.remove::<(usize, String, bool)>(edit_id);
+        }
+    });
 }
 
 fn field(ui: &mut Ui, label_key: &str, add: impl FnOnce(&mut Ui)) {
@@ -818,130 +947,16 @@ fn key_status(ui: &mut Ui, conn: &Connection, key_input: &str) {
     notice(ui, &text, ink);
 }
 
-/// R02: one row per capability, each with its own state and its own
-/// check button. A capability that fails is closed alone; the others
-/// keep their state. The check runs off the interface thread, so the
-/// panel stays usable while a service is slow.
+#[path = "connection_rows.rs"]
+mod connection_rows;
+
 fn capability_checks(app: &mut App, ui: &mut Ui, keys: &(String, String)) {
-    let mut panel = std::mem::take(&mut app.assistant_capabilities);
-    ui.add_space(8.0);
-    card().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(tr("conn.cap_title"))
-                    .strong()
-                    .size(13.0)
-                    .color(accent_ink()),
-            );
-            let passed = CheckCapability::ALL
-                .iter()
-                .filter(|capability| panel.outcome(**capability).available())
-                .count();
-            let ink = if passed == CheckCapability::ALL.len() {
-                ok_ink()
-            } else {
-                Tokens::text_dim()
-            };
-            pill(
-                ui,
-                &format!("{passed}/{}", CheckCapability::ALL.len()),
-                ink,
-            );
-        });
-        ui.label(
-            egui::RichText::new(tr("conn.cap_hint"))
-                .color(Tokens::text_dim())
-                .size(11.0),
-        );
-        ui.label(
-            egui::RichText::new(tr("conn.cap_note"))
-                .color(Tokens::text_dim())
-                .size(11.0),
-        );
-        ui.add_space(6.0);
-        let can_start = app.ai_features_on() && !panel.busy();
-        let mut start: Option<CheckCapability> = None;
-        for (index, capability) in CheckCapability::ALL.into_iter().enumerate() {
-            if index > 0 {
-                ui.add_space(5.0);
-            }
-            let outcome = panel.outcome(capability).clone();
-            let running = panel.running() == Some(capability);
-            let (state_key, ink) = if running {
-                ("conn.cap_checking", accent_ink())
-            } else {
-                let ink = match &outcome {
-                    Outcome::Passed { .. } => ok_ink(),
-                    Outcome::Failed(_) | Outcome::Unsupported(_) => error_ink(),
-                    Outcome::Unchecked => Tokens::text_dim(),
-                };
-                (outcome.key(), ink)
-            };
-            let declared = capability_declared(app, capability);
-            let button_key = if outcome.unchecked() {
-                "conn.cap_run"
-            } else {
-                "conn.cap_again"
-            };
-            let mut pressed = false;
-            tile().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.scope(|ui| {
-                    ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(10);
-                    ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(10);
-                    ui.label(
-                        egui::RichText::new(tr(capability.key()))
-                            .strong()
-                            .size(12.0)
-                            .color(Tokens::text()),
-                    );
-                    ui.horizontal(|ui| {
-                        pill(ui, &tr(state_key), ink);
-                        // A capability the connection does not declare needs no
-                        // request: the row stays, with the reason instead of a button.
-                        if declared {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                pressed = ui
-                                    .add_enabled(
-                                        can_start,
-                                        crate::ui::btn_icons::Ib::with_text(
-                                            button_key,
-                                            tr(button_key),
-                                        )
-                                        .small(),
-                                    )
-                                    .clicked();
-                            });
-                        }
-                    });
-                });
-                let mut shown: Option<&'static str> = None;
-                if !declared {
-                    notice(
-                        ui,
-                        &tr("conn.cap_unsupported_not_declared"),
-                        Tokens::text_dim(),
-                    );
-                    shown = Some("conn.cap_unsupported_not_declared");
-                }
-                if let Some(key) = capability_reason(&outcome, running) {
-                    if Some(key) != shown {
-                        notice(ui, &tr(key), error_ink());
-                    }
-                }
-            });
-            if can_start && pressed && start.is_none() {
-                start = Some(capability);
-            }
-        }
-        if let Some(capability) = start {
-            let conn = connection_for(app, capability);
-            panel.start(capability, &conn, session_key_for(capability, keys));
-            ui.ctx().request_repaint();
-        }
-    });
-    app.assistant_capabilities = panel;
+    if let Some(capability) = connection_rows::show(app, ui) {
+        let conn = connection_for(app, capability);
+        app.assistant_capabilities
+            .start(capability, &conn, session_key_for(capability, keys));
+        ui.ctx().request_repaint();
+    }
 }
 
 /// The stored outcome belongs to the last completed check until the next answer arrives.
@@ -983,6 +998,59 @@ fn session_key_for<'a>(capability: CheckCapability, keys: &'a (String, String)) 
 mod render_tests {
     use super::*;
     use crate::assistant::capability_check::{CapabilityChecks, Failure};
+
+    #[test]
+    fn bookmark_rename_keeps_the_draft_until_enter_then_closes() {
+        let mut conn = Connection {
+            name: "Studio".into(),
+            base_url: "https://studio.example.com/v1".into(),
+            key_ref: String::new(),
+            ..Default::default()
+        };
+        assert!(conn.save_bookmark());
+        let ctx = crate::theme::ui_context();
+        let frame = |events| {
+            let mut action = None;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO, egui::vec2(320., 240.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| bookmark_tile(ui, Channel::Text, &conn, &mut action),
+            );
+            out.textures_delta.clear();
+            let pencil = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "✎" => Some(t.pos + t.galley.size() * 0.5),
+                _ => None,
+            });
+            (action, pencil)
+        };
+        let pos = frame(vec![]).1.expect("rename button");
+        for pressed in [true, false] {
+            let (action, _) = frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+            assert!(action.is_none());
+        }
+        // Give the editor focus, type and idle for one frame before committing.
+        for events in [vec![], vec![egui::Event::Text(" East".into())], vec![]] {
+            let (action, pencil) = frame(events);
+            assert!(action.is_none() && pencil.is_none());
+        }
+        let (action, _) = frame(vec![egui::Event::Key {
+            key: egui::Key::Enter, physical_key: None, pressed: true,
+            repeat: false, modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(matches!(action, Some(BookmarkAction::Rename(0, name)) if name == "Studio East"));
+        let (action, pencil) = frame(vec![]);
+        assert!(action.is_none() && pencil.is_some(), "editing ended without a second rename");
+    }
 
     #[test]
     fn preview_uses_the_capabilities_of_each_service_separately() {

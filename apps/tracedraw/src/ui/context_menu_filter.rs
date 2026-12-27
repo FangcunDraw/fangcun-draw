@@ -160,21 +160,38 @@ pub(crate) fn ordered_keys<'a>(keys: &'a [&'a str]) -> Cow<'a, [&'a str]> {
     }
     SCOPES.with(|scopes| {
         let scopes = scopes.borrow();
-        let Some(order) = scopes
-            .last()
-            .and_then(|state| state.orders.get(&state.path))
-        else {
+        let Some(state) = scopes.last() else {
             return Cow::Borrowed(keys);
         };
-        let mut keys = keys.to_vec();
-        keys.sort_by_key(|key| {
-            order
-                .iter()
-                .position(|item| item == key)
-                .unwrap_or(usize::MAX)
-        });
-        Cow::Owned(keys)
+        let mut rows = Cow::Borrowed(keys);
+        if let Some(order) = state.orders.get(&state.path) {
+            rows.to_mut().sort_by_key(|key| {
+                order.iter().position(|item| item == key).unwrap_or(usize::MAX)
+            });
+        }
+        // Preserve saved sibling order within the safe and destructive groups.
+        if styled_scene(&state.scene) && rows.iter().any(|k| destructive(k)) {
+            rows.to_mut().sort_by_key(|k| destructive(k));
+        }
+        rows
     })
+}
+
+fn styled_scene(scene: &str) -> bool {
+    scene.starts_with("canvas_") || matches!(scene, "objects_object" | "objects_layer" | "history")
+}
+
+pub(crate) fn styled() -> bool {
+    SCOPES.with(|s| s.borrow().last().is_some_and(|state| styled_scene(&state.scene)))
+}
+
+pub(crate) fn destructive(key: &str) -> bool {
+    matches!(
+        key,
+        "menu.edit.delete" | "context.node_delete" | "docker.delete_layer"
+            | "docker.delete_empty_layers" | "menu.table.delete_table"
+            | "menu.table.delete_row" | "menu.table.delete_column" | "menu.edit.clear"
+    )
 }
 
 /// Keeps rendering and command execution together while ordering sibling rows.

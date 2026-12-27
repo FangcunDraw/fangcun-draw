@@ -498,12 +498,13 @@ fn color_styles(app: &mut App, ui: &mut Ui) {
     crate::ui::color_styles_docker::show(app, ui);
 }
 
-/// Object Styles: the default properties of new objects, then the styles
-/// with their parts and the objects linked to each.
+mod style_cards;
+
+/// Keep creation and the styles accessible above the defaults.
 fn object_styles(app: &mut App, ui: &mut Ui) {
-    default_properties(app, ui);
+    style_cards::show(app, ui);
     ui.separator();
-    styles_list(app, ui);
+    default_properties(app, ui);
 }
 
 /// A fill swatch and an outline swatch (a red stroke across for none).
@@ -549,15 +550,17 @@ fn style_swatches(ui: &mut Ui, fill: &Fill, stroke: &Option<tracedraw_core::Stro
 fn default_properties(app: &mut App, ui: &mut Ui) {
     use tracedraw_core::{DefaultKind, ObjectDefaults};
     ui.strong(tr("defaults.title"));
-    let first = app.selected_shapes().first().cloned();
+    let selected = app.selected_rc();
+    let first = selected.first();
+    let compact = ui.available_width() < 310.0;
     for kind in DefaultKind::ALL {
         let d = app.doc().defaults.get(kind).clone();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             style_swatches(ui, &d.fill, &d.stroke);
             ui.label(tr(crate::defaults::kind_key(kind)));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            crate::ui::btn_icons::with_icons_only(compact, || {
                 if ui
-                    .small_button(tr("docker.reset"))
+                    .add(crate::ui::btn_icons::Ib::new("docker.reset").small())
                     .rich_tip(tr("defaults.reset_hint"))
                     .clicked()
                 {
@@ -572,9 +575,9 @@ fn default_properties(app: &mut App, ui: &mut Ui) {
                         first.is_some(),
                         crate::ui::btn_icons::Ib::new("docker.from_selection").small(),
                     )
-                    .rich_tip(tr("defaults.from_selection_hint"));
+                    .rich_tip_always(tr("defaults.from_selection_hint"));
                 if from.clicked() {
-                    if let Some(s) = &first {
+                    if let Some(s) = first {
                         let (fill, stroke) = (s.fill.clone(), s.stroke.clone());
                         // Colours taken from an object are the user's
                         // own, even a black.
@@ -594,197 +597,6 @@ fn default_properties(app: &mut App, ui: &mut Ui) {
             "defaults.ask_tip",
             "defaults.ask_desc",
         ));
-}
-
-/// The styles: a row each (swatches, name, objects linked, Apply, Update,
-/// delete) and the parts it sets.
-fn styles_list(app: &mut App, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.strong(tr("docker.object_styles"));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add_enabled(
-                    !app.selection.is_empty(),
-                    crate::ui::btn_icons::Ib::new("docker.new_style_from_selection").small(),
-                )
-                .rich_tip(crate::ui::tips::keyed("docker.new_style_from_selection"))
-                .clicked()
-            {
-                app.new_style_from_selection();
-            }
-        });
-    });
-    let styles = app.doc().object_styles.clone();
-    if styles.is_empty() {
-        dim(ui, tr("docker.object_styles_hint"));
-    }
-    let counts = crate::styles::linked_counts(app.doc());
-    let first = app.selected_shapes().first().cloned();
-    let mut st = styles.clone();
-    let mut changed = false;
-    let mut remove = None;
-    let mut apply = None;
-    let mut keep = None;
-    let mut add_lib: Vec<usize> = Vec::new();
-    let mut drop_lib = None;
-    for (i, os) in st.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            style_swatches(ui, &os.fill, &os.stroke);
-            let field = egui::Id::new(("object_style_name", i));
-            let (_, typed) = kept_text(ui, field, os.id, &os.name.clone(), |ui, text| {
-                ui.add(egui::TextEdit::singleline(text).desired_width(96.0))
-                    .rich_tip(crate::ui::tips::keyed("docker.style_name"))
-            });
-            if let Some(name) = typed {
-                os.name = name;
-                changed = true;
-            }
-            let n = counts.get(&os.id).copied().unwrap_or(0);
-            dim(ui, trf("docker.style_objects", &[("n", &n.to_string())]));
-        });
-        ui.horizontal(|ui| {
-            ui.add_space(38.0);
-            changed |= ui
-                .checkbox(&mut os.parts.fill, tr("docker.style_fill"))
-                .rich_tip(crate::ui::tips::keyed("docker.style_fill"))
-                .changed();
-            changed |= ui
-                .checkbox(&mut os.parts.outline, tr("docker.style_outline"))
-                .rich_tip(crate::ui::tips::keyed("docker.style_outline"))
-                .changed();
-            changed |= ui
-                .checkbox(&mut os.parts.transparency, tr("docker.style_transparency"))
-                .rich_tip(crate::ui::tips::keyed("docker.style_transparency"))
-                .changed();
-        });
-        // The text parts (#4235), for a style that holds text.
-        if os.text.is_some() {
-            ui.horizontal(|ui| {
-                ui.add_space(38.0);
-                changed |= ui
-                    .checkbox(&mut os.parts.character, tr("docker.style_character"))
-                    .rich_tip(crate::ui::tips::keyed("docker.style_character"))
-                    .changed();
-                changed |= ui
-                    .checkbox(&mut os.parts.paragraph, tr("docker.style_paragraph"))
-                    .rich_tip(crate::ui::tips::keyed("docker.style_paragraph"))
-                    .changed();
-            });
-        }
-        ui.horizontal(|ui| {
-            ui.add_space(38.0);
-            if ui
-                .add_enabled(
-                    !app.selection.is_empty(),
-                    crate::ui::btn_icons::Ib::new("docker.apply").small(),
-                )
-                .rich_tip(tr("docker.style_apply_hint"))
-                .clicked()
-            {
-                apply = Some(i);
-            }
-            if ui
-                .add_enabled(
-                    first.is_some(),
-                    crate::ui::btn_icons::Ib::new("docker.update_from_selection").small(),
-                )
-                .rich_tip(tr("docker.style_update_hint"))
-                .clicked()
-            {
-                if let Some(s) = &first {
-                    let had_text = os.text.is_some();
-                    os.update_from(s);
-                    // A style that takes text for the first time sets it.
-                    if !had_text && os.text.is_some() {
-                        os.parts.character = true;
-                        os.parts.paragraph = true;
-                    }
-                    changed = true;
-                }
-            }
-            if ui
-                .small_button(tr("docker.delete"))
-                .rich_tip(tr("docker.style_delete_hint"))
-                .clicked()
-            {
-                remove = Some(i);
-            }
-            // Kept for every drawing, new ones starting with it (#4416).
-            if ui
-                .add(crate::ui::btn_icons::Ib::new("docker.style_keep_for_all").small())
-                .rich_tip(crate::ui::tips::keyed("docker.style_keep_for_all"))
-                .clicked()
-            {
-                keep = Some(i);
-            }
-        });
-        ui.add_space(2.0);
-    }
-    if let Some(i) = keep {
-        app.keep_style_for_all(i);
-    }
-    // The styles kept for every drawing that this one lacks (#4416).
-    let missing = app.library_styles_missing();
-    if !missing.is_empty() {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.strong(tr("docker.style_library"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(crate::ui::btn_icons::Ib::new("docker.style_add_all").small())
-                    .rich_tip(crate::ui::tips::keyed("docker.style_add_all"))
-                    .clicked()
-                {
-                    add_lib = missing.clone();
-                }
-            });
-        });
-        for &k in &missing {
-            let st = app.settings.object_style_library[k].clone();
-            ui.horizontal(|ui| {
-                style_swatches(ui, &st.fill, &st.stroke);
-                ui.label(&st.name);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .small_button("\u{00D7}")
-                        .rich_tip(tr("docker.style_library_remove"))
-                        .clicked()
-                    {
-                        drop_lib = Some(k);
-                    }
-                    if ui
-                        .add(crate::ui::btn_icons::Ib::new("docker.style_add_to_drawing").small())
-                        .rich_tip(crate::ui::tips::keyed("docker.style_add_to_drawing"))
-                        .clicked()
-                    {
-                        add_lib = vec![k];
-                    }
-                });
-            });
-        }
-    }
-    if let Some(k) = drop_lib {
-        app.settings.object_style_library.remove(k);
-    } else if !add_lib.is_empty() {
-        app.add_library_styles(&add_lib);
-    }
-    if let Some(i) = remove {
-        st.remove(i);
-        changed = true;
-    }
-    if changed {
-        app.run(Command::SetObjectStyles { styles: st });
-    } else if let Some(i) = apply {
-        app.apply_style(i);
-    }
-    let linked = !app.styled_selection().is_empty();
-    if ui
-        .add_enabled(linked, crate::ui::btn_icons::Ib::new("docker.break_style_link"))
-        .rich_tip(crate::ui::tips::keyed("docker.break_style_link"))
-        .clicked()
-    {
-        app.break_style_links();
-    }
 }
 
 /// The special characters a Find or Replace field's right-click menu
@@ -4051,16 +3863,114 @@ fn symbol_picture_sized(
 }
 
 /// The side of a page's miniature in the Pages docker, points (#2932).
-const PAGE_THUMB: f32 = 44.0;
+const PAGE_THUMB: f32 = 64.0;
+
+fn page_grid_columns(width: f32, gap: f32) -> usize {
+    (((width + gap) / (116.0 + gap)).floor() as usize).clamp(1, 4)
+}
+
+#[derive(Clone, Copy)]
+struct PageCardDrag {
+    window: (u64, u32),
+    page: tracedraw_core::PageId,
+}
+
+#[cfg(test)]
+#[test]
+fn page_grid_keeps_cards_in_a_single_column_on_narrow_panels() {
+    for (width, expected) in [(90.0, 1), (180.0, 1), (240.0, 2), (340.0, 2), (560.0, 4)] {
+        assert_eq!(page_grid_columns(width, 8.0), expected);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn page_card_delete_confirms_only_the_target_even_with_other_tabs_selected() {
+    use crate::ui::{dialogs::Dialog, window_bars::PageTabAction};
+    let mut app = App::headless();
+    let first = app.page;
+    page_card_action(&mut app, first, PageTabAction::Delete);
+    assert!(matches!(app.dialog, Dialog::None));
+    app.add_page();
+    let target = app.page;
+    app.add_page();
+    let last = app.page;
+    app.settings.page_tabs_multi_select = true;
+    app.picked_pages = vec![first, last];
+    let before = app.engine.revision();
+    page_card_action(&mut app, target, PageTabAction::Delete);
+    assert_eq!(app.page, target);
+    assert_eq!(app.engine.revision(), before);
+    assert_eq!(app.picked_pages, vec![first, last]);
+    assert!(matches!(app.dialog, Dialog::DeletePage { from: 2, to: 2, through: false }));
+}
+
+#[cfg(test)]
+#[test]
+fn ui_pr360_shots() {
+    use egui::{Event, Id, Pos2, Rect};
+    let mut app = App::headless();
+    let first = app.page;
+    app.add_page();
+    let second = app.page;
+    app.add_page();
+    let last = app.page;
+    for width in [180., 340.] {
+        let ctx = crate::theme::ui_context();
+        App::setup_context(&ctx);
+        let frame = |app: &mut App, events| {
+            let mut out = ctx.run_ui(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 800.))),
+                events,
+                ..Default::default()
+            }, |ui| {
+                page_cards(app, ui);
+                assert!(ui.min_rect().right() <= width + 1., "{:?}", ui.min_rect());
+            });
+            out.textures_delta.clear();
+        };
+        frame(&mut app, Vec::new());
+        frame(&mut app, Vec::new());
+        let thumbnail = |id: tracedraw_core::PageId| {
+            let (preview, title) = ctx.data(|d| {
+                d.get_temp::<(Rect, Rect)>(Id::new(("page_card", id)))
+            }).expect("page card");
+            assert!(title.top() >= preview.bottom());
+            assert!(title.left() >= preview.left() - 1. && title.right() <= preview.right() + 1.);
+            assert!(ctx.content_rect().contains_rect(preview));
+            preview
+        };
+        let a = thumbnail(first);
+        let b = thumbnail(second);
+        assert!(thumbnail(last).top() >= b.bottom());
+        if width == 180. {
+            assert!(b.top() >= a.bottom());
+        } else {
+            assert!(b.left() >= a.right() && b.top() == a.top());
+        }
+        let button = |pos, pressed| Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+        };
+        app.goto_page(2);
+        for pressed in [true, false] {
+            frame(&mut app, vec![Event::PointerMoved(a.center()), button(a.center(), pressed)]);
+        }
+        assert_eq!(app.page, first);
+        frame(&mut app, vec![button(a.center(), true)]);
+        frame(&mut app, vec![Event::PointerMoved(b.center())]);
+        frame(&mut app, vec![button(b.center(), false)]);
+        let order = |app: &App| app.doc().pages.iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(order(&app), vec![second, first, last]);
+        app.undo();
+        assert_eq!(order(&app), vec![first, second, last]);
+    }
+    if std::env::var_os("FANGCUN_SHOTS").is_some() {
+        crate::batch_shot::render("360", 320., 370., |ui| page_cards(&mut app, ui));
+    }
+}
 
 fn pages(app: &mut App, ui: &mut Ui) {
-    let pages: Vec<(tracedraw_core::PageId, String, tracedraw_core::Size)> = app
-        .doc()
-        .pages
-        .iter()
-        .map(|p| (p.id, p.name.clone(), p.size))
-        .collect();
-    let n = pages.len();
+    let n = app.doc().pages.len();
     // Rows wrap when the panel is narrowed, buttons and page details
     // going onto the next line instead of past the edge (#4148).
     ui.horizontal_wrapped(|ui| {
@@ -4098,82 +4008,151 @@ fn pages(app: &mut App, ui: &mut Ui) {
     crate::master_pages::master_section(app, ui);
     // Pages chosen together and what is done to them (#4739).
     crate::page_batch::batch_section(app, ui);
+    page_cards(app, ui);
+}
+
+/// A card targets one page. The separate selection in the bottom tab bar
+/// must not turn a card's Delete command into a multi-page deletion.
+fn page_card_action(app: &mut App, id: tracedraw_core::PageId, action: crate::ui::window_bars::PageTabAction) {
+    let Some(index) = app.doc().pages.iter().position(|p| p.id == id) else {
+        return;
+    };
+    app.goto_page(index);
+    if app.page != id {
+        return;
+    }
+    if action == crate::ui::window_bars::PageTabAction::Delete {
+        if app.doc().pages.len() > 1 {
+            app.ask_delete_page();
+        }
+    } else {
+        crate::ui::window_bars::apply_page_tab_action(app, action);
+    }
+}
+
+fn page_cards(app: &mut App, ui: &mut Ui) {
+    use crate::ui::window_bars::PageTabAction;
+    let pages: Vec<_> = app.doc().pages.iter().map(|p| (p.id, p.name.clone(), p.size)).collect();
+    let n = pages.len();
     let revision = app.engine.revision();
-    for (i, (id, name, size)) in pages.iter().enumerate() {
-        ui.horizontal_wrapped(|ui| {
-            let active = *id == app.page;
-            // A box to choose the page with others (#4739).
-            let mut chosen = app.page_is_chosen(*id);
-            if ui
-                .checkbox(&mut chosen, "")
-                .rich_tip(tr("pages.batch_choose_tip"))
-                .changed()
-            {
-                if ui.input(|i| i.modifiers.shift) {
-                    app.choose_page_range(*id);
-                } else {
-                    app.toggle_page_choice(*id);
-                }
-            }
-            // The page's miniature, so a page is found by what it shows,
-            // not by its number alone (#2932).
-            let (r, resp) =
-                ui.allocate_exact_size(egui::vec2(PAGE_THUMB, PAGE_THUMB), egui::Sense::click());
-            if active {
-                ui.painter()
-                    .rect_filled(r.expand(2.0), 2.0, crate::theme::Tokens::tool_active());
-            }
-            let thumb = crate::ui::preview::page_thumb(ui, app.doc(), revision, *id, PAGE_THUMB);
-            crate::ui::preview::paint_page_thumb(ui, r.shrink(2.0), thumb, *size);
-            if resp
-                .rich_tip_with(|| format!("{name}\n{}", tr("docker.page_list_desc")))
-                .clicked()
-            {
-                app.goto_page(i);
-            }
-            // The page's master page letter (#4733).
-            let label = match app.master_prefix_of(*id) {
-                Some(p) => format!("{}. {name}  [{p}]", i + 1),
-                None => format!("{}. {name}", i + 1),
-            };
-            if ui
-                .selectable_label(active, label)
-                .rich_tip_with(|| format!("{name}\n{}", tr("docker.page_list_desc")))
-                .clicked()
-            {
-                app.goto_page(i);
-            }
-            dim(
-                ui,
-                format!(
-                    "{} x {}",
-                    app.units.from_mm(size.width).round(),
-                    app.units.from_mm(size.height).round()
-                ),
-            );
-            if i > 0
-                && ui
-                    .small_button("\u{23F6}")
-                    .rich_tip(crate::ui::tips::keyed("docker.page_move_up"))
-                    .clicked()
-            {
-                app.run(Command::MovePage {
-                    page: *id,
-                    to: i - 1,
-                });
-            }
-            if i + 1 < n
-                && ui
-                    .small_button("\u{23F7}")
-                    .rich_tip(crate::ui::tips::keyed("docker.page_move_down"))
-                    .clicked()
-            {
-                app.run(Command::MovePage {
-                    page: *id,
-                    to: i + 1,
+    let Some(slot) = app.docs.get(app.active_doc) else {
+        return;
+    };
+    let window = (slot.drawing, slot.window);
+    let width = ui.available_width();
+    let gap = ui.spacing().item_spacing.x;
+    let cols = page_grid_columns(width, gap);
+    let card_width = ((width - gap * (cols - 1) as f32) / cols as f32).max(1.0);
+    let mut reorder = None;
+    let mut action = None;
+    for first in (0..=n).step_by(cols) {
+        ui.horizontal_top(|ui| {
+            for i in first..(first + cols).min(n + 1) {
+                // Only the grid is horizontal. Give each card its own vertical
+                // layout before measuring the preview and controls inside it.
+                let card = egui::UiBuilder::new()
+                    .id_salt((window, pages.get(i).map(|p| p.0)))
+                    .layout(egui::Layout::top_down(egui::Align::Min));
+                ui.scope_builder(card, |ui| {
+                    ui.set_width(card_width);
+                    let active = pages.get(i).is_some_and(|(id, _, _)| *id == app.page);
+                    let border = if active { Tokens::text() } else { Tokens::border() };
+                    egui::Frame::new()
+                        .fill(Tokens::panel())
+                        .stroke(egui::Stroke::new(1.0, border))
+                        .corner_radius(6.0)
+                        .inner_margin(egui::Margin::same(5))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let Some((id, name, size)) = pages.get(i) else {
+                                if ui.add_sized(
+                                    egui::vec2(ui.available_width(), PAGE_THUMB),
+                                    crate::ui::btn_icons::Ib::with_text("menu.layout.insert_page", ""),
+                                ).rich_tip(crate::ui::tips::keyed("menu.layout.insert_page")).clicked() {
+                                    app.add_page();
+                                }
+                                return;
+                            };
+
+                            let (rect, thumb) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), PAGE_THUMB),
+                                egui::Sense::click_and_drag(),
+                            );
+                            let texture = crate::ui::preview::page_thumb(ui, app.doc(), revision, *id, PAGE_THUMB);
+                            crate::ui::preview::paint_page_thumb(ui, rect, texture, *size);
+                            if thumb.drag_started() {
+                                thumb.dnd_set_drag_payload(PageCardDrag { window, page: *id });
+                            }
+                            if let Some(drag) = thumb.dnd_release_payload::<PageCardDrag>() {
+                                if drag.window == window && drag.page != *id {
+                                    reorder = Some((drag.page, i));
+                                }
+                            }
+                            let thumb = thumb.rich_tip_with(|| format!("{name}\n{}", tr("docker.page_list_desc")));
+                            if thumb.clicked() {
+                                app.goto_page(i);
+                            }
+                            thumb.context_menu(|ui| {
+                                if let Some(command) = crate::ui::window_bars::page_tab_menu(app, ui) {
+                                    action = Some((*id, command));
+                                }
+                                if crate::ui::menus::item(ui, "docker.page_move_up", "", i > 0) {
+                                    reorder = Some((*id, i.saturating_sub(1)));
+                                }
+                                if crate::ui::menus::item(ui, "docker.page_move_down", "", i + 1 < n) {
+                                    reorder = Some((*id, i + 1));
+                                }
+                            });
+                            let label = match app.master_prefix_of(*id) {
+                                Some(p) => format!("{}. {name}  [{p}]", i + 1),
+                                None => format!("{}. {name}", i + 1),
+                            };
+                            let title = ui.add(egui::Button::selectable(active, label).truncate())
+                                .rich_tip(name);
+                            #[cfg(test)]
+                            ui.data_mut(|d| d.insert_temp(egui::Id::new(("page_card", id)), (rect, title.rect)));
+                            if title.clicked() {
+                                app.goto_page(i);
+                            }
+                            ui.add(egui::Label::new(egui::RichText::new(format!(
+                                "{} × {}",
+                                app.units.from_mm(size.width).round(),
+                                app.units.from_mm(size.height).round()
+                            )).color(Tokens::text_dim())).truncate());
+                            ui.horizontal_wrapped(|ui| {
+                                let mut chosen = app.page_is_chosen(*id);
+                                if ui.checkbox(&mut chosen, "").rich_tip(tr("pages.batch_choose_tip")).changed() {
+                                    if ui.input(|i| i.modifiers.shift) {
+                                        app.choose_page_range(*id);
+                                    } else {
+                                        app.toggle_page_choice(*id);
+                                    }
+                                }
+                                for (key, command) in [
+                                    ("menu.layout.rename_page", PageTabAction::Rename),
+                                    ("menu.layout.duplicate_page", PageTabAction::Duplicate),
+                                    ("menu.layout.delete_page", PageTabAction::Delete),
+                                ] {
+                                    let enabled = command != PageTabAction::Delete || n > 1;
+                                    if ui.add_enabled(enabled, crate::ui::btn_icons::Ib::with_text(key, "").small())
+                                        .rich_tip(crate::ui::tips::keyed(key))
+                                        .clicked()
+                                    {
+                                        action = Some((*id, command));
+                                    }
+                                }
+                            });
+                        });
                 });
             }
         });
+    }
+    if let Some((page, command)) = action {
+        page_card_action(app, page, command);
+    } else if let Some((page, to)) = reorder {
+        if app.doc().page(page).is_ok() && to < app.doc().pages.len() {
+            app.run(Command::MovePage { page, to });
+        }
     }
 }
 

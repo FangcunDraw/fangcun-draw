@@ -24,7 +24,7 @@ Q02,0.1,需求识别卡,Q01,解析尺寸、品类、份数和数据来源，冲�
 Q03,0.1,连接管理,B10,保存两组地址和独立模型名，重启不泄露密钥,DONE,PR #75 合并 4004e41；新增 apps/tracedraw/src/connections.rs 与 ui/connections.rs，文本规划与图像生成两通道独立配置，密钥只存引用 env:NAME，会话输入不落盘；24 语言包补齐键；CI 全绿,apps/tracedraw/src/connections.rs; apps/tracedraw/src/ui/connections.rs,已 DONE；下一步 Q04 协议适配,git revert 4004e41
 Q04,0.1,协议适配,Q03,Chat 与 Responses 各通过工具往返，纯 JSON 降级可测,DONE,PR #128 合并 cbda9ba；assistant/provider.rs 支持 Chat Completions / Responses 工具往返（submit_plan 校验回执）与纯 JSON 降级，离线 ReplayTransport 夹具测试；CI 全绿,apps/tracedraw/src/assistant/provider.rs; apps/tracedraw/src/assistant/provider_q04_tests.rs,已 DONE,git revert cbda9ba
 Q05,0.1,第三方映射,Q04,自定义认证与字段映射通过样例，错误响应可定位,TODO,,,,
-Q06,0.1,画布工具集,B10,新建页面、形状、文本和图片均可单独编辑与撤销,TODO,,,,
+Q06,0.1,画布工具集,B10,新建页面、形状、文本和图片均可单独编辑与撤销,DONE,"PR #84 合并 8a31076f9；新增 apps/tracedraw/src/q06_canvas_tools_tests.rs 并在 lib.rs 注册：页面新建与调整尺寸、矩形、文字、导入图片分别创建、修改、撤销、重做互不影响；非法尺寸与缺失/坏图导入不留对象和历史；main CI 全绿",apps/tracedraw/src/q06_canvas_tools_tests.rs; apps/tracedraw/src/lib.rs,已 DONE；按表序继续,git revert 8a31076f9
 Q07,0.1,模型规划执行,Q02 Q04 Q05 Q06,模型读摘要后生成多步计划，循环上限与越权拒绝生效,DONE,PR #131 合并 512edda；新增 assistant/planner.rs 与 guard::check_ids：读 B05 摘要、每单最多 6 轮、每轮 20 步/200 目标、重复无进展两次即停、越权/锁定/未授权整页拒绝且不截断，通过后交 batch 一步撤销；CI 全绿,apps/tracedraw/src/assistant/planner.rs; apps/tracedraw/src/assistant/guard.rs,已 DONE；下一步 Q08/Q09 已由 Q09 合并 344f51a,git revert 512edda
 Q08,0.1,AI 生图面板,Q03,支持预览提示、比例、张数、费用，取消时不发请求,TODO,,,,
 Q09,0.1,图片结果入库,Q08,Base64 与 URL 两类响应均能解码，恶意重定向被拒,DONE,PR #132 合并 344f51a；新增 ai_image_result：Base64（含 data URL/URL-safe）与 URL 两类结果解码，PNG/JPEG/GIF/WebP/BMP 签名校验、32MB/8 张上限、URL 仅 https 且逐跳校验拒绝 http/scheme 变更/回环与私网重定向（最多 3 跳），离线 FakeFetcher 测试；CI 全绿,apps/tracedraw/src/ai_image_result.rs; PR #132 (344f51a),已 DONE；下一步 Q10 候选图置入,git revert 344f51a
@@ -122,7 +122,7 @@ G10,0.4,模型评测,G09,同样本同工具权限比较完成率、干预次数�
 H01,0.5,宿主调研,A01,记录候选仓库、许可证、构建、插件入口与图层支持,DONE,PR #40 合并 0abe6e2；宿主调研报告 docs/fangcun/h01-host-investigation.md（eframe/egui 宿主结论）,docs/fangcun/h01-host-investigation.md,已 DONE；下一步 H02 统一界面规范（草案见 h02-ui-spec.md）,git revert 0abe6e2
 H02,0.5,统一界面规范,H01 G10,对齐面板状态、图标、快捷键和错误文案,DONE,PR #40 合并 0abe6e2；统一界面规范草案 docs/fangcun/h02-ui-spec.md（面板状态、图标、快捷键、错误文案）,docs/fangcun/h02-ui-spec.md,已 DONE；下一步 H03 能力协商（草案见 h03-capability-negotiation.md）,git revert 0abe6e2
 H03,0.5,能力协商,H02,宿主声明支持的动作，不支持的按钮给出原因,DONE,PR #42 合并 800248f；能力协商协议草案 docs/fangcun/h03-capability-negotiation.md（HostCapabilities schema=1、ActionState、原因码映射、界面置灰规则、digest 与失败降级）,docs/fangcun/h03-capability-negotiation.md,已 DONE；下一步 H04 交换清单,git revert 800248f
-H04,0.5,交换清单,H03,传递任务号、尺寸、透明度、色彩信息与校验值,TODO,,,,
+H04,0.5,交换清单,H03,传递任务号、尺寸、透明度、色彩信息与校验值,DONE,"PR #126 合并 3592ab397；新增 apps/tracedraw/src/exchange_manifest.rs 与 docs/fangcun/h04-exchange-manifest.md：任务号、尺寸、透明度、色彩信息与校验值字段及解析校验",apps/tracedraw/src/exchange_manifest.rs; docs/fangcun/h04-exchange-manifest.md,已 DONE；下一步 H05 模拟往返,git revert 3592ab397
 H05,0.5,模拟往返,H04,通过临时 PNG 和清单返回，旧任务结果被拒,TODO,,,,
 H06,0.5,原生位图入口,H05,锁定实际宿主提交，读到活动图层和选区,TODO,,,,
 H07,0.5,非破坏编辑,H06,裁切、蒙版和调色在副本中完成，原图可恢复,TODO,,,,

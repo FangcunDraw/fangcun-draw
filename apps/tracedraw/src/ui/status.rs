@@ -445,6 +445,85 @@ fn outline_text(app: &App, stroke: &Option<tracedraw_core::Stroke>) -> String {
     }
 }
 
+fn zoom_bounds(width: f32) -> Option<(f32, f32)> {
+    let controls = if width >= 480.0 { 218.0 } else { 112.0 };
+    let trailing = if width >= 240.0 { 68.0 } else { 0.0 };
+    let last = width - trailing - controls;
+    (last >= 34.0).then(|| (((width - controls) / 2.0).clamp(34.0, last), controls))
+}
+
+fn status_zoom(app: &mut App, ui: &mut Ui, rect: Rect) {
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| {
+        ui.set_clip_rect(ui.clip_rect().intersect(rect));
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if rect.width() >= 200.0 {
+            let mut percent = app.zoom_percent().clamp(1.0, 1600.0);
+            let slider = crate::ui::Slider::new(&mut percent, 1.0..=1600.0)
+                .logarithmic(true)
+                .width(96.0)
+                .show_value(false);
+            if ui.add(slider).rich_tip(tr("toolbar.zoom_levels")).changed() {
+                app.set_zoom_percent(percent);
+            }
+        }
+        crate::ui::toolbar::zoom_box_pub(app, ui, "status_zoom", 72.0);
+        let (reset, response) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+        let response = response.rich_tip(tr("menu.view.zoom_1to1_desc"));
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), tr("menu.view.zoom_1to1"))
+        });
+        if response.hovered() || response.has_focus() {
+            ui.painter().rect_filled(reset, 2.0, Tokens::tool_hover());
+        }
+        crate::ui::icons::draw(ui.painter(), reset.shrink(4.0), Tool::Zoom, Tokens::icon());
+        if response.clicked() {
+            app.set_zoom_percent(100.0);
+        }
+    });
+}
+
+/// How ready the assistant's two connections are (E142).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnLevel {
+    /// Both channels ready.
+    All,
+    /// One channel ready, or everything set up but not ready yet.
+    Partial,
+    /// The assistant is off or nothing is configured: nothing is ready.
+    None,
+}
+
+/// The status bar's connection dot: green while both the text and the
+/// image channel are ready, yellow while part of the service is usable,
+/// red while the assistant is off or nothing is configured.
+pub fn conn_level(text_ready: bool, image_ready: bool, any_configured: bool) -> ConnLevel {
+    match (text_ready, image_ready) {
+        (true, true) => ConnLevel::All,
+        (true, false) | (false, true) => ConnLevel::Partial,
+        (false, false) if any_configured => ConnLevel::Partial,
+        (false, false) => ConnLevel::None,
+    }
+}
+
+/// The dot's "all well" ink, as the connection manager draws it.
+fn conn_ok_ink() -> Color32 {
+    if crate::theme::theme().is_dark() {
+        Color32::from_rgb(0x74, 0xC9, 0x7C)
+    } else {
+        Color32::from_rgb(0x2E, 0x7D, 0x32)
+    }
+}
+
+/// The dot's "not usable" ink, as the connection manager draws it.
+fn conn_error_ink() -> Color32 {
+    if crate::theme::theme().is_dark() {
+        Color32::from_rgb(0xF4, 0x82, 0x76)
+    } else {
+        Color32::from_rgb(0xC4, 0x2B, 0x1C)
+    }
+}
+
 pub fn status_bar(app: &mut App, ui: &mut Ui) {
     if app.pixel_edit.is_some() {
         crate::ui::pixel_mode::status_bar(app, ui);
@@ -480,8 +559,16 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
     ui.allocate_rect(full, Sense::hover());
     let painter = ui.painter_at(row);
     let cy = row.center().y;
-    let font = egui::FontId::proportional(TEXT);
     let doc = app.has_document() && !app.show_welcome;
+    let zoom = if doc {
+        zoom_bounds(row.width()).map(|(x, width)| {
+            Rect::from_min_size(row.min + Vec2::new(x, 0.0), Vec2::new(width, row.height()))
+        })
+    } else {
+        None
+    };
+    let show_end_buttons = row.width() >= 240.0;
+    let show_swatches = row.width() >= 900.0;
 
     // The settings button and its menu: a gear with a small corner arrow.
     let gear = Rect::from_center_size(Pos2::new(row.min.x + 14.0, cy), Vec2::splat(26.0));
@@ -581,25 +668,73 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
     let proof = Rect::from_center_size(Pos2::new(row.max.x - 17.0, cy), Vec2::splat(26.0));
     // The light and dark interface button, left of it.
     let theme_btn = proof.translate(Vec2::new(-30.0, 0.0));
-    // A line sets the two buttons apart.
-    let sep_x = (theme_btn.min.x - 8.0).round() + 0.5;
-    painter.line_segment(
-        [
-            Pos2::new(sep_x, row.min.y + 7.0),
-            Pos2::new(sep_x, row.max.y - 7.0),
-        ],
-        Stroke::new(1.0, Tokens::border()),
+    // The connection status dot (E142), left of that: green while both
+    // the text and the image channel are ready, yellow while part of the
+    // service is usable, red while the assistant is off or nothing is
+    // configured. Clicking it opens the connection manager.
+    let level = conn_level(
+        app.ai_drawing_ready(),
+        app.ai_image_ready(),
+        app.ai_features_on()
+            && app.settings.connections.problems().len() < crate::connections::Channel::ALL.len(),
     );
+    let (state_key, tip_key, conn_ink) = match level {
+        ConnLevel::All => ("conn.overview_all", "status.conn_tip_all", conn_ok_ink()),
+        ConnLevel::Partial => (
+            "conn.overview_partial",
+            "status.conn_tip_partial",
+            ui.visuals().warn_fg_color,
+        ),
+        ConnLevel::None => (
+            "conn.overview_none",
+            "status.conn_tip_none",
+            conn_error_ink(),
+        ),
+    };
+    let conn_state = tr(state_key);
+    let conn_tip = tr(tip_key);
+    // On a narrow bar the label yields and only the dot stays (#E142).
+    let show_conn_text = row.width() >= 340.0;
+    let conn_w = if show_conn_text {
+        12.0 + 6.0
+            + painter
+                .layout_no_wrap(
+                    conn_state.clone(),
+                    egui::FontId::proportional(TEXT),
+                    conn_ink,
+                )
+                .size()
+                .x
+                .ceil()
+            + 10.0
+    } else {
+        26.0
+    };
+    let conn_btn = Rect::from_center_size(
+        Pos2::new(theme_btn.min.x - 8.0 - conn_w / 2.0, cy),
+        Vec2::new(conn_w, 26.0),
+    );
+    // A line sets the dot's group apart from the swatches.
+    let sep_x = (conn_btn.min.x - 8.0).round() + 0.5;
+    if show_end_buttons {
+        painter.line_segment(
+            [
+                Pos2::new(sep_x, row.min.y + 7.0),
+                Pos2::new(sep_x, row.max.y - 7.0),
+            ],
+            Stroke::new(1.0, Tokens::border()),
+        );
+    }
 
     // Positions of the fill and outline parts: fractions of the bar (fill
     // about 70 %, outline about 82 %) while their swatches and values fit
     // there, else further left, so a narrow window cuts the hints before
     // them (#1004).
-    let outline_end = theme_btn.min.x - 8.0;
+    let outline_end = conn_btn.min.x - 8.0;
     let gear_end = gear.max.x + 3.0;
     let (fill_x, outline_x) = part_positions(
         row,
-        gear_end,
+        zoom.map_or(gear_end, |rect| rect.right() + 90.0),
         outline_end,
         Indicator::width_for(&painter, &fill_text),
         Indicator::width_for(&painter, &outline_label),
@@ -652,16 +787,38 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
         (left, object_info(app))
     };
     let text_x = gear_end;
-    let info_w = if info.is_empty() {
-        0.0
+    let right_end = if show_swatches {
+        fill_x - 8.0
+    } else if show_end_buttons {
+        outline_end
     } else {
-        painter
-            .layout_no_wrap(info.clone(), font.clone(), Tokens::text())
-            .size()
-            .x
-            .min((fill_x - text_x) * 0.45)
+        row.right()
     };
-    let left_max = fill_x - 16.0 - if info_w > 0.0 { info_w + 24.0 } else { 0.0 };
+    let left_max = zoom.map_or(right_end, |rect| rect.left() - 4.0).max(text_x);
+    // Keep the settings link first and leave the page number outside its click target.
+    let left = if doc && !linked {
+        let page = trf(
+            "status.page_n_of_m",
+            &[
+                ("n", &(app.page_index() + 1).to_string()),
+                ("m", &app.doc().pages.len().to_string()),
+            ],
+        );
+        let coords = if app.settings.status_info == StatusInfo::ToolHints
+            && app.status.is_empty()
+        {
+            cursor_coordinates(app)
+        } else {
+            String::new()
+        };
+        if coords.is_empty() {
+            format!("{page}   {left}")
+        } else {
+            format!("{page}   {coords}   {left}")
+        }
+    } else {
+        left
+    };
     // Cut off at the right, it shows whole on hover (#1126).
     let left_cut = cut_off(&painter, &left, left_max - text_x);
     let left_full = left_cut.then(|| left.clone());
@@ -702,83 +859,91 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
         ui.interact(r, egui::Id::new("status_left_text"), Sense::hover())
             .on_hover_text(t.as_str());
     }
-    if info_w > 0.0 {
-        // After the left field, never closer than a placeholder's width.
-        let x = (text_x + left_w + 24.0)
-            .max(text_x + 156.0)
-            .min(left_max + 24.0);
-        let g = elided(&painter, info, fill_x - 8.0 - x);
-        let clip = Rect::from_min_max(Pos2::new(x, row.min.y), Pos2::new(fill_x - 8.0, row.max.y));
-        painter
-            .with_clip_rect(clip)
-            .galley(Pos2::new(x, cy - g.size().y / 2.0), g, Tokens::text());
+    if let Some(rect) = zoom {
+        status_zoom(app, ui, rect);
+        let x = rect.right() + 4.0;
+        if right_end > x && !info.is_empty() {
+            let clip = Rect::from_min_max(Pos2::new(x, row.min.y), Pos2::new(right_end, row.max.y));
+            let galley = elided(&painter, info, clip.width());
+            painter.with_clip_rect(clip).galley(
+                Pos2::new(x, cy - galley.size().y / 2.0),
+                galley,
+                Tokens::text(),
+            );
+        }
     }
 
-    let mut fill_part = Rect::from_min_max(
-        Pos2::new(fill_x, row.min.y),
-        Pos2::new(outline_x - 8.0, row.max.y),
-    );
-    // An eyedropper at the end of the fill and of the outline part
-    // (#4671): a colour picked goes to the fill, or the outline, of the
-    // objects clicked next.
-    if doc && status_dropper(ui, &painter, &mut fill_part, "status_fill_dropper", "status.fill_eyedropper") {
-        app.status_eyedropper(false);
-    }
-    let (fill_hit, fill_resp) = Indicator {
-        id: "status_fill",
-        icon: Tool::InteractiveFill,
-        swatch: fill_swatch,
-        marks: fill_marks,
-        text: &fill_text,
-        tip: &tr("status.swatch_fill"),
-    }
-    .show(ui, &painter, fill_part);
-    // A double click opens the dialog box, as in the reference program
-    // (#465): Edit Fill for the fill, Outline Pen for the outline.
-    if fill_hit && doc {
-        app.open_edit_fill();
-    }
-    // Dragging the fill onto an object copies it there, whatever it is:
-    // a colour, a fountain, a pattern. See docs/behavior/color-palettes.md.
-    if doc {
-        drag_fill(app, ui, &fill_resp, &fill, fill_swatch);
-    }
-    let mut outline_part = Rect::from_min_max(
-        Pos2::new(outline_x, row.min.y),
-        Pos2::new(theme_btn.min.x - 8.0, row.max.y),
-    );
-    if doc
-        && status_dropper(ui, &painter, &mut outline_part, "status_outline_dropper", "status.outline_eyedropper")
-    {
-        app.status_eyedropper(true);
-    }
-    let (outline_hit, _) = Indicator {
-        id: "status_outline",
-        icon: Tool::OutlinePen,
-        swatch: outline_swatch,
-        marks: outline_marks,
-        text: &outline_label,
-        tip: &tr("status.swatch_outline"),
-    }
-    .show(ui, &painter, outline_part);
-    if outline_hit && doc {
-        app.open_outline_pen();
-    }
-    // The part X chose for the eyedropper's Shift+click, underlined
-    // while Options > Edit > "X, Shift+X and D" is on (#5666).
-    if doc && app.settings.fill_outline_keys {
-        let part = if app.color_target_outline {
-            outline_part
-        } else {
-            fill_part
-        };
-        painter.line_segment(
-            [
-                Pos2::new(part.left() + 2.0, part.bottom() - 1.5),
-                Pos2::new(part.right() - 2.0, part.bottom() - 1.5),
-            ],
-            egui::Stroke::new(2.0, Tokens::tool_active()),
+    if show_swatches {
+        let mut fill_part = Rect::from_min_max(
+            Pos2::new(fill_x, row.min.y),
+            Pos2::new(outline_x - 8.0, row.max.y),
         );
+        // An eyedropper at the end of the fill and of the outline part
+        // (#4671): a colour picked goes to the fill, or the outline, of the
+        // objects clicked next.
+        if doc && status_dropper(ui, &painter, &mut fill_part, "status_fill_dropper", "status.fill_eyedropper") {
+            app.status_eyedropper(false);
+        }
+        let (fill_hit, fill_resp) = Indicator {
+            id: "status_fill",
+            icon: Tool::InteractiveFill,
+            swatch: fill_swatch,
+            marks: fill_marks,
+            text: &fill_text,
+            tip: &tr("status.swatch_fill"),
+        }
+        .show(ui, &painter, fill_part);
+        // A double click opens the dialog box, as in the reference program
+        // (#465): Edit Fill for the fill, Outline Pen for the outline.
+        if fill_hit && doc {
+            app.open_edit_fill();
+        }
+        // Dragging the fill onto an object copies it there, whatever it is:
+        // a colour, a fountain, a pattern. See docs/behavior/color-palettes.md.
+        if doc {
+            drag_fill(app, ui, &fill_resp, &fill, fill_swatch);
+        }
+        let mut outline_part = Rect::from_min_max(
+            Pos2::new(outline_x, row.min.y),
+            Pos2::new(theme_btn.min.x - 8.0, row.max.y),
+        );
+        if doc
+            && status_dropper(ui, &painter, &mut outline_part, "status_outline_dropper", "status.outline_eyedropper")
+        {
+            app.status_eyedropper(true);
+        }
+        let (outline_hit, _) = Indicator {
+            id: "status_outline",
+            icon: Tool::OutlinePen,
+            swatch: outline_swatch,
+            marks: outline_marks,
+            text: &outline_label,
+            tip: &tr("status.swatch_outline"),
+        }
+        .show(ui, &painter, outline_part);
+        if outline_hit && doc {
+            app.open_outline_pen();
+        }
+        // The part X chose for the eyedropper's Shift+click, underlined
+        // while Options > Edit > "X, Shift+X and D" is on (#5666).
+        if doc && app.settings.fill_outline_keys {
+            let part = if app.color_target_outline {
+                outline_part
+            } else {
+                fill_part
+            };
+            painter.line_segment(
+                [
+                    Pos2::new(part.left() + 2.0, part.bottom() - 1.5),
+                    Pos2::new(part.right() - 2.0, part.bottom() - 1.5),
+                ],
+                egui::Stroke::new(2.0, Tokens::tool_active()),
+            );
+        }
+
+    }
+    if !show_end_buttons {
+        return;
     }
 
     // Proof colours.
@@ -822,6 +987,43 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
         app.settings.theme = crate::theme::toggled(crate::theme::theme())
             .id()
             .to_string();
+    }
+
+    // The connection dot: its short summary of the two channels carries
+    // no key, model or address; clicking opens the connection manager.
+    let conn_resp = ui
+        .interact(conn_btn, egui::Id::new("status_conn"), Sense::click())
+        .rich_tip(conn_tip);
+    conn_resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            conn_resp.enabled(),
+            &format!("{}: {}", tr("conn.title"), conn_state),
+        )
+    });
+    if conn_resp.hovered() {
+        painter.rect_filled(conn_btn, 2.0, Tokens::tool_hover());
+    }
+    let dot_x = if show_conn_text {
+        conn_btn.min.x + 12.0
+    } else {
+        conn_btn.center().x
+    };
+    painter.circle_filled(Pos2::new(dot_x, cy), 4.0, conn_ink);
+    if show_conn_text {
+        let galley = painter.layout_no_wrap(conn_state, egui::FontId::proportional(TEXT), conn_ink);
+        painter.galley(
+            Pos2::new(dot_x + 10.0, cy - galley.size().y / 2.0),
+            galley,
+            conn_ink,
+        );
+    }
+    if conn_resp.clicked() {
+        if app.settings.assistant_panel {
+            app.open_docker(crate::app::DockerTab::Assistant);
+        } else {
+            crate::ui::ai_ui::open_options(app, crate::ui::dialogs::OptionsPage::AiService);
+        }
     }
 
     if proof_resp.clicked() && doc {
@@ -1125,6 +1327,16 @@ mod tests {
     use super::*;
     use tracedraw_core::geometry::Rect as PRect;
 
+    #[test]
+    fn status_zoom_fits_between_reserved_controls() {
+        assert!(zoom_bounds(130.0).is_none());
+        for width in [172.0, 232.0, 240.0, 332.0, 480.0, 900.0] {
+            let (left, controls) = zoom_bounds(width).expect("zoom fits");
+            let trailing = if width >= 240.0 { 68.0 } else { 0.0 };
+            assert!(left >= 34.0 && left + controls + trailing <= width);
+        }
+    }
+
     /// On a wide bar the fill and outline sit at their usual places; on a
     /// narrow one they move left so their swatches and values stay whole
     /// before the buttons, and the hints give way (#1004).
@@ -1380,6 +1592,76 @@ mod tests {
         app.units = crate::app::Units::Points;
         assert!(outline_text(&app, &s).ends_with("0.567 pt"));
         assert_eq!(outline_text(&app, &None), "None");
+    }
+    /// The connection dot's level (E142): both channels ready is green,
+    /// part of the service usable is yellow, and with the assistant off
+    /// or nothing configured nothing is ready and the dot is red.
+    #[test]
+    fn conn_level_maps_the_two_channels_to_three_states() {
+        assert_eq!(conn_level(true, true, false), ConnLevel::All);
+        assert_eq!(conn_level(true, true, true), ConnLevel::All);
+        assert_eq!(conn_level(true, false, false), ConnLevel::Partial);
+        assert_eq!(conn_level(false, true, false), ConnLevel::Partial);
+        // Set up but not ready yet is still partly available.
+        assert_eq!(conn_level(false, false, true), ConnLevel::Partial);
+        // The assistant off, or nothing configured: red.
+        assert_eq!(conn_level(false, false, false), ConnLevel::None);
+    }
+
+    /// The connection dot belongs to the end buttons: it is missing on a
+    /// bar too narrow for them, and clicking it opens the Fangcun
+    /// Assistant panel, where the connection manager lives.
+    #[test]
+    fn the_connection_dot_shows_with_the_end_buttons_and_opens_the_manager() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.settings.assistant_panel = true;
+        let frame = |app: &mut App, width: f32, events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 60.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| status_bar(app, ui),
+            );
+            out.textures_delta.clear();
+        };
+        frame(&mut app, 200.0, vec![]);
+        assert!(
+            ctx.read_response(egui::Id::new("status_conn")).is_none(),
+            "no end buttons, no dot"
+        );
+        frame(&mut app, 300.0, vec![]);
+        let Some(dot) = ctx
+            .read_response(egui::Id::new("status_conn"))
+            .map(|r| r.rect.center())
+        else {
+            panic!("the dot shows once the bar has room");
+        };
+        let press = |app: &mut App, pressed: bool| {
+            frame(
+                app,
+                300.0,
+                vec![
+                    egui::Event::PointerMoved(dot),
+                    egui::Event::PointerButton {
+                        pos: dot,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        };
+        assert!(!app.docker_open(crate::app::DockerTab::Assistant));
+        press(&mut app, true);
+        press(&mut app, false);
+        assert!(
+            app.docker_open(crate::app::DockerTab::Assistant),
+            "the click opened the assistant panel"
+        );
     }
 }
 

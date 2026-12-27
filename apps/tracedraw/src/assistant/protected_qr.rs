@@ -102,6 +102,87 @@ mod tests {
     }
 
     #[test]
+    fn changed_qr_stops_review_before_replacement_and_matching_qr_can_be_undone() {
+        use crate::app::App;
+        use crate::assistant::protected_regions::Blocked;
+        use crate::assistant::snapshot::SelectionSnapshot;
+        use crate::assistant::upscale_compare::panel::{ProtectedReview, ReviewError, SourceId};
+        use tracedraw_core::{geometry::Rect, Point, ShapeKind, TextSpan};
+
+        let mut app = App::headless();
+        let original = row(&["A"], 5);
+        let image = image::RgbaImage::from_raw(
+            original.width(),
+            original.height(),
+            original.pixels().to_vec(),
+        )
+        .unwrap();
+        let id = app
+            .new_shape(ShapeKind::Bitmap {
+                rect: Rect::new(10., 20., 40., 50.),
+                width_px: original.width(),
+                height_px: original.height(),
+                png: crate::bitmap_fx::encode(&image).unwrap().into(),
+                fx: None,
+            })
+            .unwrap();
+        let caption = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![TextSpan::new("Scan here", "Arial", 12.)],
+                origin: Point::new(10., 56.),
+                frame: None,
+                align: Default::default(),
+                para: Default::default(),
+                on_path: None,
+            })
+            .unwrap();
+        let border = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(8., 18., 42., 52.),
+                radius: 0.,
+                corners: None,
+            })
+            .unwrap();
+        app.select(vec![id]);
+        let before = app.doc().clone();
+        let snapshot = SelectionSnapshot::take(&app);
+        let source = SourceId::capture(&original);
+        let changed = ProtectedReview::new(
+            &app,
+            snapshot.clone(),
+            source,
+            original.clone(),
+            row(&["B"], 10),
+            None,
+        );
+        assert!(matches!(
+            changed,
+            Err(ReviewError::Protection(Blocked::Qr(QrError::Changed)))
+        ));
+        assert_eq!(app.doc(), &before);
+
+        let same = row(&["A"], 10);
+        let review =
+            ProtectedReview::new(&app, snapshot, source, original, same.clone(), None).unwrap();
+        let pending = review.prepare(&app).unwrap();
+        assert_eq!(app.doc(), &before);
+        let retained = pending.confirm(&mut app).unwrap();
+        assert_eq!(retained, before.find_shape(id).unwrap().kind);
+        for other in [caption, border] {
+            assert_eq!(
+                app.doc().find_shape(other).unwrap(),
+                before.find_shape(other).unwrap()
+            );
+        }
+        let ShapeKind::Bitmap { png, .. } = &app.doc().find_shape(id).unwrap().kind else {
+            panic!("expected the enlarged bitmap");
+        };
+        assert_eq!(crate::bitmap_fx::decode(png).unwrap().as_raw().as_slice(), same.pixels());
+        app.undo();
+        assert_eq!(app.doc(), &before);
+    }
+
+    #[test]
     fn deletion_addition_and_blank_images() {
         let code = row(&["A"], 6);
         let blank = Bitmap::solid(code.width(), code.height(), [255; 4]).unwrap();

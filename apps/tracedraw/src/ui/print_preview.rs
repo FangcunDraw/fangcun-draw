@@ -2319,7 +2319,9 @@ pub fn inline_preview(app: &mut App, ui: &mut Ui, st: &PrintState) {
     let n = ip.sheets.pages.len();
     ip.sheet = ip.sheet.min(n.saturating_sub(1));
     ui.vertical(|ui| {
-        let (area, _) = ui.allocate_exact_size(INLINE_SIZE, egui::Sense::hover());
+        let width = ui.available_width().min(INLINE_SIZE.x);
+        let size = egui::vec2(width, width * INLINE_SIZE.y / INLINE_SIZE.x);
+        let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, Tokens::menu_bar());
         if let Some(page) = ip.sheets.pages.get(ip.sheet) {
@@ -2364,7 +2366,7 @@ pub fn inline_preview(app: &mut App, ui: &mut Ui, st: &PrintState) {
                 egui::StrokeKind::Outside,
             );
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(ip.sheet > 0, egui::Button::new("<"))
                 .rich_tip(tr("status.previous_page"))

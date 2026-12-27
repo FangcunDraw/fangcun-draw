@@ -41,6 +41,8 @@ pub enum B {
     Magnet,
     ArrowUp,
     ArrowDown,
+    ArrowLeft,
+    ArrowRight,
     Star,
     StarOff,
     Flask,
@@ -314,6 +316,18 @@ fn exact(key: &str) -> Option<Src> {
         // The picture property bar.
         "toolbar.edit_bitmap" => Src::Pic(Pic::EditBitmap),
         "toolbar.replace_bitmap" | "aigen.place_again" | "aigen.cand_place" => Src::B(B::Picture),
+        // The gallery of the AI results (#179).
+        "aigen.gallery_enlarge" => Src::Pic(Pic::ZoomPage),
+        "aigen.gallery_compare" => Src::B(B::Parallel),
+        "aigen.gallery_previous" => Src::B(B::ArrowLeft),
+        "aigen.gallery_next" => Src::B(B::ArrowRight),
+        "aigen.make_again" => Src::B(B::Refresh),
+        "aigen.discard" => Src::B(B::Cross),
+        "ai.empty.action.configure_provider" => Src::B(B::Plug),
+        "ai.empty.action.insert_example" => Src::B(B::Wand),
+        "ai.empty.action.open_presets" => Src::B(B::List),
+        "ai.empty.write" | "ai.empty.edit" => Src::B(B::Pencil),
+        "ai.empty.help" => Src::B(B::Book),
         "toolbar.crop_bitmap" => Src::Pic(Pic::CropBitmap),
         "toolbar.trace_bitmap" | "menu.bitmaps.quick_trace" => {
             Src::Pic(Pic::QuickTrace)
@@ -470,7 +484,7 @@ fn exact(key: &str) -> Option<Src> {
         | "docker.new_from_selection" | "find.from_selection" | "export_docker.add_selection"
         | "shelf.add_selection" | "coords.replace" => Src::Glyph(Glyph::SelectAll),
         "docker.step" => Src::B(B::FindNext),
-        "docker.reset_panel" | "toolbox.reset" => Src::B(B::Reset),
+        "docker.reset_panel" | "toolbox.reset" | "options.reset_panel_widths" => Src::B(B::Reset),
         // Pages, guides and the grid.
         "menu.layout.insert_page" | "export_docker.add_pages" | "export_docker.add_current_page" => {
             Src::B(B::PagePlus)
@@ -1377,6 +1391,8 @@ pub fn draw_b(painter: &Painter, r: Rect, b: B, color: Color32) {
         }
         ArrowUp => arrow((8.0, 14.0), (8.0, 2.0), bold),
         ArrowDown => arrow((8.0, 2.0), (8.0, 14.0), bold),
+        ArrowLeft => arrow((14.0, 8.0), (2.0, 8.0), bold),
+        ArrowRight => arrow((2.0, 8.0), (14.0, 8.0), bold),
         Star => star(8.0, 8.5, 6.5, accent(GOLD)),
         StarOff => {
             star(8.0, 8.5, 6.5, paper);

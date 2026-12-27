@@ -170,6 +170,7 @@ impl Default for StepRepeat {
 pub enum AlignTo {
     #[default]
     ActiveObject,
+    Selection,
     PageEdge,
     PageCenter,
     Grid,
@@ -180,6 +181,7 @@ impl AlignTo {
     pub fn id(self) -> &'static str {
         match self {
             AlignTo::ActiveObject => "active",
+            AlignTo::Selection => "selection",
             AlignTo::PageEdge => "page_edge",
             AlignTo::PageCenter => "page_center",
             AlignTo::Grid => "grid",
@@ -190,6 +192,7 @@ impl AlignTo {
     /// name).
     pub fn from_id(id: &str) -> AlignTo {
         match id {
+            "selection" => AlignTo::Selection,
             "page_edge" => AlignTo::PageEdge,
             "page_center" => AlignTo::PageCenter,
             "grid" => AlignTo::Grid,

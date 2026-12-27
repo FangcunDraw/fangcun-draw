@@ -11,6 +11,8 @@ use egui::Ui;
 
 #[path = "properties_classic.rs"]
 mod classic;
+#[path = "properties_cards.rs"]
+mod cards;
 use tracedraw_core::document::FillLook;
 use tracedraw_core::patch::{FillField, FillMix, StrokeField, StrokeMix};
 use tracedraw_core::{
@@ -56,6 +58,9 @@ pub(crate) fn tab_fill(active: bool, hovered: bool) -> egui::Color32 {
         Tokens::tab()
     }
 }
+
+#[path = "panel_tab_row.rs"]
+mod panel_tab_row;
 
 /// A docker tab column: the open dockers of the column at `place` as
 /// vertical tabs (an icon on top, the name running downwards), grey, the
@@ -859,9 +864,7 @@ pub fn floating_dockers(app: &mut App, ctx: &egui::Context) {
             ui.set_min_size(ui.available_size());
             docker_title(app, ui, tab, DockerPlace::Floating);
             let content = ui.available_rect_before_wrap();
-            let inner = content.shrink2(egui::vec2(8.0, 6.0));
-            let mut page = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-            page.set_clip_rect(content.intersect(ui.clip_rect()));
+            let mut page = crate::ui::docker_form::page_ui(ui, content, app.settings.panels.density);
             ui.advance_cursor_after_rect(content);
             docker_page(app, &mut page, tab);
         });
@@ -950,9 +953,7 @@ fn own_window(app: &mut App, ctx: &egui::Context, tab: DockerTab) {
                 ui.set_min_size(ui.available_size());
                 docker_title(app, ui, tab, DockerPlace::Floating);
                 let content = ui.available_rect_before_wrap();
-                let inner = content.shrink2(egui::vec2(8.0, 6.0));
-                let mut page = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-                page.set_clip_rect(content.intersect(ui.clip_rect()));
+                let mut page = crate::ui::docker_form::page_ui(ui, content, app.settings.panels.density);
                 ui.advance_cursor_after_rect(content);
                 docker_page(app, &mut page, tab);
             });
@@ -1461,7 +1462,7 @@ pub fn dockers(app: &mut App, ui: &mut Ui, place: DockerPlace) {
         .docker_below(place)
         .filter(|_| !crate::ui::phone::phone());
     let (Some(below), Some(i)) = (stacked, place.column_index()) else {
-        docker_part(app, ui, front, place);
+        docker_part(app, ui, front, place, false);
         return;
     };
     let (upper, divider, lower) = stack_rects(full, app.docker_stacks[i].split);
@@ -1469,7 +1470,7 @@ pub fn dockers(app: &mut App, ui: &mut Ui, place: DockerPlace) {
         .data_mut(|d| d.insert_temp(lower_top_id(place), (nr, lower.top())));
     let mut up = ui.new_child(egui::UiBuilder::new().max_rect(upper));
     up.set_clip_rect(upper.intersect(ui.clip_rect()));
-    docker_part(app, &mut up, front, place);
+    docker_part(app, &mut up, front, place, false);
     let resp = ui
         .interact(
             divider,
@@ -1499,25 +1500,34 @@ pub fn dockers(app: &mut App, ui: &mut Ui, place: DockerPlace) {
     }
     let mut low = ui.new_child(egui::UiBuilder::new().max_rect(lower));
     low.set_clip_rect(lower.intersect(ui.clip_rect()));
-    docker_part(app, &mut low, below, place);
+    docker_part(app, &mut low, below, place, true);
     ui.advance_cursor_after_rect(full);
 }
 
 /// One docker of a column in the room `ui` gives it: its title bar, then
 /// its page.
-fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace) {
+fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace, lower: bool) {
     let full = ui.max_rect();
     docker_title(app, ui, front, place);
     let content = egui::Rect::from_min_max(egui::pos2(full.left(), full.top() + TITLE_H), full.max);
+    let page_top = content.top();
+    let content = panel_tab_row::show(app, ui, place, front, content);
     ui.painter()
         .rect_filled(content, 0.0, crate::theme::Tokens::field());
     // The docker keeps the width it was given (its default or the one the
     // user dragged it to): the page lies in a child that never widens the
     // panel, clipped to the docker, so no section can push it wider.
-    let inner = content.shrink2(egui::vec2(8.0, 6.0));
-    let mut page = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-    page.set_clip_rect(content.intersect(ui.clip_rect()));
+    let mut page = crate::ui::docker_form::page_ui(ui, content, app.settings.panels.density);
+    // Recover the tab strip's height from the gaps above the order list
+    // and the outline opacity slider. Keep the controls at their full size.
+    if matches!(front, DockerTab::FitToPath | DockerTab::Properties) && content.top() > page_top {
+        let gap = &mut page.spacing_mut().item_spacing.y;
+        *gap = (*gap - 1.0).max(1.0);
+    }
+    #[cfg(test)]
+    let initial_width = page.max_rect().width();
     ui.advance_cursor_after_rect(content);
+    super::panel_motion::switch(&mut page, ui.id().with(("column", place as u8, lower)), front);
     // Another program's window covers the whole page (external_panel.rs).
     if front == DockerTab::External {
         let clipped = content.intersect(ui.clip_rect());
@@ -1540,7 +1550,7 @@ fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace)
     // that every section keeps to the docker.
     #[cfg(test)]
     {
-        let need = page.min_rect().width() - inner.width();
+        let need = page.min_rect().width() - initial_width;
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::new("docker_overflow"), need));
     }
@@ -1561,15 +1571,18 @@ fn docker_title(app: &mut App, ui: &mut Ui, tab: DockerTab, place: DockerPlace) 
         "docker.title_desc"
     };
     let resp = resp.rich_tip(format!("{}\n{}", tab_name(tab), tr(desc)));
-    ui.painter()
-        .rect_filled(bar, 0.0, crate::theme::Tokens::tab_strip());
-    ui.painter().text(
-        egui::pos2(bar.left() + 7.0, bar.center().y),
-        egui::Align2::LEFT_CENTER,
-        tab_name(tab),
-        egui::FontId::proportional(12.0),
-        Tokens::text(),
-    );
+    let shared = super::panel_header::docker(app, ui, bar, tab, place);
+    if !shared {
+        ui.painter()
+            .rect_filled(bar, 0.0, crate::theme::Tokens::tab_strip());
+        ui.painter().text(
+            egui::pos2(bar.left() + 7.0, bar.center().y),
+            egui::Align2::LEFT_CENTER,
+            tab_name(tab),
+            egui::FontId::proportional(12.0),
+            Tokens::text(),
+        );
+    }
     // A panel in a window of its own moves with that window, by the
     // system's title bar; dragging docks only within the main window.
     if resp.drag_started_by(egui::PointerButton::Primary)
@@ -1606,6 +1619,9 @@ fn docker_title(app: &mut App, ui: &mut Ui, tab: DockerTab, place: DockerPlace) 
             docker_context_menu(app, ui, tab);
         })
     });
+    if shared {
+        return;
+    }
     let grey = crate::theme::Tokens::text_dim();
     // Close, at the right end.
     let close = egui::Rect::from_center_size(
@@ -1838,14 +1854,14 @@ fn fill_look_row(app: &App, ui: &mut Ui, look: &mut FillLook) -> bool {
 /// its editor and a cross; Add Fill puts a copy of the fill on top. It
 /// shows only while the object has a fill (`has_fill`): the first fill
 /// comes from the kinds above it, not from this button (#487).
-/// The object's opacity beside its fill and its outline colour (#1818):
+/// The object's opacity beside its fill, outline colour and appearance (#1818):
 /// one slider, 100 % solid, for the whole object, fill and outline
 /// together (an object has one transparency, so the two cannot differ).
 /// It is the Transparency section's uniform transparency the other way
 /// round, and a change makes it uniform for the whole object. With
 /// another kind of transparency (a fountain, a pattern, a texture), or
 /// kinds that differ across the selection, it is shown off: the
-/// Transparency section changes those. `salt` keeps the two apart.
+/// Transparency section changes those. `salt` keeps the sliders apart.
 fn object_opacity_row(app: &mut App, ui: &mut Ui, salt: &str) {
     use crate::mixed::TransparencyField as F;
     let (mut set, current, mixed, has_selection) = crate::ui::toolbar::transparency_state(app);
@@ -1859,13 +1875,18 @@ fn object_opacity_row(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.add_space(4.0);
     // One tip over the slider, its box and the box's arrows.
     let tip = crate::ui::tips::keyed("docker.object_opacity");
+    let label = if salt == "appearance" {
+        "toolbar.opacity"
+    } else {
+        "docker.object_opacity"
+    };
     let resp = ui
         .push_id(("object_opacity", salt), |ui| {
             crate::ui::tips::tip_over(ui, tip, |ui| {
                 ui.add_enabled(
                     has_selection && plain,
                     crate::ui::Slider::new(&mut opacity, 0.0..=100.0)
-                        .text(tr("docker.object_opacity"))
+                        .text(tr(label))
                         .suffix(" %")
                         .mixed(amount_mixed),
                 )
@@ -2359,6 +2380,7 @@ fn properties(app: &mut App, ui: &mut Ui) {
     // A jump from elsewhere (F11 to the fill, the outline from the status
     // bar) opens that section.
     if let Some(i) = app.properties_open.take() {
+        cards::clear(ui);
         let id = if i == 0 { "fill" } else { "outline" };
         app.settings.properties_closed.retain(|c| c != id);
         app.settings.properties_tab = id.to_string();
@@ -2408,20 +2430,30 @@ fn properties(app: &mut App, ui: &mut Ui) {
     sections.push(("effects", "docker.fx", SectionIcon::Effects));
     // A drop shadow has its row in FX, with its eye and Edit; the
     // section of its own that showed it a second time is gone (#4676).
+    let classic = app.settings.properties_classic;
+    let search = if classic {
+        cards::Search::default()
+    } else {
+        sections.extend([
+            ("appearance", "docker.group_appearance", SectionIcon::Tool(crate::tools::Tool::ColorEyedropper)),
+            ("transform", "docker.transformations", SectionIcon::Tool(crate::tools::Tool::FreeTransform)),
+        ]);
+        cards::search(ui)
+    };
     sections.push(("summary", "docker.summary", SectionIcon::Summary));
     // The classic layout shows one section, picked by its tab.
-    let classic = app.settings.properties_classic;
     let ids: Vec<&str> = sections.iter().map(|(id, _, _)| *id).collect();
     let tab = classic::shown_tab(app, &ids);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
+        let slot = ((ui.available_width() - 30.) / sections.len() as f32 - 2.).clamp(22., 28.);
         for (id, key, icon) in &sections {
             let open = if classic {
                 tab == Some(*id)
             } else {
                 !app.settings.properties_closed.iter().any(|c| c == id)
             };
-            let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, 26.0), egui::Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(slot, 26.0), egui::Sense::click());
             let fill = if open {
                 Some(Tokens::tool_active())
             } else if resp.hovered() {
@@ -2451,6 +2483,7 @@ fn properties(app: &mut App, ui: &mut Ui) {
             if clicked && classic {
                 app.settings.properties_tab = id.to_string();
             } else if clicked {
+                cards::clear(ui);
                 let beside = ui.input(|i| i.modifiers.command || i.modifiers.shift);
                 let shown: Vec<&str> = sections.iter().map(|(id, _, _)| *id).collect();
                 pick_section(app, id, &shown, beside);
@@ -2458,22 +2491,29 @@ fn properties(app: &mut App, ui: &mut Ui) {
         }
         // The switch between the grouped layout and the classic one, at
         // the end of the row.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            classic::layout_button(app, ui);
-        });
+        classic::layout_button(app, ui);
     });
     ui.add_space(2.0);
+    if !sections.iter().any(|(id, key, _)| search.visible(id, key)) {
+        ui.label(tr("docker.properties_empty"));
+    }
     for (id, key, _) in sections {
+        if !search.visible(id, key) {
+            continue;
+        }
         if classic {
             if tab != Some(id) {
                 continue;
             }
             classic::title(ui, &tr(key));
-        } else if !section_header(app, ui, id, &tr(key)) {
+        } else if !card_header(app, ui, id, &tr(key), search.active()) {
             continue;
         }
+        search.highlights(ui, id);
         ui.add_space(2.0);
-        match id {
+        cards::body(ui, id, classic, |ui| match id {
+            "appearance" => cards::appearance(app, ui),
+            "transform" => cards::transform(app, ui),
             "qr" => {
                 if let Some(qr) = &first.qr {
                     qr_section(app, ui, first.id, qr);
@@ -2733,7 +2773,7 @@ fn properties(app: &mut App, ui: &mut Ui) {
             }
             "summary" => summary_section(app, ui, &shapes),
             _ => {}
-        }
+        });
         ui.add_space(6.0);
     }
 }
@@ -3586,7 +3626,7 @@ fn section_button_id(id: &str) -> egui::Id {
 }
 
 /// Every section the Properties docker can show, whatever is selected.
-const PROPERTIES_SECTIONS: [&str; 8] = [
+const PROPERTIES_SECTIONS: [&str; 10] = [
     "qr",
     "outline",
     "fill",
@@ -3594,6 +3634,8 @@ const PROPERTIES_SECTIONS: [&str; 8] = [
     "corners",
     "effects",
     "character",
+    "appearance",
+    "transform",
     "summary",
 ];
 
@@ -3704,15 +3746,22 @@ fn dash_button(ui: &mut Ui, dash: &[f64], on: bool, tip: &str) -> bool {
 /// A Properties section's header: a bar with the open or closed triangle
 /// and the title; a click opens or closes the section. True when open.
 fn section_header(app: &mut App, ui: &mut Ui, id: &str, title: &str) -> bool {
-    let open = !app.settings.properties_closed.iter().any(|c| c == id);
-    let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::click());
+    card_header(app, ui, id, title, false)
+}
+
+fn card_header(app: &mut App, ui: &mut Ui, id: &str, title: &str, searching: bool) -> bool {
+    let open = searching || !app.settings.properties_closed.iter().any(|c| c == id);
+    let (mut rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover());
+    cards::reset_button(app, ui, id, &mut rect);
+    let resp = ui.interact(rect, ui.id().with(("property_header", id)), egui::Sense::click());
     let fill = if resp.hovered() {
         Tokens::tool_hover()
     } else {
         crate::theme::Tokens::control_fill()
     };
     ui.painter().rect_filled(rect, 2.0, fill);
+    let amount = super::panel_motion::openness(ui, resp.id, open);
     if open {
         // An open section is marked in the accent down its left edge,
         // so the sections stand apart from the groups inside (#2573).
@@ -3727,34 +3776,22 @@ fn section_header(app: &mut App, ui: &mut Ui, id: &str, title: &str) -> bool {
                 ne: 0,
                 se: 0,
             },
-            Tokens::ACCENT,
+            Tokens::ACCENT.gamma_multiply(amount),
         );
     }
     let c = egui::pos2(rect.left() + 10.0, rect.center().y);
-    let points = if open {
-        vec![
-            c + egui::vec2(-4.0, -2.0),
-            c + egui::vec2(4.0, -2.0),
-            c + egui::vec2(0.0, 3.0),
-        ]
-    } else {
-        vec![
-            c + egui::vec2(-2.0, -4.0),
-            c + egui::vec2(3.0, 0.0),
-            c + egui::vec2(-2.0, 4.0),
-        ]
-    };
+    let points = super::panel_motion::arrow_points(amount, c, 4.);
     ui.painter().add(egui::epaint::PathShape::convex_polygon(
         points,
         Tokens::icon(),
         egui::Stroke::NONE,
     ));
-    ui.painter().text(
+    ui.painter().with_clip_rect(rect).text(
         egui::pos2(rect.left() + 20.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         title,
         crate::theme::bold(12.5),
-        Tokens::text(),
+        if searching { crate::theme::link_color() } else { Tokens::text() },
     );
     let resp = resp.rich_tip_with(|| format!("{title}\n{}", tr("docker.section_desc")));
     // Style indicators (#1439): a mark at the end of the bar when the
@@ -3783,6 +3820,11 @@ fn section_header(app: &mut App, ui: &mut Ui, id: &str, title: &str) -> bool {
         }
     });
     if resp.clicked() {
+        if searching {
+            cards::clear(ui);
+            app.settings.properties_closed.retain(|item| item != id);
+            return true;
+        }
         toggle_section(app, id);
         return !open;
     }
@@ -6303,6 +6345,152 @@ pub(crate) fn history_focused(app: &App, ctx: &egui::Context) -> bool {
         && history_keys_enabled(app, ctx)
 }
 
+/// A single Undo may affect only selection. Only explicit step jumps
+/// should keep undoing until the document reaches a target revision.
+#[derive(Debug, PartialEq, Eq)]
+enum HistoryAction {
+    Restore(usize),
+    Undo,
+    Redo,
+}
+
+fn history_actions(
+    ui: &mut Ui,
+    current: usize,
+    step: usize,
+    can_undo: bool,
+    can_redo: bool,
+) -> Option<HistoryAction> {
+    use crate::menu_model::{DisabledReason, MenuItem, MenuModel};
+    let _scope = crate::ui::context_menus::Scope::new(&Default::default(), "history");
+    let command = |id: &str, shortcut: &str, on: bool| {
+        let item = MenuItem::new(id, id);
+        let item = if shortcut.is_empty() {
+            item
+        } else {
+            item.with_shortcut(shortcut)
+        };
+        if on {
+            item
+        } else {
+            item.disabled(DisabledReason::NothingToUndo)
+        }
+    };
+    let model = MenuModel::with_groups(vec![
+        vec![command("history.restore_step", "", current != step)],
+        vec![
+            command("menu.edit.undo", "Ctrl+Z", can_undo),
+            command("menu.edit.redo", "Ctrl+Shift+Z", can_redo),
+        ],
+    ])
+    .ok()?;
+    let mut selected = None;
+    for (i, group) in model.groups().iter().enumerate() {
+        if i != 0 {
+            crate::ui::menus::sep(ui);
+        }
+        for row in group {
+            let (destination, why) = match row.id() {
+                "history.restore_step" => (HistoryAction::Restore(step), "history.at_step"),
+                "menu.edit.undo" => (HistoryAction::Undo, "history.at_start"),
+                _ => (HistoryAction::Redo, "history.at_end"),
+            };
+            let tip = row.disabled_reason().map(|_| tr(why));
+            if crate::ui::menus::item_tip(
+                ui,
+                row.id(),
+                row.shortcut().unwrap_or(""),
+                row.is_enabled(),
+                tip.as_deref(),
+            ) {
+                selected = Some(destination);
+                ui.close();
+            }
+        }
+    }
+    selected
+}
+
+#[cfg(test)]
+mod history_popup_tests {
+    use super::*;
+
+    #[test]
+    fn ui_pr337_shots() {
+        use crate::ui::{context_menu_filter as filter, menus};
+        let mut preferences = filter::Preferences::default();
+        preferences.set_order("canvas_object", "", &["menu.edit.delete", "menu.edit.copy"]);
+        let _scope = filter::Scope::new(&preferences, "canvas_object");
+        let keys = ["menu.edit.cut", "menu.edit.delete", "menu.edit.copy"];
+        assert_eq!(
+            &*filter::ordered_keys(&keys),
+            &["menu.edit.copy", "menu.edit.cut", "menu.edit.delete"],
+        );
+        let context = crate::theme::ui_context();
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(180., 150.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                menus::menu_popup_style(ui.style_mut());
+                assert_eq!(menus::body(ui, |ui| history_actions(ui, 0, 1, false, true)), None);
+                assert!(ui.min_rect().width() <= 180.);
+            },
+        );
+        output.textures_delta.clear();
+        for (index, expected) in [
+            (0, HistoryAction::Restore(2)),
+            (1, HistoryAction::Undo),
+            (2, HistoryAction::Redo),
+        ] {
+            let mut output = context.run_ui(Default::default(), |ui| {
+                menus::replay::start(index);
+                let action = history_actions(ui, 1, 2, true, true);
+                let (_, rows) = menus::replay::finish();
+                assert_eq!(rows, 3);
+                assert_eq!(action.as_ref(), Some(&expected));
+                menus::replay::start(index);
+                let disabled = history_actions(ui, 1, 1, false, false);
+                menus::replay::finish();
+                assert_eq!(disabled, None);
+            });
+            output.textures_delta.clear();
+        }
+        crate::batch_shot::render("337", 272., 176., |ui| {
+            menus::menu_popup_style(ui.style_mut());
+            menus::body(ui, |ui| {
+                menus::item(ui, "menu.edit.cut", "Ctrl+X", true);
+                menus::item(ui, "menu.edit.copy", "Ctrl+C", true);
+                menus::item(ui, "menu.edit.paste", "Ctrl+V", false);
+                menus::sep(ui);
+                menus::sub(ui, "menu.object.order", |_| {});
+                menus::sep(ui);
+                menus::item(ui, "menu.edit.delete", "Delete", true);
+            });
+        });
+        crate::batch_shot::render("337-history", 272., 100., |ui| {
+            menus::menu_popup_style(ui.style_mut());
+            menus::body(ui, |ui| history_actions(ui, 1, 0, true, false));
+        });
+    }
+}
+
+fn history_step_symbol(label: Option<&str>) -> &'static str {
+    match label {
+        None => "○",
+        Some("Insert Page" | "Delete Page" | "Move Page" | "Resize Page") => "▤",
+        Some("Create Object" | "New Layer" | "New Master Layer") => "+",
+        Some("Delete" | "Delete Layer") => "−",
+        Some("Transform" | "Align" | "Distribute") => "↔",
+        Some("Fill" | "Outline" | "Layer Color") => "◆",
+        Some(_) => "•",
+    }
+}
+
 fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
     use egui::Key;
     let (undo, redo) = app.engine.history_labels();
@@ -6399,25 +6587,42 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
         }
     }
     ui.spacing_mut().scroll.floating_allocated_width = docker_bar_room(&ui.spacing().scroll);
+    let mut action = None;
     let list = scroll.show_rows(ui, height, total + 1, |ui, rows| {
         let labels = undo.iter().chain(redo.iter().rev()).copied().map(Some);
         for (step, label) in rows
             .clone()
             .zip(std::iter::once(None).chain(labels).skip(rows.start))
         {
+            let symbol = history_step_symbol(label);
             let label = label
                 .map(crate::i18n::history_label)
                 .unwrap_or_else(|| tr("history.first"));
-            let mut text = egui::RichText::new(format!("{step}   {label}"));
+            let mut text = egui::RichText::new(format!("{step}   {symbol}   {label}"));
             if step > current {
                 text = text.color(Tokens::text_dim());
+            } else if step == current {
+                text = text.strong();
             }
             let row = ui.add(
                 egui::Button::selectable(step == current, text)
-                    .min_size(egui::vec2(ui.available_width(), height))
+                    .min_size(egui::vec2((ui.available_width() - 10.0).max(0.0), height))
                     .sense(egui::Sense::CLICK)
                     .truncate(),
             );
+            if let Some(popup) = egui::Popup::context_menu(&row)
+                .style(crate::ui::menus::menu_popup_style)
+                .show(|ui| {
+                    crate::ui::menus::body(ui, |ui| {
+                        history_actions(ui, current, step, app.undo_label().is_some(), app.redo_label().is_some())
+                    })
+                })
+            {
+                if let Some(destination) = popup.inner {
+                    action = Some(destination);
+                    focus.request_focus();
+                }
+            }
             let desc = if step == current {
                 "docker.undo_row_last_desc"
             } else if step < current {
@@ -6425,12 +6630,30 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
             } else {
                 "history.forward"
             };
+            let x = row.rect.right() + 5.0;
+            let ink = if step <= current {
+                Tokens::text()
+            } else {
+                Tokens::border()
+            };
+            let from = if step == 0 { row.rect.center().y } else { row.rect.top() };
+            let to = if step == total {
+                row.rect.center().y
+            } else {
+                row.rect.bottom() + ui.spacing().item_spacing.y
+            };
+            ui.painter().vline(x, from..=to, egui::Stroke::new(1.0, ink));
+            ui.painter().circle_filled(
+                egui::pos2(x, row.rect.center().y),
+                if step == current { 3.0 } else { 1.5 },
+                ink,
+            );
             if row
                 .rich_tip_with(|| {
                     if step == 0 && current == 0 {
                         label
                     } else {
-                        format!("{label}\n{}", tr(desc))
+                        format!("{step} · {label}\n{}", tr(desc))
                     }
                 })
                 .clicked()
@@ -6446,14 +6669,23 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
         offset: list.state.offset.y,
     };
     ui.data_mut(|d| d.insert_temp(focus.id, view));
-    if let Some(step) = target.filter(|&step| step != current) {
-        jump_history(app, step);
-        ui.ctx().request_repaint();
+    match action.or_else(|| target.map(HistoryAction::Restore)) {
+        Some(HistoryAction::Undo) => app.undo(),
+        Some(HistoryAction::Redo) => app.redo(),
+        Some(HistoryAction::Restore(step)) if step != current => jump_history(app, step),
+        _ => return,
     }
+    ui.ctx().request_repaint();
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn timeline_symbols_distinguish_document_operations() {
+        use super::history_step_symbol;
+        assert_ne!(history_step_symbol(Some("Fill")), history_step_symbol(Some("Transform")));
+        assert_ne!(history_step_symbol(None), history_step_symbol(Some("Create Object")));
+    }
     use super::*;
 
     fn add_history_shape(app: &mut App, x: f64) -> tracedraw_core::ShapeId {

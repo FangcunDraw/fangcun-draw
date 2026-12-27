@@ -227,6 +227,9 @@ pub struct AiPrefs {
     /// The model that makes pictures, when the service can (empty: the
     /// service's usual one; at an address of the user's, no pictures).
     pub image_model: String,
+    /// Last selected image model for each built-in image provider.
+    #[serde(default)]
+    pub image_models_by_provider: std::collections::BTreeMap<String, String>,
     /// The most tokens a reply of the Messages API may have (#1011); see
     /// [`AiPrefs::max_tokens`].
     pub max_tokens: u32,
@@ -245,6 +248,7 @@ impl Default for AiPrefs {
             remember_key: false,
             show_bar: true,
             image_model: String::new(),
+            image_models_by_provider: Default::default(),
             max_tokens: DEFAULT_MAX_TOKENS,
             mock: false,
         }
@@ -1011,7 +1015,25 @@ impl App {
             self.cancel_online_upscale();
             crate::upscale::cancel_download();
             self.assistant_requests.cancel_all();
+            self.assistant_capabilities.stop_checks();
         }
+    }
+
+    /// An endpoint change invalidates both model lists, including unfinished
+    /// lookups. Never consume another service's key, consent or test result.
+    /// A drawing request is not a model lookup and stays in flight.
+    pub(crate) fn ai_forget_service(&mut self) {
+        self.ai.key.clear();
+        self.settings.ai.key.clear();
+        self.settings.ai.remember_key = false;
+        self.ai.models.clear();
+        if self.ai.pending.as_ref().is_some_and(|p| matches!(p.job, Job::Models)) {
+            self.ai_cancel();
+        }
+        if matches!(self.ai.status, AiStatus::Listed(_) | AiStatus::Failed(_)) {
+            self.ai.status = AiStatus::Idle;
+        }
+        self.ai_image.forget_model_list();
     }
 
     /// Fetch the service's list of models for the model lists.
@@ -1966,6 +1988,7 @@ mod tests {
         };
         app.ai.models = s(&["gpt-x", "gpt-y"]);
         app.ai_image.models = s(&["gpt-image-1"]);
+        app.ai_image.models_scope = app.ai_image_prefs().map(|p| (p.provider, p.endpoint()));
         assert_eq!(
             app.ai_model_choices(),
             s(&["my-tuned-model", "gpt-x", "gpt-y"])

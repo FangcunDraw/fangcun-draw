@@ -10,11 +10,12 @@ distribute, see Distribute).
 
 Six picture buttons: left edges, centres on a vertical line (the same
 x), right edges; top edges, centres on a horizontal line (the same y),
-bottom edges. Under them, what they align to:
+bottom edges. Choose the reference in the list above them:
 
 | Align to | Target |
 |---|---|
 | Active object (default) | the last object selected; with one object selected, the page |
+| Selection extent | the bounding box of all selected objects, including outlines when Use Outline is on |
 | Page edge | the page's edges (left edges to its left edge, centres to its middle, ...) |
 | Page center | the page's centre point (left edges at its x, top edges at its y, ...) |
 | Grid | each object on its own: the edge or centre goes to the nearest document grid line, counted from the ruler origin every grid spacing |

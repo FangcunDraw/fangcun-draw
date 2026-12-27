@@ -324,6 +324,25 @@ pub fn is_direction_mark(c: char) -> bool {
     )
 }
 
+/// Suggest a name for export or print. Never rewrite a user-selected path.
+/// Keep the spelling of the last suffix and preserve unrelated dots.
+pub(crate) fn suggested_export_name(stem: &str, ext: &str) -> String {
+    if ext.is_empty() {
+        return stem.to_owned();
+    }
+    let mut base = stem;
+    let mut suffix = None;
+    while let Some((prefix, tail)) = base.rsplit_once('.') {
+        if prefix.is_empty() || !tail.eq_ignore_ascii_case(ext) {
+            break;
+        }
+        suffix.get_or_insert(tail);
+        base = prefix;
+    }
+    let suffix = suffix.unwrap_or(ext);
+    format!("{base}.{suffix}")
+}
+
 /// A file name typed or made from a drawing's name, ready to be written
 /// in any language: direction marks and control characters go, folder
 /// separators become `_`, and so do the characters Windows refuses in a

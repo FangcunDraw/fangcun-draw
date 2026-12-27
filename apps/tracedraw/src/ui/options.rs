@@ -15,6 +15,9 @@ use crate::ui::tips::RichTip;
 use egui::{Context, Ui};
 use tracedraw_core::{geometry::Size, Color, Command, Fill};
 
+#[path = "settings_cards.rs"]
+mod cards;
+
 /// Which dialog a page belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionsSet {
@@ -314,6 +317,8 @@ impl OptionsPage {
 /// the depth the history had.
 pub struct OptionsSnapshot {
     settings: crate::settings::Settings,
+    // Session only. Cancel must restore the key together with its endpoint.
+    ai_session_key: crate::assistant::provider::Secret,
     language: String,
     units: Units,
     nudge_mm: f64,
@@ -372,6 +377,7 @@ impl OptionsSnapshot {
     pub fn take(app: &App) -> Self {
         OptionsSnapshot {
             settings: app.settings.clone(),
+            ai_session_key: crate::assistant::provider::Secret::new(app.ai.key.clone()),
             language: crate::i18n::language(),
             units: app.units,
             nudge_mm: app.nudge_mm,
@@ -438,6 +444,12 @@ impl OptionsSnapshot {
         }
         crate::i18n::set_language(&self.language);
         crate::i18n::set_terms(&self.settings.interface_terms);
+        if app.settings.ai.provider != self.settings.ai.provider
+            || app.settings.ai.endpoint() != self.settings.ai.endpoint()
+        {
+            app.ai_forget_service();
+        }
+        app.ai.key = self.ai_session_key.expose().to_owned();
         app.settings = self.settings;
         // The default tab spacing acts at once while the dialog is open.
         tracedraw_core::set_default_tab_step(app.settings.default_tab_mm);
@@ -518,7 +530,10 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
         app.settings.spelling.dictionary_folder = Some(dir);
     }
     let set = app.options_page.set();
-    let width = if app.options_page == OptionsPage::ContextMenus {
+    let cards_open = cards::active(ctx);
+    let width = if cards_open {
+        (ctx.content_rect().width() - 16.0).clamp(164.0, 887.0)
+    } else if app.options_page == OptionsPage::ContextMenus {
         (ctx.content_rect().width() - 16.0).clamp(200.0, 887.0)
     } else {
         887.0
@@ -526,12 +541,21 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
     let compact = width < 887.0;
     let mut ok = false;
     let mut cancel = false;
+    let height = if cards_open {
+        (ctx.content_rect().height() - 16.0).clamp(250.0, 663.0 + TABS_H)
+    } else {
+        663.0 + TABS_H
+    };
     let x_closed = chrome::dialog(
         ctx,
         "options_dialog",
         &set.title(),
-        egui::vec2(width, 663.0 + TABS_H),
+        egui::vec2(width, height),
         |ui| {
+            if cards_open {
+                (ok, cancel) = cards::show(app, ui);
+                return;
+            }
             let body = ui.max_rect();
             let content_width = if compact { body.width() - 28.0 } else { 859.0 };
             let tabs = egui::Rect::from_min_size(
@@ -558,11 +582,12 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
             // page list; while it holds text the list shows what it found
             // (#4565).
             let search = egui::Rect::from_min_size(list.min, egui::vec2(list_width, SEARCH_H));
+            let entry = search.translate(egui::vec2(0.0, SEARCH_H + 5.0));
             let list = egui::Rect::from_min_max(
-                list.min + egui::vec2(0.0, SEARCH_H + 5.0),
-                list.max,
+                entry.left_bottom() + egui::vec2(0.0, 5.0), list.max,
             );
             let query = search_field(ui, search);
+            cards::entry(ui, entry);
             if query.is_empty() {
                 page_list(app, ui, list, set);
             } else {
@@ -653,6 +678,9 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
             s.restore(app);
         }
         *close = true;
+    }
+    if *close {
+        cards::close(ctx);
     }
 }
 
@@ -826,6 +854,16 @@ fn search_field(ui: &mut Ui, rect: egui::Rect) -> String {
     query
 }
 
+/// Both views search the same index of complete Options pages.
+fn cached_settings_index(app: &mut App, ctx: &Context) -> std::sync::Arc<Vec<SettingEntry>> {
+    if let Some(index) = ctx.data(|d| d.get_temp(search_index_id())) {
+        return index;
+    }
+    let index = std::sync::Arc::new(settings_index(app, ctx));
+    ctx.data_mut(|d| d.insert_temp(search_index_id(), index.clone()));
+    index
+}
+
 /// The settings whose label has `query` in it, in the place of the page
 /// list: a click opens the setting's page with the setting framed.
 fn search_results(app: &mut App, ui: &mut Ui, rect: egui::Rect, query: &str) {
@@ -837,18 +875,7 @@ fn search_results(app: &mut App, ui: &mut Ui, rect: egui::Rect, query: &str) {
         egui::Stroke::new(1.0, crate::theme::Tokens::border()),
         egui::StrokeKind::Inside,
     );
-    let cached: Option<std::sync::Arc<Vec<SettingEntry>>> =
-        ui.ctx().data(|d| d.get_temp(search_index_id()));
-    let index = match cached {
-        Some(i) => i,
-        None => {
-            let ctx = ui.ctx().clone();
-            let i = std::sync::Arc::new(settings_index(app, &ctx));
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(search_index_id(), i.clone()));
-            i
-        }
-    };
+    let index = cached_settings_index(app, ui.ctx());
     let found: Vec<&SettingEntry> = index
         .iter()
         .filter(|e| tr(&e.key).to_lowercase().contains(query))
@@ -4536,8 +4563,71 @@ fn autocorrect_tab(app: &mut App, ui: &mut Ui) {
 
 // ----- Customization -----------------------------------------------------
 
+fn reset_panel_widths(app: &mut App, ui: &mut Ui) -> egui::Response {
+    let reset = ui
+        .ibutton("options.reset_panel_widths")
+        .rich_tip(tr("options.reset_panel_widths_tip"));
+    if reset.clicked() {
+        app.settings.panel_widths.clear();
+        ui.ctx().request_repaint();
+    }
+    reset
+}
+
+#[test]
+fn panel_widths_reset_by_keyboard_and_cancel() {
+    let mut app = App::headless();
+    app.settings.panel_widths.insert("toolbox".into(), 84);
+    let snap = OptionsSnapshot::take(&app);
+    let ctx = crate::theme::ui_context();
+    for pressed in [false, true] {
+        let mut input = egui::RawInput::default();
+        if pressed {
+            input.events.push(egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        let mut out = ctx.run_ui(input, |ui| {
+            reset_panel_widths(&mut app, ui).request_focus();
+        });
+        out.textures_delta.clear();
+    }
+    assert!(app.settings.panel_widths.is_empty());
+    snap.restore(&mut app);
+    assert_eq!(app.settings.panel_widths.get("toolbox"), Some(&84));
+}
+
 /// The interface sizes the Appearance slider offers, in percent.
 const UI_SIZE_RANGE: std::ops::RangeInclusive<f32> = 75.0..=250.0;
+
+fn panel_motion_choice(ui: &mut Ui, reduce: &mut bool) {
+    ui.checkbox(reduce, tr("options.reduce_panel_motion"))
+        .rich_tip(crate::ui::tips::keyed("options.reduce_panel_motion"));
+}
+
+#[cfg(test)]
+#[test]
+fn ui_pr353_shots() {
+    let mut app = App::headless();
+    let ctx = crate::theme::ui_context();
+    let mut frame = ctx.run_ui(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(180., 220.))),
+        ..Default::default()
+    }, |ui| {
+        panel_motion_choice(ui, &mut app.settings.reduce_panel_motion);
+        assert!(ui.min_rect().width() <= 181.);
+    });
+    frame.textures_delta.clear();
+    crate::batch_shot::render("353", 310., 124., |ui| {
+        panel_density_control(ui, &mut app.settings.panels.density);
+        panel_motion_choice(ui, &mut app.settings.reduce_panel_motion);
+        ui.label(tr("options.reduce_panel_motion_desc"));
+    });
+}
 
 /// The interface size `size` (1 is 100 %) as the window is drawn at, in
 /// percent: with the sharp interface on a monitor of `native` pixels per
@@ -4550,6 +4640,26 @@ fn shown_ui_size(size: f32, sharp: bool, native: Option<f32>) -> f32 {
         _ => size,
     };
     (size * 100.0).round()
+}
+
+fn panel_density_control(ui: &mut Ui, density: &mut crate::panel_density::Density) {
+    use crate::panel_density::Density;
+    chrome::section(ui, &tr("options.panel_density"));
+    ui.horizontal_wrapped(|ui| {
+        for (level, key) in [
+            (Density::Compact, "options.panel_density_compact"),
+            (Density::Standard, "options.panel_density_standard"),
+            (Density::Comfortable, "options.panel_density_comfortable"),
+        ] {
+            if ui
+                .radio_value(density, level, tr(key))
+                .rich_tip(crate::ui::tips::pair("options.panel_density", key))
+                .changed()
+            {
+                ui.ctx().request_repaint();
+            }
+        }
+    });
 }
 
 /// Customization > Appearance: where dialogs open, the interface size
@@ -4694,12 +4804,14 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
                 "options.alt_node_icons_tip",
             ));
     }
+    panel_density_control(ui, &mut app.settings.panels.density);
     // Other ways to lay out panels and bars, each off at first so the
     // program stays as it is for whoever leaves them (#3497 #4531 #4983
     // #5135 #4477 #4750).
     if adv {
         layout_choices(app, ui);
     }
+    reset_panel_widths(app, ui);
     let sys = crate::system_prefs::get();
     // Greyed with the reason where the system's text size cannot be read
     // (#1412): macOS has none for programs of this kind.
@@ -4726,6 +4838,7 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
         "options.follow_text_size_title",
         text_size_unread_key(),
     ));
+    panel_motion_choice(ui, &mut app.settings.reduce_panel_motion);
     crate::ui::chrome::section(ui, &tr("options.color_section"));
     grid("appearance_color").show(ui, |ui| {
         row_label(ui, &tr("options.theme"));
@@ -9428,6 +9541,89 @@ mod tests {
         }
         assert_eq!(OptionsPage::Rulers.set(), OptionsSet::Document);
         assert_eq!(OptionsPage::General.set(), OptionsSet::App);
+    }
+
+    #[test]
+    fn panel_density_persists_and_options_cancel_restores_it() {
+        use crate::panel_density::Density;
+        use crate::settings::Settings;
+        let mut app = App::headless();
+        let saved = app.settings.panels.density;
+        let snapshot = OptionsSnapshot::take(&app);
+        for level in Density::ALL {
+            app.settings.panels.density = level;
+            app.settings.panels = app.panel_prefs();
+            let text = serde_json::to_string(&app.settings).unwrap();
+            let back: Settings = serde_json::from_str(&text).unwrap();
+            assert_eq!(back.panels.density, level);
+            app.settings.panels.density = Density::Standard;
+            app.apply_panel_prefs(&back.panels);
+            assert_eq!(app.settings.panels.density, level);
+        }
+        snapshot.restore(&mut app);
+        assert_eq!(app.settings.panels.density, saved);
+        for bad in [r#"{}"#, r#"{"density":5}"#, r#"{"density":"other"}"#] {
+            let prefs: crate::settings::PanelPrefs = serde_json::from_str(bad).unwrap();
+            assert_eq!(prefs.density, Density::Standard);
+        }
+    }
+
+    #[test]
+    fn ui_pr331_shots() {
+        use crate::panel_density::Density;
+        use crate::ui::docker_form;
+        let ctx = crate::theme::ui_context();
+        App::setup_context(&ctx);
+        let theme = crate::theme::theme();
+        crate::ui::apply_theme(&ctx, "high_contrast");
+        for width in [180.0, 320.0] {
+            let mut previous = [0.0; 4];
+            for mut level in Density::ALL {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 380.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut size = [0.0; 4];
+                let mut frame = ctx.run_ui(input, |ui| {
+                    panel_density_control(ui, &mut level);
+                    assert!(ui.min_rect().width() <= width + 1.0);
+                    let content = ui.available_rect_before_wrap();
+                    let mut page = docker_form::page_ui(ui, content, level);
+                    size = [
+                        page.spacing().interact_size.y,
+                        page.spacing().item_spacing.y,
+                        page.max_rect().left() - content.left(),
+                        egui::TextStyle::Body.resolve(page.style()).size,
+                    ];
+                    docker_form::row(&mut page, &tr("options.panel_density"), |ui| {
+                        ui.checkbox(&mut true, tr("options.panel_density_compact"));
+                    });
+                    assert!(page.min_rect().right() <= content.right() + 1.0);
+                    assert_eq!(ui.spacing().item_spacing.y, 3.0);
+                });
+                frame.textures_delta.clear();
+                assert!(size.iter().zip(previous).all(|(a, b)| *a > b));
+                previous = size;
+            }
+        }
+        crate::theme::set_theme(theme);
+        if std::env::var_os("FANGCUN_SHOTS").is_some() {
+            let mut app = App::headless();
+            app.show_welcome = false;
+            app.docker_tab = crate::app::DockerTab::Assistant;
+            app.settings.panels.density = Density::Compact;
+            crate::batch_shot::render("331", 320., 390., |ui| {
+                panel_density_control(ui, &mut app.settings.panels.density);
+                ui.separator();
+                let mut sample = ui.new_child(
+                    egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()),
+                );
+                crate::ui::dockers::dockers(&mut app, &mut sample, crate::app::DockerPlace::Right);
+            });
+        }
     }
 
     #[test]

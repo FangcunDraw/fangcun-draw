@@ -29,6 +29,8 @@ use crate::assistant::variables::{self, VarError, Variables};
 use egui::{Event, ImeEvent, Key, Modifiers};
 use tracedraw_core::ShapeId;
 
+pub(crate) mod conversation;
+
 /// What a key press in the instruction box means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoxAction {
@@ -293,7 +295,8 @@ pub fn choose(app: &mut App, choice: ClarifyChoice) -> ClarifyOutcome {
         return ClarifyOutcome::Failed(SequenceError::Empty);
     };
     app.assistant_panel.input.clear();
-    match choice {
+    let started = web_time::Instant::now();
+    let outcome = match choice {
         ClarifyChoice::FontSize => {
             let intent = Intent::ScaleFont {
                 factor: clarification.direction.factor(),
@@ -325,7 +328,9 @@ pub fn choose(app: &mut App, choice: ClarifyChoice) -> ClarifyOutcome {
             app.assistant_panel.notice = Some(Notice::ObjectSizeUnsupported);
             ClarifyOutcome::ObjectSizeUnsupported
         }
-    }
+    };
+    conversation::clarified(app, choice, outcome, started.elapsed());
+    outcome
 }
 
 /// The targets and intents of the last instruction batch, kept so that
@@ -492,7 +497,7 @@ pub fn status(app: &App) -> PanelStatus {
     if let Some(preview) = app.assistant_sequence.as_ref() {
         if preview.is_valid(app) {
             return PanelStatus::WaitingForApply {
-                count: preview.snapshot.len(),
+                count: preview.target_count(),
             };
         }
         return PanelStatus::PreviewStale;
@@ -500,7 +505,7 @@ pub fn status(app: &App) -> PanelStatus {
     if let Some(preview) = app.assistant_preview.as_ref() {
         if preview.is_valid(app) {
             return PanelStatus::WaitingForApply {
-                count: preview.len(),
+                count: if preview.checked { preview.len() } else { 0 },
             };
         }
         return PanelStatus::PreviewStale;
@@ -675,6 +680,21 @@ pub(crate) fn template_preview(app: &App) -> TemplatePreview {
 /// Submit the instruction box's text: clarify, parse, build a preview, or
 /// continue the previous batch. Never edits the drawing directly.
 pub fn submit(app: &mut App) -> SubmitOutcome {
+    let started = web_time::Instant::now();
+    // Only keep the typed template, never the expanded document values.
+    let input = app
+        .assistant_panel
+        .input
+        .trim()
+        .chars()
+        .take(variables::MAX_TEMPLATE_LEN)
+        .collect();
+    let result = submit_inner(app);
+    conversation::submitted(app, input, result, started.elapsed());
+    result
+}
+
+fn submit_inner(app: &mut App) -> SubmitOutcome {
     let text = match template_preview(app) {
         TemplatePreview::Plain => app.assistant_panel.input.trim().to_string(),
         TemplatePreview::Resolved(text) => text,
@@ -703,7 +723,9 @@ pub fn submit(app: &mut App) -> SubmitOutcome {
         }
     };
 
-    if is_follow_up(&text) {
+    let follow = is_follow_up(&text);
+    app.assistant_panel.sessions.parsed(follow, &intents);
+    if follow {
         let Some(last) = app.assistant_panel.last_batch.clone() else {
             app.assistant_panel.notice = Some(Notice::FollowUpInvalid);
             return SubmitOutcome::FollowUpInvalid;
@@ -782,6 +804,43 @@ pub fn submit(app: &mut App) -> SubmitOutcome {
     }
 }
 
+/// Rebuild only on an explicit change, never on repaint. Replaying the
+/// remaining intents on a copy gives later steps the correct starting
+/// point. A stale card must never rebind itself to the current selection.
+pub(crate) fn check_step(app: &mut App, index: usize, checked: bool) -> Result<(), SequenceError> {
+    let intents = if let Some(plan) = app.assistant_sequence.as_ref() {
+        let rebuilt = plan.with_checked(app, index, checked)?;
+        let selected = rebuilt.steps.iter().map(|step| step.intent).collect();
+        app.assistant_sequence = Some(rebuilt);
+        selected
+    } else {
+        let preview = app.assistant_preview.as_ref().ok_or(SequenceError::Empty)?;
+        if index != 0 || !preview.is_valid(app) {
+            return Err(SequenceError::Blocked);
+        }
+        let preview = app.assistant_preview.as_mut().ok_or(SequenceError::Empty)?;
+        preview.checked = checked;
+        if checked {
+            vec![Intent::Move {
+                direction: preview.direction,
+                distance_mm: preview.distance_mm,
+            }]
+        } else {
+            Vec::new()
+        }
+    };
+    // A pending follow-up must not silently restore a discarded step.
+    if let Some(last) = app
+        .assistant_panel
+        .last_batch
+        .as_mut()
+        .filter(|last| !last.applied)
+    {
+        last.intents = intents;
+    }
+    Ok(())
+}
+
 /// What `apply_current` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyOutcome {
@@ -797,10 +856,24 @@ pub enum ApplyOutcome {
 /// exact-move preview), consuming it. The applied batch's targets stay
 /// remembered for a follow-up.
 pub fn apply_current(app: &mut App) -> ApplyOutcome {
+    if app
+        .assistant_sequence
+        .as_ref()
+        .is_some_and(SequencePreview::is_empty)
+        || app.assistant_preview.as_ref().is_some_and(|p| !p.checked)
+    {
+        return ApplyOutcome::Nothing;
+    }
     if let Some(preview) = app.assistant_sequence.take() {
         let steps = preview.len();
         let plan_id = app.assistant_panel.next_plan_id();
-        return match sequence::apply(app, preview, plan_id) {
+        let selected = conversation::actions(&preview);
+        let started = web_time::Instant::now();
+        let result = sequence::apply(app, preview, plan_id);
+        app.assistant_panel
+            .conversation
+            .finished(selected, result, started.elapsed());
+        return match result {
             Ok(count) => {
                 mark_applied(app, count);
                 ApplyOutcome::Applied { steps, count }
@@ -837,8 +910,11 @@ fn mark_applied(app: &mut App, count: usize) {
 /// Cancel the pending preview and any clarification. An applied batch is
 /// kept for follow-ups; an unapplied one is forgotten.
 pub fn cancel_pending(app: &mut App) {
-    app.assistant_sequence = None;
+    if let Some(mut preview) = app.assistant_sequence.take() {
+        preview.choices.diff.cancel();
+    }
     app.assistant_preview = None;
+    app.assistant_panel.conversation.skipped();
     app.assistant_panel.clarification = None;
     if let Some(last) = app.assistant_panel.last_batch.as_ref() {
         if !last.applied {
@@ -860,6 +936,7 @@ pub fn remember_move_preview(app: &mut App) {
         distance_mm: preview.distance_mm,
     };
     app.assistant_sequence = None;
+    app.assistant_panel.conversation.skipped();
     app.assistant_panel.clarification = None;
     app.assistant_panel.notice = None;
     app.assistant_panel.last_batch = Some(LastBatch {
@@ -882,6 +959,7 @@ pub fn remember_move_applied(
 ) {
     let ids = app.selection.clone();
     app.assistant_sequence = None;
+    app.assistant_panel.conversation.skipped();
     app.assistant_panel.last_batch = Some(LastBatch {
         instance: app.engine.instance(),
         revision: app.engine.revision(),
@@ -936,6 +1014,7 @@ fn same_selection(selection: &[ShapeId], ids: &[ShapeId]) -> bool {
 pub struct PanelState {
     /// The text in the instruction box.
     pub input: String,
+    pub(crate) sessions: super::sessions::State,
     /// Optional session value for {n}, independent of the active document.
     pub variable_count: Option<usize>,
     /// The input method's composition state for the box.
@@ -956,8 +1035,13 @@ pub struct PanelState {
     pub preset_filter: Option<String>,
     /// The latest preset notice shown under the preset list.
     pub preset_notice: Option<crate::assistant::presets::PresetNotice>,
+    /// Which of the panel's sections are folded (E15). The state lives
+    /// here, so a folded section stays folded while the panel is
+    /// closed, reopened or moved to another page in the same session.
+    pub folded_sections: crate::assistant::sections::FoldState,
     /// The preset being renamed, while its new name is typed (E11).
     pub preset_renaming: Option<String>,
+    pub(crate) conversation: conversation::Conversation,
     next_plan_id: u64,
 }
 
@@ -968,9 +1052,20 @@ impl PanelState {
         self.next_plan_id
     }
 
+    /// Whether the panel's section is folded.
+    pub fn is_folded(&self, section: crate::assistant::sections::SectionId) -> bool {
+        self.folded_sections.is_folded(section)
+    }
+
+    /// Fold the panel's section, or unfold it when it was folded.
+    pub fn toggle_section(&mut self, section: crate::assistant::sections::SectionId) {
+        self.folded_sections.toggle(section);
+    }
+
     /// Forget everything bound to the previous drawing: a new document
     /// never inherits the old document's object references.
     pub fn forget_targets(&mut self) {
+        self.conversation = Default::default();
         self.last_batch = None;
         self.clarification = None;
         self.notice = None;

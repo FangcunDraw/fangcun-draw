@@ -95,6 +95,14 @@ fn dim(ui: &mut Ui, text: String) {
 }
 
 pub fn ai_drawing(app: &mut App, ui: &mut Ui) {
+    let ctrl_enter = request(app, ui);
+    draw_actions(app, ui, ctrl_enter);
+    outcome(app, ui);
+}
+
+/// A tall docker can put the actions below the scrolling form. Read the
+/// shortcut from the very same field in both layouts.
+pub(super) fn request(app: &mut App, ui: &mut Ui) -> bool {
     if !app.ai_features_on() {
         crate::ui::ai_ui::banner(app, ui, crate::ui::ai_ui::Need::Drawing);
     }
@@ -115,8 +123,10 @@ pub fn ai_drawing(app: &mut App, ui: &mut Ui) {
             .desired_width(f32::INFINITY),
     );
     // Ctrl+Enter in the request draws.
-    let ctrl_enter =
-        field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command);
+    field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command)
+}
+
+pub(super) fn draw_actions(app: &mut App, ui: &mut Ui, ctrl_enter: bool) {
     // Wrapped: in a narrow panel New conversation goes under Draw.
     ui.horizontal_wrapped(|ui| {
         if app.ai.busy() {
@@ -156,6 +166,9 @@ pub fn ai_drawing(app: &mut App, ui: &mut Ui) {
             app.ai_new_conversation();
         }
     });
+}
+
+pub(super) fn outcome(app: &mut App, ui: &mut Ui) {
     match &app.ai.status {
         AiStatus::Idle => {}
         AiStatus::Waiting => dim(ui, app.ai.waiting_text()),
@@ -193,94 +206,73 @@ pub fn ai_drawing(app: &mut App, ui: &mut Ui) {
     dim(ui, tr("ai.privacy"));
 }
 
+#[path = "provider_cards.rs"]
+mod provider_cards;
+
 /// Service, address, model and key, and whether the key is remembered.
 /// The rows follow the room there is ([`Rows`]): the fields stretch with
 /// a wide panel and each label goes above its field in a narrow one.
 pub fn connection(app: &mut App, ui: &mut Ui) {
-    // The models to pick from: the service's own once listed, else the
-    // usual ones of its kind.
+    let idle = !app.ai.busy() && !app.ai_image.busy();
+    let rows = ui.add_enabled_ui(idle, |ui| {
+        let edit_address = provider_cards::show(app, ui);
+        let prefs = &app.settings.ai;
+        let mut labels = vec![tr("ai.provider"), tr("ai.endpoint"), tr("ai.model"), tr("ai.key")];
+        if prefs.provider == Provider::Anthropic {
+            labels.push(tr("ai.max_tokens"));
+        }
+        if prefs.can_make_pictures() {
+            labels.push(tr("ai.image_model"));
+        }
+        let rows = Rows::of(ui, &labels);
+        let mut provider = prefs.provider;
+        rows.row(ui, &tr("ai.provider"), |ui, w| {
+            let tip = crate::ui::tips::pair("ai.provider", "ai.provider_tip");
+            crate::ui::tips::tip_over(ui, tip, |ui| {
+                crate::ui::keynav::ComboBox::from_id_salt("ai_provider")
+                    .width(w)
+                    .truncate()
+                    .selected_text(tr(provider.key()))
+                    .show_ui(ui, |ui| {
+                        for p in Provider::ALL {
+                            if ui.selectable_label(provider == p, tr(p.key())).clicked() {
+                                provider = p;
+                            }
+                        }
+                    });
+            });
+        });
+        if provider != prefs.provider {
+            provider_cards::switch(app, provider, "", None);
+        }
+        let prefs = &mut app.settings.ai;
+        let old_address = prefs.endpoint();
+        let address = rows.row(ui, &tr("ai.endpoint"), |ui, w| {
+            ui.add(
+                egui::TextEdit::singleline(&mut prefs.endpoint)
+                    .hint_text(prefs.provider.default_endpoint())
+                    .desired_width(w),
+            )
+            .rich_tip(crate::ui::tips::pair("ai.endpoint", "ai.endpoint_tip"))
+        });
+        if edit_address {
+            address.request_focus();
+            address.scroll_to_me(Some(egui::Align::Center));
+        }
+        if address.changed() && old_address != prefs.endpoint() {
+            app.ai_forget_service();
+        }
+        rows
+    }).inner;
+    // Pick suggestions only after a switch has discarded the old lists.
     let choices = app.ai_model_choices();
+    let image_models = app.ai_image_listed_models().to_vec();
     let hidden = app.ai_models_hidden();
     let enabled = app.ai_features_on();
     let mut fetch = false;
     let prefs = &mut app.settings.ai;
     let anthropic = prefs.provider == Provider::Anthropic;
     let pictures = prefs.can_make_pictures();
-    let mut labels = vec![
-        tr("aipreset.label"),
-        tr("ai.provider"),
-        tr("ai.endpoint"),
-        tr("ai.model"),
-        tr("ai.key"),
-    ];
-    if anthropic {
-        labels.push(tr("ai.max_tokens"));
-    }
-    if pictures {
-        labels.push(tr("ai.image_model"));
-    }
-    let rows = Rows::of(ui, &labels);
-
-    rows.row(ui, &tr("aipreset.label"), |ui, w| {
-        let current = crate::ai::preset_of(&*prefs);
-        let shown = current
-            .and_then(|i| crate::ai::PRESETS.get(i))
-            .map(|(k, _, _)| tr(k))
-            .unwrap_or_else(|| tr("aipreset.custom"));
-        crate::ui::keynav::ComboBox::from_id_salt("ai_preset")
-            .width(w)
-            .truncate()
-            .selected_text(shown)
-            .show_ui(ui, |ui| {
-                for (i, (key, provider, endpoint)) in crate::ai::PRESETS.iter().enumerate() {
-                    if ui.selectable_label(current == Some(i), tr(key)).clicked() {
-                        prefs.provider = *provider;
-                        prefs.endpoint = endpoint.to_string();
-                        prefs.model.clear();
-                        prefs.image_model.clear();
-                        app.ai.models.clear();
-                        app.ai_image.models.clear();
-                    }
-                }
-            })
-            .response
-            .rich_tip(tr("aipreset.tip"));
-    });
-    rows.row(ui, &tr("ai.provider"), |ui, w| {
-        let mut provider = prefs.provider;
-        let tip = crate::ui::tips::pair("ai.provider", "ai.provider_tip");
-        if crate::ui::tips::tip_over(ui, tip, |ui| {
-            let mut changed = false;
-            crate::ui::keynav::ComboBox::from_id_salt("ai_provider")
-                .width(w)
-                .truncate()
-                .selected_text(tr(provider.key()))
-                .show_ui(ui, |ui| {
-                    for p in Provider::ALL {
-                        if ui.selectable_label(provider == p, tr(p.key())).clicked() {
-                            provider = p;
-                            changed = true;
-                        }
-                    }
-                });
-            changed
-        }) {
-            // Another kind of service: its own address and model.
-            prefs.provider = provider;
-            prefs.endpoint.clear();
-            prefs.model.clear();
-            prefs.image_model.clear();
-            app.ai_image.models.clear();
-        }
-    });
-    rows.row(ui, &tr("ai.endpoint"), |ui, w| {
-        ui.add(
-            egui::TextEdit::singleline(&mut prefs.endpoint)
-                .hint_text(prefs.provider.default_endpoint())
-                .desired_width(w),
-        )
-        .rich_tip(crate::ui::tips::pair("ai.endpoint", "ai.endpoint_tip"));
-    });
     rows.row(ui, &tr("ai.model"), |ui, w| {
         let model_hint = match prefs.provider.default_model() {
             "" => tr("ai.model_hint"),
@@ -321,9 +313,12 @@ pub fn connection(app: &mut App, ui: &mut Ui) {
         });
     });
     rows.row(ui, &tr("ai.key"), |ui, w| {
+        // Separate undo histories so a past key cannot reappear on a new host.
+        let key_id = ui.make_persistent_id(("ai_service_key", prefs.provider.key(), &prefs.endpoint));
         let key = ui
             .add(
                 egui::TextEdit::singleline(&mut app.ai.key)
+                    .id(key_id)
                     .password(true)
                     .desired_width(w),
             )
@@ -352,7 +347,7 @@ pub fn connection(app: &mut App, ui: &mut Ui) {
     // Pictures: only for a service that can make them.
     if pictures {
         rows.row(ui, &tr("ai.image_model"), |ui, w| {
-            image_model_field(prefs, &app.ai_image.models, ui, w);
+            image_model_field(prefs, &image_models, ui, w);
         });
     } else {
         dim(ui, tr("aiui.drawings_only"));
@@ -372,7 +367,9 @@ pub fn connection(app: &mut App, ui: &mut Ui) {
         } else {
             String::new()
         };
-        app.settings.save();
+        if app.options_snapshot.is_none() {
+            app.settings.save();
+        }
     }
     dim(ui, tr("ai.local_hint"));
     if fetch {
@@ -489,12 +486,12 @@ mod tests {
     }
 
     /// One frame of the whole window with `events`; the widgets as the
-    /// accessibility tree has them: role, label and place.
+    /// accessibility tree has them: id, role, label and place.
     fn window(
         ctx: &egui::Context,
         app: &mut App,
         events: Vec<egui::Event>,
-    ) -> Vec<(egui::accesskit::Role, String, Rect)> {
+    ) -> Vec<(egui::accesskit::NodeId, egui::accesskit::Role, String, Rect)> {
         ctx.enable_accesskit();
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))),
@@ -508,9 +505,10 @@ mod tests {
             .map(|u| {
                 u.nodes
                     .iter()
-                    .filter_map(|(_, n)| {
+                    .filter_map(|(id, n)| {
                         let b = n.bounds()?;
                         Some((
+                            *id,
                             n.role(),
                             n.label().unwrap_or_default().to_string(),
                             Rect::from_min_max(
@@ -537,18 +535,26 @@ mod tests {
         window(ctx, app, Vec::new());
     }
 
-    /// The Draw buttons of the window, top to bottom: the panel's, then
-    /// the prompt bar's above the palette.
-    fn draw_buttons(ctx: &egui::Context, app: &mut App) -> Vec<Rect> {
-        let mut found: Vec<Rect> = window(ctx, app, Vec::new())
-            .into_iter()
-            .filter(|(role, label, _)| {
-                *role == egui::accesskit::Role::Button && *label == tr("ai.draw")
-            })
-            .map(|(_, _, r)| r)
+    /// The panel's and the prompt bar's Draw buttons, then the bar input.
+    /// Both actions can sit at the bottom. Identify the bar by its own
+    /// input and adjacent button in the same frame, not their vertical order.
+    fn draw_buttons(ctx: &egui::Context, app: &mut App) -> (Vec<Rect>, Rect) {
+        use egui::accesskit::Role;
+        let nodes = window(ctx, app, Vec::new());
+        let field_id = egui::Id::new("ai_bar_request").accesskit_id();
+        let bar = nodes.iter()
+            .find(|(id, role, _, _)| *id == field_id && *role == Role::TextInput)
+            .map(|(_, _, _, r)| *r)
+            .expect("the bar's request field");
+        let mut found: Vec<Rect> = nodes.into_iter()
+            .filter(|(_, role, label, _)| *role == Role::Button && *label == tr("ai.draw"))
+            .map(|(_, _, _, r)| r)
             .collect();
-        found.sort_by(|a, b| a.top().total_cmp(&b.top()));
-        found
+        let distance = |r: &Rect| r.center().distance_sq(bar.right_center());
+        found.sort_by(|a, b| distance(b).total_cmp(&distance(a)));
+        assert_eq!(found.len(), 2, "the panel's Draw and the bar's");
+        assert!(bar.y_range().contains(found[1].center().y), "{bar:?} {found:?}");
+        (found, bar)
     }
 
     /// Draw with words has two Draw buttons, the panel's and the prompt
@@ -582,13 +588,13 @@ mod tests {
             window(&ctx, &mut app, Vec::new());
         }
         assert!(crate::ui::ai_bar::visible(&app), "the prompt bar shows too");
-        let buttons = draw_buttons(&ctx, &mut app);
+        let (buttons, _) = draw_buttons(&ctx, &mut app);
         assert_eq!(buttons.len(), 2, "the panel's Draw and the bar's");
         // Type into the panel's box, then press the panel's Draw.
         let field = window(&ctx, &mut app, Vec::new())
             .into_iter()
-            .find(|(role, _, _)| *role == Role::MultilineTextInput)
-            .map(|(_, _, r)| r)
+            .find(|(_, role, _, _)| *role == Role::MultilineTextInput)
+            .map(|(_, _, _, r)| r)
             .expect("the panel's request box");
         click(&ctx, &mut app, field.center());
         window(
@@ -597,21 +603,14 @@ mod tests {
             vec![egui::Event::Text("a red circle".into())],
         );
         assert_eq!(app.ai.request, "a red circle");
-        let buttons = draw_buttons(&ctx, &mut app);
+        let (buttons, _) = draw_buttons(&ctx, &mut app);
         click(&ctx, &mut app, buttons[0].center());
         assert_eq!(app.ai.sent.len(), 1, "the panel's Draw sent the request");
         assert!(app.ai.sent[0].body.contains("a red circle"));
         assert_eq!(app.ai.status, AiStatus::Done(0));
         // The same from the bar: its field is the one on its Draw
         // button's row.
-        let bar_draw = draw_buttons(&ctx, &mut app)[1];
-        let bar = window(&ctx, &mut app, Vec::new())
-            .into_iter()
-            .find(|(role, _, r)| {
-                *role == Role::TextInput && r.y_range().contains(bar_draw.center().y)
-            })
-            .map(|(_, _, r)| r)
-            .expect("the bar's request field");
+        let (_, bar) = draw_buttons(&ctx, &mut app);
         click(&ctx, &mut app, bar.center());
         window(
             &ctx,
@@ -619,7 +618,7 @@ mod tests {
             vec![egui::Event::Text("a blue square".into())],
         );
         assert_eq!(app.ai.request, "a blue square");
-        let buttons = draw_buttons(&ctx, &mut app);
+        let (buttons, _) = draw_buttons(&ctx, &mut app);
         click(&ctx, &mut app, buttons[1].center());
         assert_eq!(app.ai.sent.len(), 2, "the bar's Draw sent the request");
         assert!(app.ai.sent[1].body.contains("a blue square"));
@@ -627,7 +626,7 @@ mod tests {
         // moves under the pointer between the two on Windows: the press
         // draws, once.
         app.ai.request = "a green star".into();
-        let buttons = draw_buttons(&ctx, &mut app);
+        let (buttons, _) = draw_buttons(&ctx, &mut app);
         let at = buttons[0].center();
         let off = at + egui::vec2(0.0, 300.0);
         let button = |pos, pressed| egui::Event::PointerButton {

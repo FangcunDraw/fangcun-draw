@@ -21,6 +21,8 @@ use crate::net::{HttpRequest, HttpResponse, HttpResult};
 use tracedraw_core::document::{Shape, ShapeKind};
 use tracedraw_core::{Command, Rect, ShapeId};
 
+mod generation;
+pub(crate) mod rounds;
 pub(crate) mod sizing;
 
 /// The kinds of image service.
@@ -38,6 +40,15 @@ pub enum ImageProvider {
 }
 
 impl ImageProvider {
+    /// Stable settings key, independent of the display language.
+    pub fn settings_key(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::OpenAi => "openai",
+            Self::OpenRouter => "openrouter",
+        }
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             ImageProvider::Gemini => "aiimg.provider_gemini",
@@ -435,6 +446,21 @@ pub fn estimate_rounds(count: u8, per_round: u8) -> usize {
     let per = per_round.clamp(1, MAX_COUNT) as usize;
     count.div_ceil(per)
 }
+/// Request count can differ from the number of output slots.
+pub(crate) fn picture_requests(provider: ImageProvider, reference: bool, count: u8) -> usize {
+    match (provider, reference) {
+        (ImageProvider::OpenAi, false) => 1,
+        _ => count.clamp(1, MAX_COUNT) as usize,
+    }
+}
+
+#[test]
+fn request_count_tracks_batched_images_and_edits() {
+    assert_eq!(picture_requests(ImageProvider::OpenAi, false, 4), 1);
+    assert_eq!(picture_requests(ImageProvider::OpenAi, true, 4), 4);
+    assert_eq!(picture_requests(ImageProvider::Gemini, false, 4), 4);
+    assert_eq!(picture_requests(ImageProvider::OpenRouter, false, 1), 1);
+}
 /// Results kept in the docker.
 const MAX_RESULTS: usize = 12;
 /// Largest reply taken, in bytes (pictures come as base64).
@@ -522,7 +548,7 @@ pub fn build_generate(
     aspect: Aspect,
     count: u8,
 ) -> HttpRequest {
-    build_generate_sized(prefs, key, prompt, aspect, count, None)
+    build_generate_sized(prefs, key, prompt, aspect, count, None, None)
 }
 
 fn build_generate_sized(
@@ -532,10 +558,15 @@ fn build_generate_sized(
     aspect: Aspect,
     count: u8,
     size: Option<&sizing::SizePlan>,
+    seed: Option<u64>,
 ) -> HttpRequest {
     match prefs.provider {
-        ImageProvider::Gemini => gemini_request(prefs, key, prompt, None, Some(aspect), size),
-        ImageProvider::OpenRouter => openrouter_request(prefs, key, prompt, None, Some(aspect), size),
+        ImageProvider::Gemini => gemini_request(prefs, key, prompt, None, Some(aspect), size, seed),
+        ImageProvider::OpenRouter => {
+            openrouter_request(prefs, key, prompt, None, Some(aspect), size, seed)
+        }
+        // The images address of OpenAI takes no seed; the seed is kept
+        // in the session and shown, but not sent.
         ImageProvider::OpenAi => {
             let model = prefs.model();
             let mut body = json!({
@@ -579,8 +610,10 @@ fn build_edit_sized(
     size: Option<&str>,
 ) -> HttpRequest {
     match prefs.provider {
-        ImageProvider::Gemini => gemini_request(prefs, key, prompt, Some(png), None, None),
-        ImageProvider::OpenRouter => openrouter_request(prefs, key, prompt, Some(png), None, None),
+        ImageProvider::Gemini => gemini_request(prefs, key, prompt, Some(png), None, None, None),
+        ImageProvider::OpenRouter => {
+            openrouter_request(prefs, key, prompt, Some(png), None, None, None)
+        }
         ImageProvider::OpenAi => {
             let boundary = "tracedraw-ai-image-boundary-7f3a9c";
             let mut fields = vec![
@@ -637,6 +670,7 @@ fn openrouter_request(
     png: Option<&[u8]>,
     aspect: Option<Aspect>,
     size: Option<&sizing::SizePlan>,
+    seed: Option<u64>,
 ) -> HttpRequest {
     let mut content = vec![json!({"type": "text", "text": prompt})];
     if let Some(png) = png {
@@ -656,6 +690,9 @@ fn openrouter_request(
             body["image_config"]["resolution"] = json!(tier);
         }
     }
+    if let Some(seed) = seed {
+        body["seed"] = json!(seed);
+    }
     HttpRequest {
         method: "POST",
         url: format!("{}/chat/completions", prefs.endpoint()),
@@ -672,6 +709,7 @@ fn gemini_request(
     png: Option<&[u8]>,
     aspect: Option<Aspect>,
     size: Option<&sizing::SizePlan>,
+    seed: Option<u64>,
 ) -> HttpRequest {
     let mut parts = Vec::new();
     if let Some(png) = png {
@@ -684,6 +722,9 @@ fn gemini_request(
         if let Some(tier) = size.and_then(|s| s.tier) {
             config["imageConfig"]["imageSize"] = json!(tier);
         }
+    }
+    if let Some(seed) = seed {
+        config["seed"] = json!(seed);
     }
     let body = json!({
         "contents": [{"role": "user", "parts": parts}],
@@ -710,11 +751,24 @@ fn build_reference_sized(
     png: &[u8],
     aspect: Aspect,
     size: Option<&sizing::SizePlan>,
+    seed: Option<u64>,
 ) -> HttpRequest {
     match prefs.provider {
-        ImageProvider::Gemini => gemini_request(prefs, key, prompt, Some(png), Some(aspect), size),
-        ImageProvider::OpenRouter => openrouter_request(prefs, key, prompt, Some(png), Some(aspect), size),
-        ImageProvider::OpenAi => build_edit_sized(prefs, key, prompt, png, false, size.and_then(|s| s.pixels.as_deref())),
+        ImageProvider::Gemini => {
+            gemini_request(prefs, key, prompt, Some(png), Some(aspect), size, seed)
+        }
+        ImageProvider::OpenRouter => {
+            openrouter_request(prefs, key, prompt, Some(png), Some(aspect), size, seed)
+        }
+        // The edits address of OpenAI takes no seed.
+        ImageProvider::OpenAi => build_edit_sized(
+            prefs,
+            key,
+            prompt,
+            png,
+            false,
+            size.and_then(|s| s.pixels.as_deref()),
+        ),
     }
 }
 
@@ -1205,6 +1259,7 @@ pub(crate) enum Job {
 struct Pending {
     call: crate::ai_retry::Call,
     job: Job,
+    model_scope: Option<(ImageProvider, String)>,
 }
 
 /// A picture link of an answer, being downloaded (E10).
@@ -1257,6 +1312,13 @@ pub struct ImageSession {
     pub resolution: ImageResolution,
     pub gen_mode: ImageGenMode,
     pub per_round: u8,
+    /// The random seed of the last and next generation, shown in the
+    /// panel and reused while [`ImageSession::seed_locked`] holds
+    /// (#419). None: the next generation draws one.
+    pub seed: Option<u64>,
+    /// Whether `seed` stays for the next generation instead of being
+    /// redrawn.
+    pub seed_locked: bool,
     /// A picked file is on its way into `references`.
     reference_pending: bool,
     /// The reference picture (Remix needs one; Create may use one).
@@ -1276,6 +1338,9 @@ pub struct ImageSession {
     /// can reuse it without hiding another original or touching another drawing.
     replacement: Option<(ShapeId, tracedraw_core::document::Uid)>,
     pub models: Vec<String>,
+    pub(crate) models_scope: Option<(ImageProvider, String)>,
+    /// A failed model lookup leaves the built-in choices available.
+    pub models_fallback: bool,
     /// Turn Object in 3D's last settings (`ai_photo.rs`).
     pub turn: crate::ai_photo::TurnState,
     /// Sketch to Curves' last request.
@@ -1284,6 +1349,11 @@ pub struct ImageSession {
     /// the photo editor takes it (`App::ai_take_depth`).
     pub depth: Option<(ShapeId, image::GrayImage)>,
     pending: Vec<Pending>,
+    /// Picture count is independent of the number of HTTP requests.
+    pub(crate) progress: Option<crate::ai_progress::Progress>,
+    samples: Option<generation::Samples>,
+    order: Option<rounds::Order>,
+    pub(crate) outcome: Option<rounds::Outcome>,
     /// The picture links being downloaded, each on its own thread.
     pending_links: Vec<PendingLink>,
     total: usize,
@@ -1296,6 +1366,36 @@ pub struct ImageSession {
     /// Tests: the wait before a request is sent again, in place of the
     /// real waits (none: every try at once).
     pub fake_wait: std::time::Duration,
+}
+
+/// The next random seed (#419): the current one is stepped through a
+/// linear congruential generator, a missing one comes from the clock, so
+/// the seed for a generation is always there and never the input again.
+/// The chain is deterministic: the same seed always asks for the same
+/// next seed, and the offline mock turns the seed into the same picture.
+pub fn next_seed(current: Option<u64>) -> Option<u64> {
+    Some(match current {
+        Some(seed) => seed_step(seed),
+        None => clock_seed(),
+    })
+}
+
+/// One step of the generator from the Numerical Recipes book (the MMIX
+/// constants): the whole 64-bit circle, no panic, no dependency.
+fn seed_step(seed: u64) -> u64 {
+    seed.wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407)
+}
+
+/// A seed from the clock. The web build reads the time through
+/// `web_time`, and a clock without a readable epoch (some test and
+/// sandbox environments) still gives a fixed seed instead of failing.
+fn clock_seed() -> u64 {
+    let nanos = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9E37_79B9_7F4A_7C15);
+    seed_step(nanos ^ (nanos >> 32))
 }
 
 impl Default for ImageSession {
@@ -1314,6 +1414,8 @@ impl Default for ImageSession {
             resolution: ImageResolution::default(),
             gen_mode: ImageGenMode::default(),
             per_round: 1,
+            seed: None,
+            seed_locked: false,
             reference_pending: false,
             source: None,
             auto_place: true,
@@ -1324,10 +1426,16 @@ impl Default for ImageSession {
             result_index: 0,
             replacement: None,
             models: Vec::new(),
+            models_scope: None,
+            models_fallback: false,
             turn: Default::default(),
             sketch: Default::default(),
             depth: None,
             pending: Vec::new(),
+            progress: None,
+            samples: None,
+            order: None,
+            outcome: None,
             pending_links: Vec::new(),
             total: 0,
             made: 0,
@@ -1340,8 +1448,25 @@ impl Default for ImageSession {
 }
 
 impl ImageSession {
+    pub(crate) fn forget_model_list(&mut self) {
+        self.models.clear();
+        self.models_scope = None;
+        self.models_fallback = false;
+        let count = self.pending.len();
+        self.pending.retain(|p| !matches!(p.job, Job::Models));
+        if !self.busy()
+            && (self.pending.len() != count
+                || matches!(self.status, ImageStatus::Listed(_) | ImageStatus::Failed(_)))
+        {
+            self.status = ImageStatus::Idle;
+        }
+    }
+
     pub fn busy(&self) -> bool {
-        !self.pending.is_empty() || !self.pending_links.is_empty()
+        !self.pending.is_empty()
+            || !self.pending_links.is_empty()
+            || self.samples.as_ref().is_some_and(|s| !s.jobs.is_empty())
+            || self.round_queued()
     }
 
     /// The note to show while a request waits to be sent again because
@@ -1425,7 +1550,8 @@ impl App {
             let link = self.ai_image.pending_links.remove(index);
             came = true;
             match result {
-                Ok(files) => {
+                Ok(mut files) => {
+                    self.ai_image.limit_pictures(&mut files);
                     // The pictures go into the candidate pool (E10) and
                     // into the results, and are placed as they come.
                     let pictures = crate::ai_candidates::pictures_into_pool(
@@ -1506,9 +1632,19 @@ impl App {
         };
         crate::ai::model_choices(
             &[prefs.model()],
-            &self.ai_image.models,
+            self.ai_image_listed_models(),
             prefs.provider.preset_models(),
         )
+    }
+
+    /// A list belongs to the endpoint that returned it.
+    pub fn ai_image_listed_models(&self) -> &[String] {
+        let scope = self.ai_image_prefs().map(|p| (p.provider, p.endpoint()));
+        if scope.is_some() && self.ai_image.models_scope == scope {
+            &self.ai_image.models
+        } else {
+            &[]
+        }
     }
 
     /// The AI service makes pictures (it can, has a model and its key
@@ -1590,12 +1726,21 @@ impl App {
         }
         // Offline mock: fixed-seed sample pictures, no network, no key, nothing sent.
         if self.settings.ai.mock {
-            self.ai_image_mock(job);
+            if let Some(queue) = &mut self.ai_image.samples {
+                queue.jobs.push_back(job);
+            } else {
+                self.ai_image_mock(job);
+            }
             return;
         }
         self.ai_image.remember_sent(http.clone());
         let call = crate::ai_retry::Call::start(http, MAX_REPLY, self.ai_image.fake);
-        self.ai_image.pending.push(Pending { call, job });
+        let model_scope = if matches!(job, Job::Models) {
+            self.ai_image_prefs().map(|p| (p.provider, p.endpoint()))
+        } else {
+            None
+        };
+        self.ai_image.pending.push(Pending { call, job, model_scope });
     }
 
     /// A request nothing is sent for: the offline mock reads only the job.
@@ -1616,7 +1761,10 @@ impl App {
     fn ai_image_mock(&mut self, job: Job) {
         match job {
             Job::Generate { vector } => {
-                let Some(img) = self.mock_picture(0xF00D_CAFE) else {
+                // The session seed (its default when none was drawn)
+                // picks the sample, so a locked seed gives the same
+                // picture every time (#419).
+                let Some(img) = self.mock_picture(self.ai_image.seed.unwrap_or(0xF00D_CAFE)) else {
                     return;
                 };
                 if self.ai_image.auto_place || vector {
@@ -1691,6 +1839,8 @@ impl App {
     }
 
     pub(crate) fn ai_image_begin(&mut self, total: usize) {
+        self.ai_image.progress = None;
+        self.ai_image.outcome = None;
         self.ai_image.result_index = 0;
         self.ai_image.total = total;
         self.ai_image.made = 0;
@@ -1700,8 +1850,19 @@ impl App {
 
     /// The docker's Generate, for its mode.
     pub fn ai_generate(&mut self) {
+        self.ai_generate_order(false);
+    }
+
+    fn ai_generate_order(&mut self, panel: bool) {
+        if self.ai_image.mode != Mode::Draw && self.ai_image.busy() {
+            return;
+        }
+        self.ai_image.outcome = None;
+        // The gallery keeps the parameters of this order, so the
+        // pictures that come can be made again the same way (#179).
+        crate::ai_gallery::gallery_mut(|g| g.begin_order(crate::ai_gallery::panel_params(self)));
         match self.ai_image.mode {
-            Mode::Create => self.ai_create(false),
+            Mode::Create => self.ai_create_order(false, panel),
             Mode::Vector => self.ai_create(true),
             Mode::Remix => self.ai_remix(),
             Mode::Draw => self.ai_draw(),
@@ -1785,6 +1946,22 @@ impl App {
     /// the shared AI endpoint and its picture model go with it.
     pub fn ai_image_set_provider(&mut self, provider: ImageProvider) {
         use crate::ai::Provider as ChatProvider;
+        let previous = match self.settings.ai.image_support() {
+            crate::ai::ImageSupport::OpenAi => Some(ImageProvider::OpenAi),
+            crate::ai::ImageSupport::Gemini => Some(ImageProvider::Gemini),
+            crate::ai::ImageSupport::OpenRouter => Some(ImageProvider::OpenRouter),
+            _ => None,
+        };
+        if previous == Some(provider) {
+            return;
+        }
+        if let Some(previous) = previous {
+            let model = self.settings.ai.image_model.trim();
+            if !model.is_empty() {
+                self.settings.ai.image_models_by_provider
+                    .insert(previous.settings_key().to_string(), model.to_string());
+            }
+        }
         self.settings.ai.provider = ChatProvider::OpenAiCompatible;
         self.settings.ai.endpoint = match provider {
             ImageProvider::OpenAi => "https://api.openai.com/v1/chat/completions".to_string(),
@@ -1794,8 +1971,11 @@ impl App {
             }
             ImageProvider::OpenRouter => format!("{OPENROUTER_BASE}/chat/completions"),
         };
-        self.settings.ai.image_model = provider.default_model().to_string();
-        self.ai_image.models.clear();
+        self.settings.ai.image_model = self.settings.ai.image_models_by_provider
+            .get(provider.settings_key())
+            .cloned()
+            .unwrap_or_else(|| provider.default_model().to_string());
+        self.ai_forget_service();
     }
 
     /// Add the selected picture (or the selection drawn as one) to the
@@ -1910,6 +2090,10 @@ impl App {
     /// Create image (or vectors): pictures from the prompt, with the
     /// reference picture when there is one, placed on the page.
     pub fn ai_create(&mut self, vector: bool) {
+        self.ai_create_order(vector, false);
+    }
+
+    fn ai_create_order(&mut self, vector: bool, panel: bool) {
         if self.ai_image.busy() {
             return;
         }
@@ -1926,6 +2110,12 @@ impl App {
             self.ai_image.status = ImageStatus::Failed(tr("aiimg.need_prompt"));
             return;
         }
+        // An unlocked seed is redrawn for every generation, so the value
+        // shown in the panel is the one the pictures asked with; a
+        // locked seed goes into every request unchanged (#419).
+        if !self.ai_image.seed_locked {
+            self.ai_image.seed = next_seed(self.ai_image.seed);
+        }
         let s = &self.ai_image;
         let style = if vector { None } else { s.style };
         let mut prompt = compose_prompt(&words, style, s.palette, vector);
@@ -1940,24 +2130,13 @@ impl App {
         if s.source.is_some() {
             prompt = format!("Use the attached picture as the reference.\n\n{prompt}");
         }
-        let count = s.count.clamp(1, MAX_COUNT);
         if self.settings.ai.mock {
-            // Offline mock: sample pictures need no service, key or model.
-            let requests = count as usize;
-            self.ai_image_begin(requests);
-            self.ai_image.results.clear();
-            // Each Generate replaces the candidates as well (E10).
-            self.ai_candidates.clear();
-            for _ in 0..requests {
-                self.ai_image_send(Self::mock_request(), Job::Generate { vector });
-            }
-            self.poll_ai_image();
+            self.start_create(None, vector, panel);
             return;
         }
         let Some(prefs) = self.ai_image_prefs() else {
             return;
         };
-        let key = self.ai.key.clone();
         let aspect = self.ai_aspect();
         let size = match sizing::plan(prefs.provider, &prefs.model(), aspect, self.ai_image.resolution) {
             Ok(size) => size,
@@ -1967,24 +2146,15 @@ impl App {
             }
         };
         let reference = self.ai_image.source.as_ref().map(|s| s.png.clone());
-        // Gemini and OpenRouter answer one picture a request, and so do
-        // edits.
-        let requests = match (prefs.provider, &reference) {
-            (ImageProvider::Gemini | ImageProvider::OpenRouter, _) | (_, Some(_)) => count as usize,
-            (ImageProvider::OpenAi, None) => 1,
+        let request = rounds::PictureRequest {
+            prefs,
+            prompt,
+            reference,
+            aspect,
+            size,
+            seed: s.seed,
         };
-        self.ai_image_begin(requests);
-        self.ai_image.results.clear();
-        // Each Generate replaces the candidates as well (E10).
-        self.ai_candidates.clear();
-        for _ in 0..requests {
-            let http = match &reference {
-                Some(png) => build_reference_sized(&prefs, &key, &prompt, png, aspect, Some(&size)),
-                None => build_generate_sized(&prefs, &key, &prompt, aspect, count, Some(&size)),
-            };
-            self.ai_image_send(http, Job::Generate { vector });
-        }
-        self.poll_ai_image();
+        self.start_create(Some(request), vector, panel);
     }
 
     /// Create vectors with the drawing service: an SVG drawing imported
@@ -2004,10 +2174,9 @@ impl App {
                 self.ai_image.status = ImageStatus::Failed(tr("aiimg.need_prompt"));
                 return;
             }
-            self.ai_image_begin(1);
+            self.begin_pictures(1, 1);
             self.ai_image.results.clear();
             self.ai_image_send(Self::mock_request(), Job::Svg);
-            self.poll_ai_image();
             return;
         }
         let problem = if !self.ai_features_on() {
@@ -2046,7 +2215,7 @@ impl App {
             SVG_PROMPT,
             &[(crate::ai::Role::User, request)],
         );
-        self.ai_image_begin(1);
+        self.begin_pictures(1, 1);
         self.ai_image.results.clear();
         self.ai_image_send(http, Job::Svg);
         self.poll_ai_image();
@@ -2081,20 +2250,19 @@ impl App {
         let count = self.ai_image.count.clamp(1, MAX_COUNT) as usize;
         if self.settings.ai.mock {
             // Offline mock: sample pictures need no service, key or model.
-            self.ai_image_begin(count);
+            self.begin_pictures(count, count as u8);
             self.ai_image.results.clear();
             // Each Remix replaces the candidates as well (E10).
             self.ai_candidates.clear();
             for _ in 0..count {
                 self.ai_image_send(Self::mock_request(), Job::Remix { source: src.shape });
             }
-            self.poll_ai_image();
             return;
         }
         let Some(prefs) = self.ai_image_prefs() else {
             return;
         };
-        self.ai_image_begin(count);
+        self.begin_pictures(count, count as u8);
         self.ai_image.results.clear();
         // Each Remix replaces the candidates as well (E10).
         self.ai_candidates.clear();
@@ -2164,6 +2332,7 @@ impl App {
         if self.ai_image.busy() {
             return;
         }
+        self.ai_image.models_fallback = false;
         if self.settings.ai.mock {
             self.ai_image_begin(1);
             self.ai_image_send(Self::mock_request(), Job::Models);
@@ -2173,6 +2342,9 @@ impl App {
             return;
         };
         if prefs.needs_key() && self.ai.key.trim().is_empty() {
+            self.ai_image.models.clear();
+            self.ai_image.models_scope = None;
+            self.ai_image.models_fallback = true;
             self.ai_image.status = ImageStatus::Failed(tr("ai.need_key"));
             return;
         }
@@ -2184,12 +2356,15 @@ impl App {
 
     /// Stop waiting (answers are dropped when they come).
     pub fn ai_image_cancel(&mut self) {
-        if !self.ai_image.pending.is_empty() {
+        if self.ai_image.busy() {
+            self.ai_image.end_order(true);
             self.ai_image.pending.clear();
-            self.ai_image.status = ImageStatus::Idle;
-        }
-        if !self.ai_image.pending_links.is_empty() {
             self.ai_image.pending_links.clear();
+            self.ai_image.samples = None;
+            if let Some(mut progress) = self.ai_image.progress.take() {
+                progress.cancel();
+            }
+            self.ai_image.status = ImageStatus::Idle;
         }
     }
 
@@ -2199,6 +2374,12 @@ impl App {
         if !self.ai_features_on() {
             self.ai_image_cancel();
             return false;
+        }
+        if !self.advance_create_order() {
+            return false;
+        }
+        if self.ai_image.samples.is_some() {
+            return self.poll_samples();
         }
         use crate::ai_retry::Polled;
         let (fake, fake_wait) = (self.ai_image.fake, self.ai_image.fake_wait);
@@ -2224,6 +2405,14 @@ impl App {
             match got {
                 Some(result) => {
                     let p = self.ai_image.pending.remove(i);
+                    if matches!(p.job, Job::Models)
+                        && p.model_scope
+                            != self.ai_image_prefs().map(|prefs| (prefs.provider, prefs.endpoint()))
+                    {
+                        self.ai_image.status = ImageStatus::Idle;
+                        continue;
+                    }
+                    self.ai_image.note_response(&result);
                     self.ai_image_receive(result, p.job);
                 }
                 None => i += 1,
@@ -2249,9 +2438,16 @@ impl App {
             match result.and_then(|r| parse_models(provider, &r)) {
                 Ok(m) => {
                     self.ai_image.status = ImageStatus::Listed(m.len());
+                    self.ai_image.models_fallback = m.is_empty();
+                    self.ai_image.models_scope = self.ai_image_prefs().map(|p| (p.provider, p.endpoint()));
                     self.ai_image.models = m;
                 }
-                Err(e) => self.ai_image.status = ImageStatus::Failed(e),
+                Err(e) => {
+                    self.ai_image.models.clear();
+                    self.ai_image.models_scope = None;
+                    self.ai_image.models_fallback = true;
+                    self.ai_image.status = ImageStatus::Failed(e);
+                }
             }
             return;
         }
@@ -2272,10 +2468,7 @@ impl App {
         // The answer, kept for the candidate pool: it says where the
         // pictures came from (base64 in the answer, a `data:` address, or
         // a link).
-        let answer_body = result
-            .as_ref()
-            .map(|r| r.body.clone())
-            .unwrap_or_default();
+        let answer_body = rounds::success_body(&result);
         // An answer that carries its pictures as base64 or as a link
         // comes through the candidate pool (E10): a link is downloaded
         // there, with every hop of it checked before it is asked for, and
@@ -2291,7 +2484,8 @@ impl App {
                 Some(e) => Err(e),
                 None => parse_images(provider, &r),
             })
-            .and_then(|files| {
+            .and_then(|mut files| {
+                self.ai_image.limit_pictures(&mut files);
                 let pngs: Vec<GenImage> = files
                     .iter()
                     .filter_map(|f| to_png(f))
@@ -2385,6 +2579,8 @@ impl App {
     }
 
     fn ai_image_finish(&mut self, done: usize) {
+        let done = self.ai_image.finish_round(done);
+        self.ai_image.update_progress();
         self.ai_image.status = if self.ai_image.busy() {
             ImageStatus::Waiting {
                 done,
@@ -2710,7 +2906,8 @@ mod tests {
             };
             let plan = sizing::plan(provider, model, Aspect::Wide169, ImageResolution::K2)
                 .expect("supported size");
-            let request = build_generate_sized(&prefs, "", "test", Aspect::Wide169, 1, Some(&plan));
+            let request =
+                build_generate_sized(&prefs, "", "test", Aspect::Wide169, 1, Some(&plan), None);
             let body: Value = serde_json::from_str(&request.body).expect("request JSON");
             match provider {
                 ImageProvider::Gemini => {
@@ -2723,12 +2920,28 @@ mod tests {
                 }
                 ImageProvider::OpenAi => {
                     assert_eq!(body.get("size").and_then(Value::as_str), plan.pixels.as_deref());
-                    let edit = build_reference_sized(&prefs, "", "test", b"PNG", Aspect::Wide169, Some(&plan));
+                    let edit = build_reference_sized(
+                        &prefs,
+                        "",
+                        "test",
+                        b"PNG",
+                        Aspect::Wide169,
+                        Some(&plan),
+                        None,
+                    );
                     let multipart = String::from_utf8_lossy(&edit.bytes);
                     assert!(multipart.contains(&format!("name=\"size\"\r\n\r\n{}", plan.pixels.as_deref().unwrap_or(""))));
                 }
             }
-            let reference = build_reference_sized(&prefs, "", "test", b"PNG", Aspect::Wide169, Some(&plan));
+            let reference = build_reference_sized(
+                &prefs,
+                "",
+                "test",
+                b"PNG",
+                Aspect::Wide169,
+                Some(&plan),
+                None,
+            );
             if provider != ImageProvider::OpenAi {
                 let ref_body: Value = serde_json::from_str(&reference.body).expect("reference JSON");
                 let path = if provider == ImageProvider::Gemini {
@@ -2739,6 +2952,39 @@ mod tests {
                 assert_eq!(ref_body.pointer(path), Some(&json!("2K")));
             }
         }
+    }
+
+    /// The seed rides along to the services that take one and stays out
+    /// of the request of the one that does not (#419).
+    #[test]
+    fn the_seed_reaches_the_requests_of_the_services_that_take_it() {
+        let cases = [
+            (ImageProvider::Gemini, "/generationConfig/seed"),
+            (ImageProvider::OpenRouter, "/seed"),
+        ];
+        for (provider, path) in cases {
+            let prefs = ImagePrefs {
+                provider,
+                ..ImagePrefs::default()
+            };
+            let request =
+                build_generate_sized(&prefs, "", "test", Aspect::Wide169, 1, None, Some(42));
+            let body: Value = serde_json::from_str(&request.body).expect("request JSON");
+            assert_eq!(body.pointer(path), Some(&json!(42)), "{provider:?}");
+            // Without a seed the field is left out, not sent as null.
+            let plain = build_generate_sized(&prefs, "", "test", Aspect::Wide169, 1, None, None);
+            let body: Value = serde_json::from_str(&plain.body).expect("request JSON");
+            assert_eq!(body.pointer(path), None, "{provider:?}");
+        }
+        // The OpenAI images address takes no seed: the request stays as
+        // it was.
+        let prefs = ImagePrefs {
+            provider: ImageProvider::OpenAi,
+            ..ImagePrefs::default()
+        };
+        let request = build_generate_sized(&prefs, "", "test", Aspect::Wide169, 1, None, Some(42));
+        let body: Value = serde_json::from_str(&request.body).expect("request JSON");
+        assert!(body.get("seed").is_none(), "OpenAI takes no seed");
     }
 
     fn png(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
@@ -2777,6 +3023,58 @@ mod tests {
         app.settings.ai.endpoint = endpoint.to_string();
         app.ai.key = "k".into();
         app
+    }
+
+    #[test]
+    fn image_provider_switches_remember_models_without_reusing_keys() {
+        let mut app = ready_app(ImageProvider::Gemini);
+        app.settings.ai.image_model = "custom-gemini".into();
+        app.settings.ai.key = "saved-test-key".into();
+        app.ai_image_set_provider(ImageProvider::OpenAi);
+        assert!(app.ai.key.is_empty() && app.settings.ai.key.is_empty());
+        assert_eq!(app.settings.ai.image_model, ImageProvider::OpenAi.default_model());
+        app.settings.ai.image_model = "custom-openai".into();
+        app.ai_image_set_provider(ImageProvider::Gemini);
+        assert_eq!(app.settings.ai.image_model, "custom-gemini");
+        let saved = serde_json::to_string(&app.settings.ai).expect("serialize settings");
+        let restored: crate::ai::AiPrefs = serde_json::from_str(&saved).expect("read settings");
+        assert_eq!(
+            restored.image_models_by_provider.get("openai").map(String::as_str),
+            Some("custom-openai")
+        );
+        app.ai_image_set_provider(ImageProvider::OpenAi);
+        assert_eq!(app.settings.ai.image_model, "custom-openai");
+    }
+
+    #[test]
+    fn failed_model_lookup_uses_provider_presets_and_keeps_selection() {
+        let mut app = ready_app(ImageProvider::OpenAi);
+        app.settings.ai.image_model = "custom-model".into();
+        app.ai_image.models = vec!["old-list".into()];
+        app.ai_image_receive(Err("offline".into()), Job::Models);
+        assert!(app.ai_image.models_fallback);
+        let choices = app.ai_image_model_choices();
+        assert!(choices.iter().any(|m| m == "custom-model"));
+        assert!(choices.iter().any(|m| m == "gpt-image-1"));
+        assert!(!choices.iter().any(|m| m == "old-list"));
+        assert!(matches!(app.ai_image.status, ImageStatus::Failed(_)));
+    }
+
+    #[test]
+    fn model_reply_for_previous_provider_is_discarded() {
+        let mut app = ready_app(ImageProvider::Gemini);
+        app.ai_image.fake = Some(|_| {
+            Ok(HttpResponse {
+                retry_after: None,
+                status: 200,
+                body: json!({"models": [{"name": "models/old-model"}]}).to_string(),
+            })
+        });
+        app.ai_image_send(App::mock_request(), Job::Models);
+        app.ai_image_set_provider(ImageProvider::OpenAi);
+        app.poll_ai_image();
+        assert!(app.ai_image.models.is_empty());
+        assert_eq!(app.ai_image.status, ImageStatus::Idle);
     }
 
     #[test]
@@ -3685,6 +3983,9 @@ mod tests {
         assert!(app.ai_image_ready());
         assert!(app.ai_image_tip().is_none());
         assert!(app.ai_image_problem().is_none());
+        // The seed locked: every run asks for the same picture.
+        app.ai_image.seed = Some(0xF00D_CAFE);
+        app.ai_image.seed_locked = true;
         app.ai_image.prompt = "a cat".into();
         app.ai_create(false);
         assert_eq!(app.ai_image.status, ImageStatus::Done(1));
@@ -3697,12 +3998,53 @@ mod tests {
         let mut again = App::headless();
         again.settings.ai_enabled = true;
         again.settings.ai.mock = true;
+        again.ai_image.seed = Some(0xF00D_CAFE);
+        again.ai_image.seed_locked = true;
         again.ai_image.prompt = "a cat".into();
         again.ai_create(false);
         assert_eq!(again.ai_image.results[0].png, first.png);
         // One undo step takes the placed sample back off.
         app.undo();
         assert_eq!(count_bitmaps(&app), 0);
+    }
+
+    /// The seed the panel shows is the one the pictures asked with: an
+    /// unlocked seed is redrawn for every generation, a locked one goes
+    /// into every generation unchanged (#419).
+    #[test]
+    fn the_seed_is_redrawn_when_unlocked_and_kept_when_locked() {
+        assert_ne!(next_seed(Some(7)), Some(7), "the seed never sticks");
+        assert_eq!(
+            next_seed(Some(7)),
+            next_seed(Some(7)),
+            "the chain is deterministic"
+        );
+        assert!(next_seed(None).is_some(), "a missing seed is drawn");
+
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = true;
+        app.ai_image.seed = Some(7);
+        app.ai_image.prompt = "a cat".into();
+        app.ai_create(false);
+        assert_eq!(app.ai_image.seed, next_seed(Some(7)), "redrawn, not kept");
+        let unlocked = app.ai_image.results[0].png.clone();
+
+        // Locked: the same seed twice, the same picture twice.
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = true;
+        app.ai_image.seed = Some(7);
+        app.ai_image.seed_locked = true;
+        app.ai_image.prompt = "a cat".into();
+        app.ai_create(false);
+        assert_eq!(app.ai_image.seed, Some(7), "a locked seed is kept");
+        let locked_once = app.ai_image.results[0].png.clone();
+        app.ai_image.results.clear();
+        app.ai_create(false);
+        assert_eq!(app.ai_image.seed, Some(7));
+        assert_eq!(app.ai_image.results[0].png, locked_once);
+        assert_ne!(locked_once, unlocked, "another seed, another picture");
     }
 
     #[test]

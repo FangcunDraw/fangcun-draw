@@ -3801,6 +3801,7 @@ impl App {
         tracedraw_render::set_pixel_effects(crate::fx::lens_effects);
         Self::setup_context(ctx);
         let mut app = Self::build(open);
+        crate::ui::tour::startup(ctx, &app.settings);
         if !crate::files::WEB {
             app.keep_default_font_installed();
         }
@@ -5646,6 +5647,7 @@ impl App {
     /// Dockers' own choices now (see [`crate::settings::PanelPrefs`]).
     pub fn panel_prefs(&self) -> crate::settings::PanelPrefs {
         crate::settings::PanelPrefs {
+            density: self.settings.panels.density,
             color_model: if crate::ui::color_docker::hex_view(self) {
                 crate::ui::color_picker::HEX
             } else {
@@ -5672,6 +5674,7 @@ impl App {
     }
 
     pub fn apply_panel_prefs(&mut self, p: &crate::settings::PanelPrefs) {
+        self.settings.panels.density = p.density;
         // HEX is RGB shown by its code (#2606).
         let hex = p.color_model == crate::ui::color_picker::HEX;
         let model = if hex { "RGB" } else { p.color_model.as_str() };
@@ -6602,7 +6605,12 @@ impl App {
     /// its window closes.
     pub fn close_docker(&mut self, tab: DockerTab) {
         if tab == DockerTab::Assistant {
+            self.assistant_capabilities.cancel_queued();
             self.assistant_panel_state.cancel(&mut self.assistant_requests);
+            crate::assistant::teaching::exit(self);
+            if self.assistant_sequence.is_some() || self.assistant_preview.is_some() {
+                crate::assistant::panel_input::cancel_pending(self);
+            }
         }
         // A panel in a window of its own is opened there again (#3950).
         self.closed_own_windows.retain(|f| f.tab != tab);
@@ -9904,6 +9912,8 @@ impl App {
         });
         if let Some(g) = group {
             self.selection = vec![g];
+            // A new group starts shown open in the Objects docker (E156).
+            self.objects_open_groups.insert(g);
         }
     }
 
@@ -12281,6 +12291,7 @@ impl App {
                 .unwrap_or(tracedraw_core::document::TDRAW_FORMAT_VERSION)
                 .max(tracedraw_core::document::PACKED_VERSION);
             self.keep_saved_view();
+            self.keep_objects_open_groups();
             let fonts = tracedraw_text::fonts();
             let carried = fonts.with_carried_fonts(self.engine.document());
             let doc = if self.tdraw_embed_fonts {
@@ -14545,6 +14556,21 @@ impl App {
         if view != self.doc().saved_view {
             if let Err(e) = self.engine.run(&Command::SetSavedView { view }) {
                 log::warn!("saved view: {e}");
+            }
+        }
+    }
+
+    /// Keep the groups the Objects docker shows open in the drawing, so
+    /// opening it again shows them as they were (E156); no undo step, no
+    /// change mark. Groups no longer in the drawing (undone away) stop
+    /// being listed.
+    pub fn keep_objects_open_groups(&mut self) {
+        let mut ids: Vec<ShapeId> = self.objects_open_groups.iter().copied().collect();
+        self.doc().retain_existing(&mut ids);
+        let groups: std::collections::HashSet<ShapeId> = ids.into_iter().collect();
+        if self.doc().objects_open_groups != groups {
+            if let Err(e) = self.engine.run(&Command::SetObjectsOpenGroups { groups }) {
+                log::warn!("objects open groups: {e}");
             }
         }
     }
