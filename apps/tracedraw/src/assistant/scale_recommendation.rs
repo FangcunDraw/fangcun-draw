@@ -64,6 +64,28 @@ mod tests {
     }
 
     #[test]
+    fn eight_by_twelve_inch_sample_reaches_300_ppi_within_the_pixel_limit() {
+        use crate::assistant::reminder::placed_ppi;
+        use tracedraw_core::geometry::{Affine, Rect};
+
+        let frame = Rect::new(0., 0., 8. * 25.4, 12. * 25.4);
+        let resolution = |w, h| placed_ppi(Affine::IDENTITY, frame, w, h).unwrap();
+        let (width, height) = (1200, 1800);
+        let ppi = resolution(width, height);
+        assert!(ppi.iter().all(|v| (v - 150.).abs() < 1e-9));
+        let pixels = u64::from(width) * u64::from(height);
+        let scale = |limit| recommend(ppi, 300., pixels, &[4, 2], Some(limit));
+        assert_eq!(scale(8_639_999), Err(Reason::PixelLimit));
+        let factor = scale(8_640_000).unwrap();
+        assert_eq!(factor, 2);
+        let output = (width * factor, height * factor);
+        assert_eq!(output, (2400, 3600));
+        assert!(resolution(output.0, output.1)
+            .iter()
+            .all(|v| (v - 300.).abs() < 1e-9));
+    }
+
+    #[test]
     fn no_service_needed_for_an_already_sufficient_image() {
         assert_eq!(recommend([300.0, 400.0], 300.0, 10, &[], None), Ok(1));
     }
