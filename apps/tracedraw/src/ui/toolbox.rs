@@ -783,8 +783,15 @@ fn tool_button(
         && resp.enabled()
         && resp.has_focus()
         && ui.input_mut(|input| {
-            input.modifiers.matches_exact(egui::Modifiers::ALT)
-                && input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown)
+            // A quick Alt press and release can both arrive this frame.
+            // Match the modifiers at the key press, not at frame end.
+            let before = input.events.len();
+            input.events.retain(|event| {
+                !matches!(event, egui::Event::Key {
+                    key: egui::Key::ArrowDown, modifiers, pressed: true, ..
+                } if modifiers.matches_exact(egui::Modifiers::ALT))
+            });
+            input.events.len() != before
         });
     if keyboard_start {
         app.flyout_open = Some(gi);
@@ -964,6 +971,7 @@ fn tool_button(
         flyout(app, ui, gi, &resp, dock, keyboard_start, keyboard_open);
     }
     if app.flyout_open != Some(gi) && ui.data(|d| d.get_temp::<usize>(keyboard_group)) == Some(gi) {
+        egui::Popup::close_id(ui.ctx(), egui::Id::new(("flyout", gi)));
         ui.data_mut(|d| d.remove::<usize>(keyboard_group));
     }
     if primary_released {
@@ -1032,8 +1040,18 @@ fn flyout(
     let mut escape = false;
     let mut moved = keyboard_start;
     let cursor_id = trigger.id.with("variant");
+    let popup_id = egui::Id::new(("flyout", gi));
     let mut cursor = shown;
     if keyboard_open {
+        // Register the custom Area as a keyboard popup. The drawing
+        // handles keys before this widget, including Escape just after
+        // focus moved to another row. Let a replacement popup take over.
+        if !keyboard_start && !egui::Popup::is_id_open(ui.ctx(), popup_id) {
+            app.flyout_open = None;
+            return;
+        }
+        egui::Popup::open_id(ui.ctx(), popup_id);
+        crate::ui::keynav::own_keys(ui.ctx(), popup_id);
         if !keyboard_start {
             cursor = ui
                 .data(|d| d.get_temp::<Tool>(cursor_id))
@@ -1080,7 +1098,7 @@ fn flyout(
             ui.data_mut(|d| d.insert_temp(cursor_id, cursor));
         }
     }
-    let area = egui::Area::new(egui::Id::new(("flyout", gi)))
+    let area = egui::Area::new(popup_id)
         .pivot(pivot)
         .fixed_pos(pos)
         .order(egui::Order::Foreground)
@@ -1804,7 +1822,7 @@ mod tests {
             app.choose_tool(Tool::Pick);
             let mut frame = |events| {
                 let mut button = Rect::NOTHING;
-                let _ = ctx.run_ui(
+                let mut out = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(180., 200.))),
                         events,
@@ -1816,6 +1834,7 @@ mod tests {
                         });
                     },
                 );
+                out.textures_delta.clear();
                 button
             };
             let button = frame(vec![]);
@@ -1862,14 +1881,20 @@ mod tests {
                         repeat: false,
                         modifiers,
                     }))
+                    .chain(std::iter::once(egui::Event::ModifiersChanged(
+                        if modifiers.shift { Modifiers::ALT } else { Modifiers::NONE },
+                    )))
                     .collect();
-                let _ = ctx.run_ui(
+                let mut out = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(screen),
                         events,
                         ..Default::default()
                     },
                     |ui| {
+                        // Follow the app's key routing before painting the toolbox.
+                        crate::ui::keynav::frame(ui.ctx(), false);
+                        app.keyboard(ui.ctx());
                         id = ui.next_auto_id();
                         tool_button(
                             app,
@@ -1879,12 +1904,18 @@ mod tests {
                             Captions::ImageOnly,
                             Dock::Left,
                         );
+                        crate::ui::keynav::end_frame(ui.ctx());
                     },
                 );
+                out.textures_delta.clear();
                 id
             };
             let id = frame(&mut app, &[], Modifiers::NONE);
             ctx.memory_mut(|m| m.request_focus(id));
+            // Releasing Shift after Alt+Shift+Down does not make it Alt+Down.
+            frame(&mut app, &[Key::ArrowDown], Modifiers::ALT | Modifiers::SHIFT);
+            assert_eq!(app.flyout_open, None);
+            // Releasing Alt immediately after Alt+Down still opens the group.
             frame(&mut app, &[Key::ArrowDown], Modifiers::ALT);
             frame(&mut app, &[], Modifiers::NONE);
             assert_eq!(app.flyout_open, Some(gi));
@@ -1902,12 +1933,22 @@ mod tests {
             assert_eq!(app.toolbox_last[gi], Tool::Pan);
             assert_eq!(app.flyout_open, None);
             assert!(ctx.memory(|m| m.has_focus(id)));
-            app.choose_tool(Tool::Pick);
+            assert!(!egui::Popup::is_any_open(&ctx));
+            app.choose_tool(Tool::Ellipse);
+            app.add_page_frame();
+            let selection = app.selection.clone();
+            assert!(!selection.is_empty());
             frame(&mut app, &[Key::ArrowDown], Modifiers::ALT);
+            assert!(crate::ui::keynav::takes_keys(&ctx));
+            frame(&mut app, &[Key::F6], Modifiers::NONE);
             frame(&mut app, &[Key::ArrowUp], Modifiers::NONE);
+            assert_eq!(app.flyout_open, Some(gi));
             frame(&mut app, &[Key::Escape], Modifiers::NONE);
+            frame(&mut app, &[], Modifiers::NONE);
             assert_eq!(app.flyout_open, None);
-            assert_eq!(app.toolbox_tool(), Tool::Pick);
+            assert!(!egui::Popup::is_any_open(&ctx));
+            assert_eq!(app.toolbox_tool(), Tool::Ellipse);
+            assert_eq!(app.selection, selection);
             assert_eq!(app.toolbox_last[gi], Tool::Pan);
             assert!(ctx.memory(|m| m.has_focus(id)));
         }
