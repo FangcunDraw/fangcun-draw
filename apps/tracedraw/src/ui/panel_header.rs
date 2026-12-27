@@ -12,6 +12,63 @@ const BUTTON: f32 = 24.;
 const ICON: f32 = 16.;
 const PAD: f32 = 5.;
 
+#[derive(Clone)]
+struct TitleLayout {
+    width: f32,
+    scale: f32,
+    color: Color32,
+    font: FontId,
+    atlas_fill: f32,
+    galley: std::sync::Arc<egui::Galley>,
+}
+
+fn cached_title(
+    ui: &Ui,
+    id: Id,
+    text: &str,
+    width: f32,
+    layout: impl FnOnce(egui::text::LayoutJob) -> std::sync::Arc<egui::Galley>,
+) -> std::sync::Arc<egui::Galley> {
+    let id = id.with("heading_layout");
+    let color = Tokens::text();
+    let font = theme::bold(12.5);
+    let scale = ui.ctx().pixels_per_point();
+    let atlas_fill = ui.ctx().fonts(|fonts| fonts.font_atlas_fill_ratio());
+    if let Some(old) = ui.data(|data| data.get_temp::<TitleLayout>(id)) {
+        if old.width == width && old.scale == scale && old.color == color
+            && old.font == font && old.galley.text() == text && old.atlas_fill <= atlas_fill
+        {
+            return old.galley;
+        }
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font.clone(), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let galley = layout(job);
+    ui.data_mut(|data| data.insert_temp(id, TitleLayout {
+        width, scale, color, font, atlas_fill, galley: galley.clone(),
+    }));
+    galley
+}
+
+#[test]
+fn static_heading_layout_calls() {
+    let ctx = theme::ui_context();
+    let mut calls = 0;
+    for frame in 0..102 {
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            let text = if frame < 101 { "Example" } else { "Changed" };
+            let width = if frame < 100 { 180. } else { 340. };
+            let title = cached_title(ui, Id::new("test"), text, width, |job| {
+                calls += 1;
+                ui.painter().layout_job(job)
+            });
+            assert_eq!(title.text(), text);
+        });
+    }
+    // Without caching the title was laid out on all 102 passes.
+    assert_eq!(calls, 3);
+}
+
 struct PanelHeader {
     id: Id,
     spec: PanelHeaderSpec,
@@ -96,11 +153,9 @@ impl PanelHeader {
             left += ICON + PAD;
         }
         if right > left {
-            let mut job = egui::text::LayoutJob::simple_singleline(
-                self.spec.title().to_owned(), theme::bold(12.5), Tokens::text(),
-            );
-            job.wrap = egui::text::TextWrapping::truncate_at_width(right - left);
-            let title = painter.layout_job(job);
+            let title = cached_title(ui, self.id, self.spec.title(), right - left, |job| {
+                painter.layout_job(job)
+            });
             let origin = egui::pos2(left, bar.center().y - title.size().y * 0.5);
             painter.with_clip_rect(Rect::from_x_y_ranges(left..=right, bar.y_range()))
                 .galley(origin, title, Tokens::text());
