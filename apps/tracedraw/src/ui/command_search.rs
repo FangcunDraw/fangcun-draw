@@ -681,6 +681,36 @@ fn nearby_names_suggest_a_typo_without_offering_unrelated_commands() {
     assert!(nearby_names(&entries, "颜色").is_empty());
 }
 
+#[test]
+fn ui_pr365_shots() {
+    let mut app = App::headless();
+    let ctx = crate::theme::ui_context();
+    app.command_search.open();
+    let st = &mut app.command_search;
+    st.entries = ["Export", "Expert", "导出"].into_iter()
+        .map(|name| Found::new(name, name.into(), String::new(), String::new()))
+        .collect();
+    assert!(rows(&st.entries, "expaxx", &[], &[]).is_empty());
+    assert_eq!(nearby_names(&st.entries, "导入"), vec!["导出"]);
+    st.query = "expxxt".into();
+    assert!(rows(&st.entries, &st.query, &[], &[]).is_empty());
+    assert_eq!(nearby_names(&st.entries, &st.query), vec!["Expert", "Export"]);
+    crate::batch_shot::render("365", 640., 490., |ui| show(&mut app, ui.ctx()));
+    for key in [None, Some(Key::ArrowDown), Some(Key::Enter)] {
+        let mut input = egui::RawInput::default();
+        if let Some(key) = key {
+            input.events.push(egui::Event::Key {
+                key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE,
+            });
+        }
+        let mut out = ctx.run_ui(input, |ui| show(&mut app, ui.ctx()));
+        out.textures_delta.clear();
+    }
+    assert_eq!(app.command_search.query, "Export");
+    assert!(app.command_search.open);
+    assert_eq!(app.command_search.selected, 0);
+}
+
 pub fn show(app: &mut App, ctx: &egui::Context) {
     if !app.command_search.open {
         return;
@@ -741,7 +771,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 .filter(|(_, r)| matches!(r, Row::Item(_)))
                 .map(|(n, _)| n)
                 .collect();
-            let last = items.len().saturating_sub(1);
+            let suggestions = if items.is_empty() {
+                nearby_names(&st.entries, &st.query)
+            } else {
+                Vec::new()
+            };
+            let last = items.len().max(suggestions.len()).saturating_sub(1);
             if down {
                 st.selected = (st.selected + 1).min(last);
             }
@@ -764,13 +799,21 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         .color(Tokens::text_dim())
                         .size(11.0),
                 );
-            }
-            if items.is_empty() {
-                for name in nearby_names(&st.entries, &st.query) {
-                    if ui.add(egui::Button::new(&name).truncate()).clicked() {
+                for (i, name) in suggestions.into_iter().enumerate() {
+                    let chosen = i == st.selected;
+                    let response = ui.scope(|ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        ui.add(crate::ui::btn_icons::Ib::selectable_text(
+                            chosen, "dialog.find_all", name.clone(),
+                        )).rich_tip(&name)
+                    }).inner;
+                    // Only fill the query. The next Enter can run a match.
+                    if response.clicked() || (chosen && enter) {
                         st.query = name;
                         st.selected = 0;
+                        edit.request_focus();
                         ctx.request_repaint();
+                        break;
                     }
                 }
             }
