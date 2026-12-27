@@ -16,6 +16,9 @@ use crate::ui::ai_ui::{banner, Need};
 use crate::ui::tips::RichTip;
 use egui::{Color32, RichText, Sense, Ui, Vec2};
 
+#[path = "ai_generation_progress.rs"]
+mod progress;
+
 const ERROR: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
 
 /// A section title with a Reset button at the right. True when Reset was
@@ -82,6 +85,9 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
             }
         });
     });
+    if app.ai_image.info || app.ai_image.mode == Mode::Draw {
+        progress::show(app, ui);
+    }
     if app.ai_image.info {
         egui::ScrollArea::vertical()
             .id_salt("aigen_info")
@@ -142,8 +148,11 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
         ui.set_width(ui.available_width() - 10.0);
         // Offline mock: outside the ready-gated body, so it can be turned on
         // before any service is set up.
-        ui.checkbox(&mut app.settings.ai.mock, tr("aigen.mock"))
-            .rich_tip(tr("aigen.mock_tip"));
+        ui.add_enabled(
+            !app.ai_image.busy(),
+            egui::Checkbox::new(&mut app.settings.ai.mock, tr("aigen.mock")),
+        )
+        .rich_tip_always(tr("aigen.mock_tip"));
         if app.settings.ai.mock {
             ui.label(
                 RichText::new(tr("aigen.mock_tip"))
@@ -1381,7 +1390,8 @@ fn image_failure_notice(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) {
         };
         ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(can_retry, action("↻", "macros.retry")).clicked() {
-                app.ai_generate();
+                app.generate_from_panel();
+                ui.ctx().request_repaint();
             }
             if ui.add(action("⚙", "aiui.set_up")).clicked() {
                 crate::ui::ai_ui::open_options(app, crate::ui::dialogs::OptionsPage::AiService);
@@ -1407,14 +1417,13 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
                 .size(11.0),
         );
     } else {
-        let service = match app.ai_image_prefs() {
-            Some(p) if !svg => tr(p.provider.key()),
-            _ => tr(app.settings.ai.provider.key()),
-        };
-        let requests = if svg {
-            1
-        } else {
-            app.ai_image.count.clamp(1, MAX_COUNT) as usize
+        let (service, requests) = match app.ai_image_prefs() {
+            Some(p) if !svg => (tr(p.provider.key()), crate::ai_image::picture_requests(
+                p.provider, mode == Mode::Remix || app.ai_image.source.is_some(), app.ai_image.count,
+            )),
+            _ => (tr(app.settings.ai.provider.key()), if svg { 1 } else {
+                app.ai_image.count.clamp(1, MAX_COUNT) as usize
+            }),
         };
         ui.label(
             RichText::new(trf(
@@ -1426,33 +1435,7 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
         );
     }
     if app.ai_image.busy() {
-        // The button says it is working, with the progress and Cancel.
-        let label = match app.ai_image.status {
-            ImageStatus::Waiting { done, total } if total > 1 => trf(
-                "aigen.waiting",
-                &[("done", &done.to_string()), ("total", &total.to_string())],
-            ),
-            _ => tr("aigen.in_progress"),
-        };
-        // The button's words wrap inside it, and Cancel goes under it
-        // in a panel too narrow for both.
-        ui.horizontal_wrapped(|ui| {
-            let w = (ui.available_width() - 90.0).max(80.0);
-            ui.add_enabled(
-                false,
-                egui::Button::new(format!("\u{2728} {label}"))
-                    .wrap()
-                    .min_size(Vec2::new(w, 30.0)),
-            );
-            ui.spinner();
-            if ui
-                .button(tr("dialog.cancel"))
-                .rich_tip(crate::ui::tips::keyed("dialog.cancel"))
-                .clicked()
-            {
-                app.ai_image_cancel();
-            }
-        });
+        progress::show(app, ui);
         // The service was busy: the request is about to go again.
         if let Some(note) = app.ai_image.retry_note() {
             notice_frame(Tokens::text_dim()).show(ui, |ui| {
@@ -1471,7 +1454,8 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
             .wrap()
             .min_size(Vec2::new(ui.available_width(), height));
         if ui.add_enabled(can, button).clicked() {
-            app.ai_generate();
+            app.generate_from_panel();
+            ui.ctx().request_repaint();
         }
     }
     match &app.ai_image.status {

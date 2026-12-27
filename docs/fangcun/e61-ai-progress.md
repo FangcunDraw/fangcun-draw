@@ -12,12 +12,8 @@
 「做了几个、还剩几个、当前处在第几轮第几个、是否仍在进行、以何种状态结束」，不涉及界面、
 网络、时钟与线程；失败原因按字符边界截断到固定上限，调用方不会存入无界文本。
 
-本次仅新增一个纯逻辑模块、`lib.rs` 中的一行 `mod ai_progress;` 声明与本文档，不改动 AI 面板、
-不新增语言包键、不加截图。界面接入见文末「界面接入计划」。
-
-- `std::fs`、`std::env`、`std::process`、`SystemTime::now`、`Instant`、网络与线程一律不用。
-- 非测试代码不使用 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，也不对数据做裸索引。
-- 代码与注释为英文，无 em dash；`#![allow(dead_code)]` 保证未接界面时也不产生告警。
+生图面板通过 `ai_image/generation.rs` 驱动状态机，由 `ui/ai_generation_progress.rs`
+在原有页脚呈现阶段、完成张数、分段进度、待处理占位卡片和取消按钮。状态机没有界面依赖。
 
 ## 状态表 `ProgressState`
 
@@ -141,23 +137,20 @@
 | `error_display_and_error_trait` | `Display` 文本正确；可作为 `std::error::Error` |
 | `max_config_never_panics` | 最大配置下跑完全程不 panic，超额记录被拒，位置落在最后一轮末条 |
 
-## 界面接入计划
+## 生图面板接入与验证
 
-后续 PR 由 AI 生图面板驱动本状态机（本次不改面板）：
-
-- 面板在收到生成请求时用 `ProgressConfig::new(轮数, 每轮数)` 建计划，非法配置在此处按 `ProgressError`
-  给出提示，不发请求。
-- 每收到一条成功结果调用 `record_success`，收到失败结果调用 `record_failure(受限原因)`，
-  按 `completed()` / `remaining()` / `current_round()` / `current_index_in_round()` / `fraction()`
-  绘制进度条与轮次说明；取消按钮调用 `cancel`。
-- 终态时按 `status_code()` 显示 `done` / `failed` / `cancelled`，`can_retry()` 决定是否给出重试入口。
-- 语言包键与实机截图随界面 PR 一并补齐，本模块不含任何面向用户的字面量。
-
-## CI 说明
-
-本机无 Rust 工具链，未在本地执行 `cargo`。云端 CI 在固定工具链 1.97.0 上运行
-`cargo test --workspace` 与 `cargo clippy --workspace -D warnings`，本模块已按此约束书写：
-纯逻辑无外部依赖、无告警隐患、测试全绿后即可合并。
+- 点击生成或失败后的重试时，按原有参数提交一批。创建图像、重新混合和创建矢量图按目标张数计数，
+  SVG 固定为 1 张。一次请求返回多张图片时，每张通过处理后独立推进，等待下载的链接不提前计入完成数。
+- 离线样图从面板发起后随界面轮询逐张生成，显示同一进度卡片。切换文档、页面或关闭离线模式
+  会停止剩余样图；直接调用原有同步样图接口保持不变。服务重试提示和错误入口沿用现有逻辑。
+- 取消时丢弃待处理样图、远端请求和下载结果的接收端，回到空闲并移除占位卡片，保留已完成的结果。
+  此操作不能撤销服务端已经收到的请求，也不保证免除费用。
+- 本地可分别执行 `cargo test -p tracedraw --lib ai_progress`、`cargo test -p tracedraw --lib ai_image::`
+  和 `cargo test -p tracedraw --lib ui::ai_generate_docker`。其中 `ui_pr373_shots` 在 180、240、320、
+  340 点宽度下检查分段和骨架数量，模拟点击取消并检查后续帧。另用离线假响应覆盖单请求多图，
+  用内存通道覆盖仅剩下载时取消及迟到结果。
+- 手动复核时启用离线样图，在 100% 和 150% 缩放下生成 4 张，检查进度变化、取消和结果保留。
+  自动渲染使用虚构样图，不验证实际网络、服务计费或实机窗口。
 
 ## 回退
 

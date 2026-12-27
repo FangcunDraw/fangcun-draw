@@ -21,6 +21,7 @@ use crate::net::{HttpRequest, HttpResponse, HttpResult};
 use tracedraw_core::document::{Shape, ShapeKind};
 use tracedraw_core::{Command, Rect, ShapeId};
 
+mod generation;
 pub(crate) mod sizing;
 
 /// The kinds of image service.
@@ -434,6 +435,22 @@ const MOCK_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" h
 pub const MAX_PROMPT: usize = 4000;
 /// Pictures asked for at a time.
 pub const MAX_COUNT: u8 = 4;
+
+/// Request count can differ from the number of output slots.
+pub(crate) fn picture_requests(provider: ImageProvider, reference: bool, count: u8) -> usize {
+    match (provider, reference) {
+        (ImageProvider::OpenAi, false) => 1,
+        _ => count.clamp(1, MAX_COUNT) as usize,
+    }
+}
+
+#[test]
+fn request_count_tracks_batched_images_and_edits() {
+    assert_eq!(picture_requests(ImageProvider::OpenAi, false, 4), 1);
+    assert_eq!(picture_requests(ImageProvider::OpenAi, true, 4), 4);
+    assert_eq!(picture_requests(ImageProvider::Gemini, false, 4), 4);
+    assert_eq!(picture_requests(ImageProvider::OpenRouter, false, 1), 1);
+}
 /// Results kept in the docker.
 const MAX_RESULTS: usize = 12;
 /// Largest reply taken, in bytes (pictures come as base64).
@@ -1287,6 +1304,9 @@ pub struct ImageSession {
     /// the photo editor takes it (`App::ai_take_depth`).
     pub depth: Option<(ShapeId, image::GrayImage)>,
     pending: Vec<Pending>,
+    /// Picture count is independent of the number of HTTP requests.
+    pub(crate) progress: Option<crate::ai_progress::Progress>,
+    samples: Option<generation::Samples>,
     /// The picture links being downloaded, each on its own thread.
     pending_links: Vec<PendingLink>,
     total: usize,
@@ -1333,6 +1353,8 @@ impl Default for ImageSession {
             sketch: Default::default(),
             depth: None,
             pending: Vec::new(),
+            progress: None,
+            samples: None,
             pending_links: Vec::new(),
             total: 0,
             made: 0,
@@ -1346,7 +1368,9 @@ impl Default for ImageSession {
 
 impl ImageSession {
     pub fn busy(&self) -> bool {
-        !self.pending.is_empty() || !self.pending_links.is_empty()
+        !self.pending.is_empty()
+            || !self.pending_links.is_empty()
+            || self.samples.as_ref().is_some_and(|s| !s.jobs.is_empty())
     }
 
     /// The note to show while a request waits to be sent again because
@@ -1605,7 +1629,11 @@ impl App {
         }
         // Offline mock: fixed-seed sample pictures, no network, no key, nothing sent.
         if self.settings.ai.mock {
-            self.ai_image_mock(job);
+            if let Some(queue) = &mut self.ai_image.samples {
+                queue.jobs.push_back(job);
+            } else {
+                self.ai_image_mock(job);
+            }
             return;
         }
         self.ai_image.remember_sent(http.clone());
@@ -1711,6 +1739,7 @@ impl App {
     }
 
     pub(crate) fn ai_image_begin(&mut self, total: usize) {
+        self.ai_image.progress = None;
         self.ai_image.result_index = 0;
         self.ai_image.total = total;
         self.ai_image.made = 0;
@@ -1992,14 +2021,13 @@ impl App {
         if self.settings.ai.mock {
             // Offline mock: sample pictures need no service, key or model.
             let requests = count as usize;
-            self.ai_image_begin(requests);
+            self.begin_pictures(requests, count);
             self.ai_image.results.clear();
             // Each Generate replaces the candidates as well (E10).
             self.ai_candidates.clear();
             for _ in 0..requests {
                 self.ai_image_send(Self::mock_request(), Job::Generate { vector });
             }
-            self.poll_ai_image();
             return;
         }
         let Some(prefs) = self.ai_image_prefs() else {
@@ -2017,11 +2045,8 @@ impl App {
         let reference = self.ai_image.source.as_ref().map(|s| s.png.clone());
         // Gemini and OpenRouter answer one picture a request, and so do
         // edits.
-        let requests = match (prefs.provider, &reference) {
-            (ImageProvider::Gemini | ImageProvider::OpenRouter, _) | (_, Some(_)) => count as usize,
-            (ImageProvider::OpenAi, None) => 1,
-        };
-        self.ai_image_begin(requests);
+        let requests = picture_requests(prefs.provider, reference.is_some(), count);
+        self.begin_pictures(requests, count);
         self.ai_image.results.clear();
         // Each Generate replaces the candidates as well (E10).
         self.ai_candidates.clear();
@@ -2052,10 +2077,9 @@ impl App {
                 self.ai_image.status = ImageStatus::Failed(tr("aiimg.need_prompt"));
                 return;
             }
-            self.ai_image_begin(1);
+            self.begin_pictures(1, 1);
             self.ai_image.results.clear();
             self.ai_image_send(Self::mock_request(), Job::Svg);
-            self.poll_ai_image();
             return;
         }
         let problem = if !self.ai_features_on() {
@@ -2094,7 +2118,7 @@ impl App {
             SVG_PROMPT,
             &[(crate::ai::Role::User, request)],
         );
-        self.ai_image_begin(1);
+        self.begin_pictures(1, 1);
         self.ai_image.results.clear();
         self.ai_image_send(http, Job::Svg);
         self.poll_ai_image();
@@ -2129,20 +2153,19 @@ impl App {
         let count = self.ai_image.count.clamp(1, MAX_COUNT) as usize;
         if self.settings.ai.mock {
             // Offline mock: sample pictures need no service, key or model.
-            self.ai_image_begin(count);
+            self.begin_pictures(count, count as u8);
             self.ai_image.results.clear();
             // Each Remix replaces the candidates as well (E10).
             self.ai_candidates.clear();
             for _ in 0..count {
                 self.ai_image_send(Self::mock_request(), Job::Remix { source: src.shape });
             }
-            self.poll_ai_image();
             return;
         }
         let Some(prefs) = self.ai_image_prefs() else {
             return;
         };
-        self.ai_image_begin(count);
+        self.begin_pictures(count, count as u8);
         self.ai_image.results.clear();
         // Each Remix replaces the candidates as well (E10).
         self.ai_candidates.clear();
@@ -2236,12 +2259,14 @@ impl App {
 
     /// Stop waiting (answers are dropped when they come).
     pub fn ai_image_cancel(&mut self) {
-        if !self.ai_image.pending.is_empty() {
+        if self.ai_image.busy() {
             self.ai_image.pending.clear();
-            self.ai_image.status = ImageStatus::Idle;
-        }
-        if !self.ai_image.pending_links.is_empty() {
             self.ai_image.pending_links.clear();
+            self.ai_image.samples = None;
+            if let Some(mut progress) = self.ai_image.progress.take() {
+                progress.cancel();
+            }
+            self.ai_image.status = ImageStatus::Idle;
         }
     }
 
@@ -2251,6 +2276,9 @@ impl App {
         if !self.ai_features_on() {
             self.ai_image_cancel();
             return false;
+        }
+        if self.ai_image.samples.is_some() {
+            return self.poll_samples();
         }
         use crate::ai_retry::Polled;
         let (fake, fake_wait) = (self.ai_image.fake, self.ai_image.fake_wait);
@@ -2451,6 +2479,7 @@ impl App {
     }
 
     fn ai_image_finish(&mut self, done: usize) {
+        self.ai_image.update_progress();
         self.ai_image.status = if self.ai_image.busy() {
             ImageStatus::Waiting {
                 done,
