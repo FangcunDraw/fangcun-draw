@@ -15,6 +15,9 @@ use crate::ui::tips::RichTip;
 use egui::{Context, Ui};
 use tracedraw_core::{geometry::Size, Color, Command, Fill};
 
+#[path = "settings_cards.rs"]
+mod cards;
+
 /// Which dialog a page belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionsSet {
@@ -518,7 +521,10 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
         app.settings.spelling.dictionary_folder = Some(dir);
     }
     let set = app.options_page.set();
-    let width = if app.options_page == OptionsPage::ContextMenus {
+    let cards_open = cards::active(ctx);
+    let width = if cards_open {
+        (ctx.content_rect().width() - 16.0).clamp(164.0, 887.0)
+    } else if app.options_page == OptionsPage::ContextMenus {
         (ctx.content_rect().width() - 16.0).clamp(200.0, 887.0)
     } else {
         887.0
@@ -526,12 +532,21 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
     let compact = width < 887.0;
     let mut ok = false;
     let mut cancel = false;
+    let height = if cards_open {
+        (ctx.content_rect().height() - 16.0).clamp(250.0, 663.0 + TABS_H)
+    } else {
+        663.0 + TABS_H
+    };
     let x_closed = chrome::dialog(
         ctx,
         "options_dialog",
         &set.title(),
-        egui::vec2(width, 663.0 + TABS_H),
+        egui::vec2(width, height),
         |ui| {
+            if cards_open {
+                (ok, cancel) = cards::show(app, ui);
+                return;
+            }
             let body = ui.max_rect();
             let content_width = if compact { body.width() - 28.0 } else { 859.0 };
             let tabs = egui::Rect::from_min_size(
@@ -558,11 +573,12 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
             // page list; while it holds text the list shows what it found
             // (#4565).
             let search = egui::Rect::from_min_size(list.min, egui::vec2(list_width, SEARCH_H));
+            let entry = search.translate(egui::vec2(0.0, SEARCH_H + 5.0));
             let list = egui::Rect::from_min_max(
-                list.min + egui::vec2(0.0, SEARCH_H + 5.0),
-                list.max,
+                entry.left_bottom() + egui::vec2(0.0, 5.0), list.max,
             );
             let query = search_field(ui, search);
+            cards::entry(ui, entry);
             if query.is_empty() {
                 page_list(app, ui, list, set);
             } else {
@@ -653,6 +669,9 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
             s.restore(app);
         }
         *close = true;
+    }
+    if *close {
+        cards::close(ctx);
     }
 }
 
@@ -826,6 +845,16 @@ fn search_field(ui: &mut Ui, rect: egui::Rect) -> String {
     query
 }
 
+/// Both views search the same index of complete Options pages.
+fn cached_settings_index(app: &mut App, ctx: &Context) -> std::sync::Arc<Vec<SettingEntry>> {
+    if let Some(index) = ctx.data(|d| d.get_temp(search_index_id())) {
+        return index;
+    }
+    let index = std::sync::Arc::new(settings_index(app, ctx));
+    ctx.data_mut(|d| d.insert_temp(search_index_id(), index.clone()));
+    index
+}
+
 /// The settings whose label has `query` in it, in the place of the page
 /// list: a click opens the setting's page with the setting framed.
 fn search_results(app: &mut App, ui: &mut Ui, rect: egui::Rect, query: &str) {
@@ -837,18 +866,7 @@ fn search_results(app: &mut App, ui: &mut Ui, rect: egui::Rect, query: &str) {
         egui::Stroke::new(1.0, crate::theme::Tokens::border()),
         egui::StrokeKind::Inside,
     );
-    let cached: Option<std::sync::Arc<Vec<SettingEntry>>> =
-        ui.ctx().data(|d| d.get_temp(search_index_id()));
-    let index = match cached {
-        Some(i) => i,
-        None => {
-            let ctx = ui.ctx().clone();
-            let i = std::sync::Arc::new(settings_index(app, &ctx));
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(search_index_id(), i.clone()));
-            i
-        }
-    };
+    let index = cached_settings_index(app, ui.ctx());
     let found: Vec<&SettingEntry> = index
         .iter()
         .filter(|e| tr(&e.key).to_lowercase().contains(query))

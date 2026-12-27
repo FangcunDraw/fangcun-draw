@@ -333,6 +333,7 @@ mod quick_cmds;
 mod select_similar;
 mod slices;
 mod settings;
+mod settings_nav;
 mod shadow_tool;
 #[cfg(test)]
 mod shadow_split_tests;
