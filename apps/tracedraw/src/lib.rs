@@ -22,6 +22,7 @@ mod ai_gallery;
 mod ai_image;
 pub mod ai_image_result;
 mod ai_photo;
+mod ai_progress;
 mod ai_reference_order;
 mod ai_retry;
 mod arrowhead_library;
