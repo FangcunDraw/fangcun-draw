@@ -310,6 +310,7 @@ mod pixel_view;
 mod pixel_warp;
 mod placeholder;
 mod plugin_catalog;
+mod plugin_manager;
 mod plugins;
 mod pmd_open;
 mod preflight;
