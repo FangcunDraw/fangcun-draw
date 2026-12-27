@@ -17,7 +17,7 @@ Left / Right / Enter / Esc 的键盘状态机。此处不含任何绘制代码�
 - 非测试代码没有 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，也不对数据做裸索引。
 - 代码与注释为英文，全文没有 em dash。
 - 不回显调用方输入：标题在建立规格时就被校验与限定，错误只带固定英文说明。
-- 不修改 `ui/theme.rs`，不接入任何面板；本模块为独立的草稿逻辑。
+- 界面入口位于 `ui/panel_tab_row.rs`，复用面板图标、标题和原有切换命令。
 
 ## 标签定义与边界
 
@@ -146,28 +146,13 @@ Right 跳到第一个可见标签、Left 跳到最后一个可见标签。
 | `error_display_and_std_error` | `Display` 固定英文；可作为 `std::error::Error` |
 | `extreme_input_never_panics` | `u32::MAX`/0 宽度、`usize::MAX` 可见数、逐条关闭到剩一条均不 panic |
 
-## 界面接入计划
+## 界面与验收
 
-本模块只是规则草稿，UI 接入放在后续任务：
+右侧同一分组有多个面板时，在标题下显示标签栏。原侧栏仍负责拖动、关闭、固定和加面板。
+宽度不足时先用图标，再把多出的标签放入菜单。活动项随宽度变化保持在可见区。
+只在标签拥有焦点时处理左右键，切换后焦点随选中项移动。上下分组分别读取原有的活动标签，
+不改变其他组和储存格式。单个面板及高度过小时沿用原侧栏。
 
-- 标签栏渲染：宿主按 `visible_count` 决定显示的标签数，用 `overflow_tabs` 生成溢出菜单，
-  点击标签调用 `select`，点击溢出按钮调用 `open_overflow`，读取 `selected` 高亮当前标签。
-- 关闭与固定：关闭按钮的可用性依据 `TabSpec::closable`/`pinnable`，点击分别调用 `close`/`set_pinned`。
-- 键盘：把 Left/Right/Enter/Esc 交给 `keyboard`，据此移动高亮、激活面板或收回焦点。
-- 语言包：接入时标签标题、溢出菜单与关闭/固定提示等用户可见文案约需 24 条语言键，
-  统一经 i18n 表（`docs/i18n.md`），本模块不放入任何非英文文案，也不引入语言包。
-- 主题：沿用现有 `ui/theme.rs` 的高亮与面板配色，不修改该文件。
-
-## 验证与 CI
-
-```sh
-cargo test -p tracedraw --lib panel_tabs
-cargo clippy --workspace
-```
-
-CI 在固定工具链 1.97.0 上对库 crate 以 `-D warnings` 运行 clippy，本模块无告警；
-`cargo build -p tracedraw` 与 `cargo test --workspace` 作为合并前门禁。
-
-## 回退
-
-撤销本 PR 的合并提交即可，无配置迁移、无数据清理、无外部服务需要回滚。
+运行 `cargo test -p tracedraw --lib -- panel_tabs:: panel_tab_row:: --test-threads=1`。
+测试覆盖窄窗、缩放、焦点、切换与保留选择。设置 `FANGCUN_SHOTS` 可输出两档示例图。
+原生窗口和不同平台的键盘操作需另行验收。回退时撤销本 PR 的合并提交。

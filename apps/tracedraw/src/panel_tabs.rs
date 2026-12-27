@@ -36,10 +36,6 @@
 //! - A tab marked not closable cannot be closed.
 //! - Only a pinnable tab can be pinned.
 
-// The tab bar is not wired into a panel yet; its public surface is used by the
-// future host and by the tests below.
-#![allow(dead_code)]
-
 /// The most tabs one bar may hold.
 pub const MAX_TABS: usize = 12;
 

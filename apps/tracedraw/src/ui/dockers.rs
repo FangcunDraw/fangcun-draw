@@ -59,6 +59,9 @@ pub(crate) fn tab_fill(active: bool, hovered: bool) -> egui::Color32 {
     }
 }
 
+#[path = "panel_tab_row.rs"]
+mod panel_tab_row;
+
 /// A docker tab column: the open dockers of the column at `place` as
 /// vertical tabs (an icon on top, the name running downwards), grey, the
 /// open one in the colour of the tab in front ([`tab_fill`]), then the
@@ -1507,6 +1510,7 @@ fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace)
     let full = ui.max_rect();
     docker_title(app, ui, front, place);
     let content = egui::Rect::from_min_max(egui::pos2(full.left(), full.top() + TITLE_H), full.max);
+    let content = panel_tab_row::show(app, ui, place, front, content);
     ui.painter()
         .rect_filled(content, 0.0, crate::theme::Tokens::field());
     // The docker keeps the width it was given (its default or the one the
