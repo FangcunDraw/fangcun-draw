@@ -356,6 +356,11 @@ impl App {
                     .map(|s| self.align_box(s))
                     .unwrap_or(page)
             }
+            AlignTo::Selection => shapes
+                .iter()
+                .map(|s| self.align_box(s))
+                .reduce(|a, b| a.union(b))
+                .unwrap_or(page),
             AlignTo::ActiveObject | AlignTo::PageEdge | AlignTo::Grid => page,
             AlignTo::PageCenter => Rect::new(c.x, c.y, c.x, c.y),
         };
