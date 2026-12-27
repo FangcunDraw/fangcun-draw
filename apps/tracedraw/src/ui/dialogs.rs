@@ -2548,6 +2548,9 @@ fn unit_value_focus(
     r
 }
 
+#[path = "modal_template.rs"]
+mod modal_template;
+
 pub fn show(app: &mut App, ctx: &Context) {
     // A plotter job sent on a thread of its own tells how it went.
     crate::tracecut_send::poll(app);
@@ -2640,6 +2643,10 @@ pub fn show(app: &mut App, ctx: &Context) {
         app.dialog = Dialog::CurvesToText;
     }
     let mut dialog = std::mem::replace(&mut app.dialog, Dialog::None);
+    // The global Escape handler may have dismissed the modal before this frame.
+    if !matches!(dialog, Dialog::ConfirmResetPalette | Dialog::RenameGuide { .. }) {
+        modal_template::restore_focus(ctx);
+    }
     app.dialog_help = crate::help::dialog_topic(&dialog, app.options_page);
     if !matches!(dialog, Dialog::None) {
         // The Customization options leave the toolbars whose buttons they
@@ -3455,15 +3462,12 @@ pub fn show(app: &mut App, ctx: &Context) {
             });
         }
         Dialog::RenameGuide { index, name } => {
-            window(ctx, tr("guides.rename_title")).show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(tr("dialog.object_name"));
-                    ui.text_edit_singleline(name);
-                });
-                if ok_cancel(ui, &mut close) {
+            if let Some(accept) = modal_template::rename_guide(ctx, name) {
+                if accept {
                     app.rename_guide(*index, name);
                 }
-            });
+                close = true;
+            }
         }
         Dialog::EditText {
             shape,
@@ -4741,21 +4745,11 @@ pub fn show(app: &mut App, ctx: &Context) {
         Dialog::PaletteEditor(st) => crate::ui::palette_editor::dialog(app, ctx, st, &mut close),
         Dialog::PictureColors(st) => crate::ui::picture_colors::dialog(app, ctx, st, &mut close),
         Dialog::ConfirmResetPalette => {
-            let (reset, cancel) = (tr("palette.reset"), tr("dialog.cancel"));
-            match crate::ui::chrome::message_box(
-                ctx,
-                crate::ui::chrome::MessageIcon::Question,
-                &tr("palette.reset_question"),
-                &[&reset, &cancel],
-            ) {
-                Some(0) => {
-                    if app.has_document() {
-                        app.reset_document_palette();
-                    }
-                    close = true;
+            if let Some(accept) = modal_template::reset_palette(ctx) {
+                if accept && app.has_document() {
+                    app.reset_document_palette();
                 }
-                Some(_) => close = true,
-                None => {}
+                close = true;
             }
         }
         Dialog::NewDocument(st) => {

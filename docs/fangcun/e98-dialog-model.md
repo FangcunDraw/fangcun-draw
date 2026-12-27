@@ -1,21 +1,15 @@
-# E98 统一模态对话框模板模型（Issue #315）
+# E98 统一模态对话框模板（Issue #315，PR #379）
 
-- 日期：2026-12-27
-- 基线：`origin/main` `ef251aa`
-- 分支：`feat/e98-dialog-model`
-- 实现：`apps/tracedraw/src/dialog_model.rs`（纯逻辑，不依赖界面、文件系统、环境、进程、时钟、线程或网络，wasm32 安全）
-- 规格来源：Issue #315「统一模态对话框模板」与任务书
+## 使用入口
 
-## 范围与边界
+- 文档调色板的「重置调色板」会删除未使用的颜色。打开后默认选中「取消」，直接按 Enter 保留原调色板。按 Tab 选择「重置」再按 Enter，或点击重置按钮，才会执行原有可撤销操作。
+- 对象面板中辅助线的「重命名」使用相同的标题栏、遮罩和按钮顺序。按 Tab 进入名称输入框，输入后按 Enter 提交。清空名称仅移除标签，辅助线的位置不变。名称最多 1024 个字符，禁止控制字符。无效时显示提示并禁用确定按钮。
 
-本模块是确认对话框（含危险确认）与文本输入对话框共用的模板模型。它只回答「用户做某事时发生什么」，
-不绘制、不开窗、不带语言包：标题栏与图标、正文、固定的主/次按钮顺序、Esc 与 Enter 语义、初始焦点位于安全按钮、
-背景遮罩点击行为、窄窗口下的有界滚动，全部由本模型确定。
+两个入口均由 `ui/dialogs.rs` 调用 `ui/modal_template.rs`。窗口打开前记录发起控件的焦点 ID，关闭后请求将焦点归还该控件。按 Esc、点击标题栏关闭图标或取消按钮均放弃本次操作。危险确认忽略遮罩点击，辅助线重命名点击遮罩时取消。其余现有对话框保持原有行为。
 
-- 纯逻辑：不使用 `std::fs`、`std::env`、`std::process`、`SystemTime::now`、`Instant`、网络或线程。
-- 非测试代码不使用 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，也不对用户数据做裸索引（只用 `get`/迭代器）。
-- 不回显输入：标题与正文按字符边界截断到上限；错误为固定英文文案，绝不重复调用方传入的值。
-- 不修改 `ui/theme.rs`，也不修改任何现有对话框；本 PR 只新增本模块、`lib.rs` 一行 `mod` 声明与本说明。
+## 模型与界面边界
+
+`dialog_model.rs` 负责按钮语义、输入校验和正文滚动边界。实际界面使用 egui 的模态遮罩、主题颜色和图标，界面文案经语言表翻译。窄窗口的正文与输入区在有限高度内滚动，操作按钮置于滚动区域之外。Tab 和 Shift+Tab 限制在对话框内，跳过不可用的主按钮。
 
 ## 模板表
 
@@ -131,25 +125,17 @@
 | `error_display_and_trait_object` | `Display` 文案与作为 `std::error::Error` |
 | `extreme_input_never_panics` | 空标题正文、`usize::MAX` 上限夹取、零宽输入、`usize::MAX` 行数不溢出 |
 
-## 集成计划
+## 验证入口
 
-本 PR 为纯逻辑模板，不改现有对话框。后续接入分两步：
+```sh
+cargo test -p tracedraw --lib dialog_model
+cargo test -p tracedraw --lib modal_template::tests
+```
 
-1. 危险确认迁移：把现有删除类确认（如预设删除 #1816，以及 `ui/dialogs.rs` 里的各类 `Confirm*`）的按钮、
-   Esc/Enter、遮罩行为改由 `DialogModel::destructive_confirm` 提供，危险主按钮由 `is_danger` 决定样式。
-2. 重命名与输入迁移：把带名称输入框的对话框（`RenamePage`、`RenameLayer`、`RenameObject` 等）改由
-   `DialogModel::text_input` 构建，输入校验走 `validate_input`，占位提示取 `PatternHint::hint`。
-
-接入阶段的界面文案（预计约 24 个键，覆盖确认、删除确认、重命名与输入等界面）必须经 i18n 表，
-不在本模块硬编码，也不在本 PR 内完成。本模块自身不含任何界面字符串，仅 `PatternHint::hint` 提供英文占位提示，
-翻译时改由 i18n 提供。
-
-## CI 说明
-
-- 目标工具链为固定版本 `1.97.0`，`cargo clippy --workspace` 以 `-D warnings` 运行；本模块只依赖 `std`，edition 2021。
-- 测试命令：`cargo test -p tracedraw --lib dialog_model`。
-- 模块顶部 `#![allow(dead_code)]`，因为接入前部分访问器暂无调用方。
+- `modal_palette_needs_explicit_confirmation_and_restores_focus` 检查危险操作的遮罩、安全默认焦点、显式确认、焦点归还与撤销。
+- `modal_guide_edit_escape_mask_and_enter_share_the_existing_undo_path` 检查真实辅助线命名、遮罩和 Esc 取消、Tab 进入输入框、Enter 提交、撤销与全局 Esc 提前关闭时的焦点归还。
+- `ui_pr379_shots` 以英文和简体中文在 180、260、340 像素宽度下绘制两类窗口，检查按钮顺序和可见范围。运行结果和截图见 PR 验证记录。
 
 ## 回退
 
-撤销本 PR 的合并提交即可。本改动为纯新增（一个模块、`lib.rs` 一行声明、一份说明），不涉及配置迁移、数据清理或界面行为变化，回退无副作用。
+回退本 PR 的合并提交即可恢复两个入口原有的对话框，不需要迁移文档或偏好设置。

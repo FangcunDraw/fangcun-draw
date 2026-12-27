@@ -2,12 +2,9 @@
 //!
 //! TraceDraw shows many small modal dialogs: a confirmation ("Continue?"), a
 //! destructive confirmation ("Delete this preset?") and a text input
-//! ("Rename the page"). Today each of them is hand built in the interface, so
-//! the button order, the Escape and Enter meaning, the initial focus and the
-//! behaviour of a click on the background mask are decided again and again,
-//! sometimes differently. This module is the shared, pure logic template that
-//! those dialogs will migrate to. It renders nothing, opens nothing and knows
-//! no language: it only answers "what happens when the user does X".
+//! ("Rename the guideline"). Palette reset and guideline rename share this
+//! template through `ui/dialogs/modal_template`. The model only answers what
+//! happens when the user takes an action. It does no rendering or translation.
 //!
 //! What it offers:
 //! - [`DialogKind`]: `Confirm`, `DestructiveConfirm` and `TextInput`, each with
@@ -38,8 +35,7 @@
 //! boundary and the errors carry fixed English messages that never repeat the
 //! value the caller passed.
 
-// The model is a library the interface will call once the dialogs migrate;
-// not every accessor has a caller yet.
+// Keep the standalone accessors for other confirmation and input dialogs.
 #![allow(dead_code)]
 
 use std::fmt;
