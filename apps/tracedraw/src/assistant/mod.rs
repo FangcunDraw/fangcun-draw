@@ -67,6 +67,7 @@ pub(crate) mod history;
 pub mod idempotency;
 pub mod input;
 pub mod intent;
+pub mod message_timeline;
 pub mod movement;
 pub mod nondestruct_edit;
 pub mod nondestruct_manifest;
