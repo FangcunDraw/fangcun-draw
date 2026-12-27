@@ -31,22 +31,21 @@ fn step(index: usize, count: usize, key: TabKey) -> Option<usize> {
     (index + count + id.raw() as usize - 1).checked_rem(count)
 }
 
-fn tab_id(place: DockerPlace, tab: DockerTab) -> Id {
-    Id::new(("panel_tab_pill", place as u8, tab.key()))
+fn tab_id(place: DockerPlace, lower: bool, tab: DockerTab) -> Id {
+    // A pinned front can put the clicked tab in both rows in one frame.
+    Id::new(("panel_tab_pill", place as u8, lower, tab.key()))
 }
 
 fn pill(
     ui: &mut Ui,
     area: Rect,
-    place: DockerPlace,
+    id: Id,
     tab: DockerTab,
     active: bool,
     compact: bool,
 ) -> egui::Response {
     let name = tab_name(tab);
-    let response = ui
-        .interact(area, tab_id(place, tab), Sense::click())
-        .rich_tip(&name);
+    let response = ui.interact(area, id, Sense::click()).rich_tip(&name);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, &name)
     });
@@ -120,6 +119,11 @@ pub(super) fn show(
         return room;
     }
     let lower = app.docker_in_lower(place, front);
+    // The column captures both fronts before drawing the upper row. If it
+    // moved a tab down, focus its new pill after registering the lower hit
+    // area, so the click outside that area cannot surrender the new focus.
+    let moved_here = app.docker_below(place).filter(|t| lower && *t != front);
+    let front = moved_here.unwrap_or(front);
     let tabs: Vec<_> = app
         .docker_column(place)
         .0
@@ -156,8 +160,15 @@ pub(super) fn show(
             strip.min + vec2(2. + item * (k - start) as f32, 2.),
             vec2(item - 2., HEIGHT - 4.),
         );
-        let resp = pill(ui, area, place, tab, k == current, compact);
-        if resp.clicked() {
+        let resp = pill(
+            ui,
+            area,
+            tab_id(place, lower, tab),
+            tab,
+            k == current,
+            compact,
+        );
+        if resp.clicked() || moved_here == Some(tab) {
             resp.request_focus();
             next = Some(tab);
         }
@@ -233,8 +244,7 @@ pub(super) fn show(
     }
     if let Some(tab) = next.filter(|t| *t != front) {
         click_tab(app, place, tab);
-        // Pinned panels can move the target to another group with no
-        // tab strip of its own. Keep keyboard navigation in this group.
+        // Keep focus here unless the destination row can claim it.
         let target =
             if app.docker_place(tab) == Some(place) && app.docker_in_lower(place, tab) == lower {
                 tab
@@ -242,7 +252,7 @@ pub(super) fn show(
                 front
             };
         ui.memory_mut(|m| {
-            m.request_focus(tab_id(place, target));
+            m.request_focus(tab_id(place, lower, target));
             m.move_focus(egui::FocusDirection::None);
         });
         ui.ctx().request_repaint();
@@ -272,7 +282,7 @@ mod tests {
         let ctx = crate::theme::ui_context();
         let mut app = example();
         let place = DockerPlace::Right;
-        let id = tab_id(place, DockerTab::Objects);
+        let id = tab_id(place, false, DockerTab::Objects);
         app.set_docker_locked(DockerTab::Objects, true);
         let mut frame = |modifiers: Option<egui::Modifiers>| {
             let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(320., 180.));
@@ -308,6 +318,67 @@ mod tests {
     }
 
     #[test]
+    fn pinned_click_moves_once_and_arrows_follow_the_lower_tab() {
+        let ctx = crate::theme::ui_context();
+        let mut app = example();
+        let place = DockerPlace::Right;
+        app.stack_docker(DockerTab::Undo, place);
+        app.set_docker_locked(DockerTab::Objects, true);
+        let frame = |app: &mut App, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(420., 760.))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| super::super::dockers(app, ui, place));
+            out.textures_delta.clear();
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let upper = tab_id(place, false, DockerTab::Properties);
+        let lower = tab_id(place, true, DockerTab::Properties);
+        let pos = ctx.read_response(upper).expect("upper tab").rect.center();
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(app.show_dockers);
+        assert_eq!(app.docker_tab, DockerTab::Objects);
+        assert_eq!(app.docker_below(place), Some(DockerTab::Properties));
+        assert_eq!(ctx.memory(|m| m.focused()), Some(lower));
+        frame(&mut app, vec![]);
+        assert!(ctx.read_response(lower).expect("lower tab").rect.top() > pos.y);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(lower));
+        frame(
+            &mut app,
+            vec![egui::Event::Key {
+                key: Key::ArrowRight,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(app.show_dockers);
+        assert_eq!(app.docker_tab, DockerTab::Objects);
+        assert_eq!(app.docker_below(place), Some(DockerTab::Undo));
+        assert_eq!(
+            ctx.memory(|m| m.focused()),
+            Some(tab_id(place, true, DockerTab::Undo))
+        );
+    }
+
+    #[test]
     fn ui_pr372_shots() {
         let ctx = crate::theme::ui_context();
         let mut app = example();
@@ -334,7 +405,7 @@ mod tests {
                 assert_eq!(body.width(), width);
             });
             out.textures_delta.clear();
-            let id = tab_id(place, app.docker_tab);
+            let id = tab_id(place, false, app.docker_tab);
             if key.is_some() {
                 assert_eq!(ctx.memory(|m| m.focused()), Some(id));
             }
@@ -344,7 +415,7 @@ mod tests {
             app.docker_tab
         };
         frame(180., None);
-        ctx.memory_mut(|m| m.request_focus(tab_id(place, DockerTab::Objects)));
+        ctx.memory_mut(|m| m.request_focus(tab_id(place, false, DockerTab::Objects)));
         frame(180., None);
         assert_eq!(frame(180., Some(Key::ArrowRight)), DockerTab::Properties);
         assert_eq!(frame(180., Some(Key::ArrowRight)), DockerTab::Undo);
