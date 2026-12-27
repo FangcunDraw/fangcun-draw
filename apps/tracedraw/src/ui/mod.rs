@@ -2507,7 +2507,7 @@ mod tests {
         app.settings.palette.show_palette = false;
         app.open_palette_bar(DOCUMENT_PALETTE);
         let k = app.extra_palettes.iter().position(|row| row.document).unwrap();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
             for (dock, slot) in [
                 (Dock::Left, BarSlot::Inner),
                 (Dock::Right, BarSlot::Drawing),
@@ -2528,6 +2528,7 @@ mod tests {
                 );
             }
         });
+        out.textures_delta.clear();
     }
 
     #[test]
