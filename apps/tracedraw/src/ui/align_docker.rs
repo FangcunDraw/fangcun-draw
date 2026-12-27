@@ -1,7 +1,7 @@
 //! The Align and Distribute docker. Align: six picture buttons (left
 //! edges, centres on a vertical line, right edges; top edges, centres on
 //! a horizontal line, bottom edges), what they align to (the active
-//! object, the page's edges, the page's centre, the grid) and Use Outline.
+//! object, the selection bounds, the page's edges, the page's centre, the grid) and Use Outline.
 //! Distribute: eight picture buttons (left edges, centres, gaps and right
 //! edges along x; top edges, centres, gaps and bottom edges along y) and
 //! where they spread the objects (between the outermost, across the page,
@@ -389,6 +389,7 @@ fn dim(ui: &mut Ui, text: String) {
 fn align_to_key(to: AlignTo) -> &'static str {
     match to {
         AlignTo::ActiveObject => "docker.align_active",
+        AlignTo::Selection => "docker.distribute_selection",
         AlignTo::PageEdge => "docker.align_page_edge",
         AlignTo::PageCenter => "docker.align_page_center",
         AlignTo::Grid => "docker.align_grid",
@@ -654,6 +655,7 @@ pub fn align_distribute(app: &mut App, ui: &mut Ui) {
         .show_ui(ui, |ui| {
             for to in [
                 AlignTo::ActiveObject,
+                AlignTo::Selection,
                 AlignTo::PageEdge,
                 AlignTo::PageCenter,
                 AlignTo::Grid,
@@ -665,7 +667,7 @@ pub fn align_distribute(app: &mut App, ui: &mut Ui) {
             }
         })
         .response
-        .rich_tip(crate::ui::tips::keyed("docker.align_to"));
+        .rich_tip(crate::ui::tips::pair("docker.align_to", align_to_key(app.align_to)));
     ui.add_space(4.0);
     ui.label(egui::RichText::new(tr("docker.align")).font(crate::theme::bold(13.0)));
     ui.add_space(2.0);
@@ -840,6 +842,42 @@ mod tests {
         let before = bounds(&app, a);
         app.butt_shapes(ButtSide::Right);
         assert!(near(bounds(&app, a).x0, before.x0));
+    }
+
+    #[test]
+    fn selection_extent_uses_all_objects_and_undo_restores_their_positions() {
+        let mut app = App::headless();
+        let a = rect(&mut app, 10.0, 10.0, 20.0, 20.0);
+        let b = rect(&mut app, 50.0, 40.0, 70.0, 60.0);
+        app.select(vec![a, b]);
+        let target = AlignTo::from_id(AlignTo::Selection.id());
+        assert_eq!(target, AlignTo::Selection);
+        app.align_with(Align::Left, target);
+        assert!(near(bounds(&app, a).x0, 10.0) && near(bounds(&app, b).x0, 10.0));
+        app.undo();
+        assert!(near(bounds(&app, a).x0, 10.0) && near(bounds(&app, b).x0, 50.0));
+        app.align_with(Align::CenterV, target);
+        assert!(near(bounds(&app, a).center().x, 40.0));
+        assert!(near(bounds(&app, b).center().x, 40.0));
+    }
+
+    #[test]
+    fn alignment_picker_registers_the_current_reference_tip() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        for (width, reference) in [(180., AlignTo::Selection), (320., AlignTo::PageCenter)] {
+            app.align_to = reference;
+            crate::ui::tips::start_recording();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.))),
+                ..Default::default()
+            };
+            let mut frame = ctx.run_ui(input, |ui| align_distribute(&mut app, ui));
+            frame.textures_delta.clear();
+            let tip = crate::ui::tips::pair("docker.align_to", align_to_key(reference));
+            assert!(crate::ui::tips::recorded().contains(&tip));
+        }
+        crate::batch_shot::render("362", 270., 470., |ui| align_distribute(&mut app, ui));
     }
 
     #[test]
