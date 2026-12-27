@@ -64,6 +64,8 @@ pub mod command_suggest;
 pub mod follow_up;
 pub mod guard;
 pub(crate) mod history;
+pub mod history_drawer;
+pub(crate) mod sessions;
 pub mod idempotency;
 pub mod input;
 pub mod intent;
