@@ -116,6 +116,7 @@ mod export_assets;
 mod icc_embed;
 mod quick_start;
 mod quick_export;
+mod connection_result;
 mod connections;
 mod extrude_tool;
 mod eyedropper;
@@ -179,6 +180,8 @@ mod help_scene_list;
 mod help_scenes;
 #[cfg(test)]
 mod help_shots;
+#[cfg(test)]
+mod batch_shot;
 mod hunspell;
 mod i18n;
 mod image_dpi;
