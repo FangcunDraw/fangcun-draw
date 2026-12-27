@@ -245,6 +245,18 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
         .show(ui, |ui| {
             let a = crate::ui::tracecut_cut::settings(ui, app.units, st);
             crate::ui::tracecut_nest::settings(ui, app.units, st);
+            if st.tool == ToolId::Cost {
+                ui.push_id(("fc_ticket", app.engine.instance(), app.page), |ui| {
+                    ui.collapsing(tr("fc_ticket.title"), |ui| {
+                        if let Some(b) = app.tracecut_selection_box() {
+                            let size = format!("{:.2} × {:.2} mm", b.width(), b.height());
+                            super::fc_ticket::show(ui, st.settings.cost.copies, &size);
+                        } else {
+                            ui.small(tr("tracecut.empty_hint"));
+                        }
+                    });
+                });
+            }
             let take =
                 crate::ui::tracecut_make::settings(ui, app.units, st, !app.selection.is_empty());
             settings(ui, app.units, st);
@@ -1127,6 +1139,11 @@ fn report_box(ui: &mut Ui, size: Vec2, r: &crate::tracecut_nest::Report) {
                         ui.small(tr("tracecut.quote_sent"));
                         ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
                     }
+                }
+                if let Some(details) = &r.internal {
+                    ui.collapsing(tr("fc_price.internal"), |ui| {
+                        ui.label(details.as_str());
+                    });
                 }
             });
     });
