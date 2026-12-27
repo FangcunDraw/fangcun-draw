@@ -4051,7 +4051,25 @@ fn symbol_picture_sized(
 }
 
 /// The side of a page's miniature in the Pages docker, points (#2932).
-const PAGE_THUMB: f32 = 44.0;
+const PAGE_THUMB: f32 = 64.0;
+
+fn page_grid_columns(width: f32, gap: f32) -> usize {
+    (((width + gap) / (116.0 + gap)).floor() as usize).clamp(1, 4)
+}
+
+#[derive(Clone, Copy)]
+struct PageCardDrag {
+    window: (u64, u32),
+    page: tracedraw_core::PageId,
+}
+
+#[cfg(test)]
+#[test]
+fn page_grid_keeps_cards_in_a_single_column_on_narrow_panels() {
+    for (width, expected) in [(90.0, 1), (180.0, 1), (240.0, 2), (340.0, 2), (560.0, 4)] {
+        assert_eq!(page_grid_columns(width, 8.0), expected);
+    }
+}
 
 fn pages(app: &mut App, ui: &mut Ui) {
     let pages: Vec<(tracedraw_core::PageId, String, tracedraw_core::Size)> = app
@@ -4099,81 +4117,123 @@ fn pages(app: &mut App, ui: &mut Ui) {
     // Pages chosen together and what is done to them (#4739).
     crate::page_batch::batch_section(app, ui);
     let revision = app.engine.revision();
-    for (i, (id, name, size)) in pages.iter().enumerate() {
-        ui.horizontal_wrapped(|ui| {
-            let active = *id == app.page;
-            // A box to choose the page with others (#4739).
-            let mut chosen = app.page_is_chosen(*id);
-            if ui
-                .checkbox(&mut chosen, "")
-                .rich_tip(tr("pages.batch_choose_tip"))
-                .changed()
-            {
-                if ui.input(|i| i.modifiers.shift) {
-                    app.choose_page_range(*id);
-                } else {
-                    app.toggle_page_choice(*id);
-                }
-            }
-            // The page's miniature, so a page is found by what it shows,
-            // not by its number alone (#2932).
-            let (r, resp) =
-                ui.allocate_exact_size(egui::vec2(PAGE_THUMB, PAGE_THUMB), egui::Sense::click());
-            if active {
-                ui.painter()
-                    .rect_filled(r.expand(2.0), 2.0, crate::theme::Tokens::tool_active());
-            }
-            let thumb = crate::ui::preview::page_thumb(ui, app.doc(), revision, *id, PAGE_THUMB);
-            crate::ui::preview::paint_page_thumb(ui, r.shrink(2.0), thumb, *size);
-            if resp
-                .rich_tip_with(|| format!("{name}\n{}", tr("docker.page_list_desc")))
-                .clicked()
-            {
-                app.goto_page(i);
-            }
-            // The page's master page letter (#4733).
-            let label = match app.master_prefix_of(*id) {
-                Some(p) => format!("{}. {name}  [{p}]", i + 1),
-                None => format!("{}. {name}", i + 1),
-            };
-            if ui
-                .selectable_label(active, label)
-                .rich_tip_with(|| format!("{name}\n{}", tr("docker.page_list_desc")))
-                .clicked()
-            {
-                app.goto_page(i);
-            }
-            dim(
-                ui,
-                format!(
-                    "{} x {}",
-                    app.units.from_mm(size.width).round(),
-                    app.units.from_mm(size.height).round()
-                ),
-            );
-            if i > 0
-                && ui
-                    .small_button("\u{23F6}")
-                    .rich_tip(crate::ui::tips::keyed("docker.page_move_up"))
-                    .clicked()
-            {
-                app.run(Command::MovePage {
-                    page: *id,
-                    to: i - 1,
-                });
-            }
-            if i + 1 < n
-                && ui
-                    .small_button("\u{23F7}")
-                    .rich_tip(crate::ui::tips::keyed("docker.page_move_down"))
-                    .clicked()
-            {
-                app.run(Command::MovePage {
-                    page: *id,
-                    to: i + 1,
+    let Some(slot) = app.docs.get(app.active_doc) else {
+        return;
+    };
+    let window = (slot.drawing, slot.window);
+    let width = ui.available_width();
+    let gap = ui.spacing().item_spacing.x;
+    let cols = page_grid_columns(width, gap);
+    let card_width = ((width - gap * (cols - 1) as f32) / cols as f32).max(1.0);
+    let mut reorder = None;
+    for first in (0..=n).step_by(cols) {
+        ui.horizontal_top(|ui| {
+            for i in first..(first + cols).min(n + 1) {
+                ui.push_id((window, i), |ui| {
+                    let active = pages.get(i).is_some_and(|(id, _, _)| *id == app.page);
+                    let border = if active { Tokens::text() } else { Tokens::border() };
+                    egui::Frame::new()
+                        .fill(Tokens::panel())
+                        .stroke(egui::Stroke::new(1.0, border))
+                        .corner_radius(6.0)
+                        .inner_margin(egui::Margin::same(5))
+                        .show(ui, |ui| {
+                            ui.set_width((card_width - 12.0).max(1.0));
+                            let Some((id, name, size)) = pages.get(i) else {
+                                if ui.add_sized(
+                                    egui::vec2(ui.available_width(), PAGE_THUMB),
+                                    crate::ui::btn_icons::Ib::with_text("menu.layout.insert_page", ""),
+                                ).rich_tip(crate::ui::tips::keyed("menu.layout.insert_page")).clicked() {
+                                    app.add_page();
+                                }
+                                return;
+                            };
+
+                            let (rect, thumb) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), PAGE_THUMB),
+                                egui::Sense::click_and_drag(),
+                            );
+                            let texture = crate::ui::preview::page_thumb(ui, app.doc(), revision, *id, PAGE_THUMB);
+                            crate::ui::preview::paint_page_thumb(ui, rect, texture, *size);
+                            if thumb.drag_started() {
+                                thumb.dnd_set_drag_payload(PageCardDrag { window, page: *id });
+                            }
+                            if let Some(drag) = thumb.dnd_release_payload::<PageCardDrag>() {
+                                if drag.window == window && drag.page != *id {
+                                    reorder = Some((drag.page, i));
+                                }
+                            }
+                            let thumb = thumb.rich_tip_with(|| format!("{name}\n{}", tr("docker.page_list_desc")));
+                            if thumb.clicked() {
+                                app.goto_page(i);
+                            }
+                            let mut menu_action = None;
+                            thumb.context_menu(|ui| {
+                                menu_action = crate::ui::window_bars::page_tab_menu(app, ui);
+                                if crate::ui::menus::item(ui, "docker.page_move_up", "", i > 0) {
+                                    reorder = Some((*id, i.saturating_sub(1)));
+                                }
+                                if crate::ui::menus::item(ui, "docker.page_move_down", "", i + 1 < n) {
+                                    reorder = Some((*id, i + 1));
+                                }
+                            });
+                            if let Some(action) = menu_action {
+                                app.goto_page(i);
+                                crate::ui::window_bars::apply_page_tab_action(app, action);
+                            }
+
+                            let label = match app.master_prefix_of(*id) {
+                                Some(p) => format!("{}. {name}  [{p}]", i + 1),
+                                None => format!("{}. {name}", i + 1),
+                            };
+                            if ui.add(egui::Button::selectable(active, label).truncate())
+                                .rich_tip(name)
+                                .clicked()
+                            {
+                                app.goto_page(i);
+                            }
+                            ui.add(egui::Label::new(egui::RichText::new(format!(
+                                "{} × {}",
+                                app.units.from_mm(size.width).round(),
+                                app.units.from_mm(size.height).round()
+                            )).color(Tokens::text_dim())).truncate());
+                            ui.horizontal_wrapped(|ui| {
+                                let mut chosen = app.page_is_chosen(*id);
+                                if ui.checkbox(&mut chosen, "").rich_tip(tr("pages.batch_choose_tip")).changed() {
+                                    if ui.input(|i| i.modifiers.shift) {
+                                        app.choose_page_range(*id);
+                                    } else {
+                                        app.toggle_page_choice(*id);
+                                    }
+                                }
+                                for key in ["menu.layout.rename_page", "menu.layout.duplicate_page", "menu.layout.delete_page"] {
+                                    let enabled = key != "menu.layout.delete_page" || n > 1;
+                                    if ui.add_enabled(enabled, crate::ui::btn_icons::Ib::with_text(key, "").small())
+                                        .rich_tip(crate::ui::tips::keyed(key))
+                                        .clicked()
+                                    {
+                                        app.goto_page(i);
+                                        match key {
+                                            "menu.layout.rename_page" => {
+                                                app.dialog = crate::ui::dialogs::Dialog::RenamePage { name: name.clone() };
+                                            }
+                                            "menu.layout.duplicate_page" => {
+                                                app.dialog = crate::ui::dialogs::Dialog::duplicate_page();
+                                            }
+                                            _ => app.ask_delete_page(),
+                                        }
+                                    }
+                                }
+                            });
+                        });
                 });
             }
         });
+    }
+    if let Some((page, to)) = reorder {
+        if app.doc().page(page).is_some() && to < app.doc().pages.len() {
+            app.run(Command::MovePage { page, to });
+        }
     }
 }
 
