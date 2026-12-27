@@ -15,6 +15,7 @@ use crate::theme::Tokens;
 use crate::ui::tips::RichTip;
 use egui::Ui;
 
+pub(crate) mod comparison;
 mod history;
 mod suggestions;
 
@@ -123,13 +124,13 @@ fn badge_state(app: &App) -> BadgeState {
     let (preview_ready, preview_count, preview_stale) = match app.assistant_sequence.as_ref() {
         Some(preview) => (
             preview.is_valid(app),
-            preview.snapshot.len(),
+            preview.target_count(),
             !preview.is_valid(app),
         ),
         None => match app.assistant_preview.as_ref() {
             Some(preview) => (
                 preview.is_valid(app),
-                preview.len(),
+                if preview.checked { preview.len() } else { 0 },
                 !preview.is_valid(app),
             ),
             None => (false, 0, false),
@@ -1344,154 +1345,9 @@ fn clarification_ui(app: &mut App, ui: &mut Ui, anchor: egui::Pos2) {
 /// before/after boxes and Apply / Cancel. The original stays untouched
 /// until Apply; a stale preview disables Apply and keeps the input.
 fn sequence_section(app: &mut App, ui: &mut Ui) {
-    use crate::assistant::intent::Intent;
-    use crate::assistant::panel_input::{self, ApplyOutcome};
-
-    let Some(preview) = app.assistant_sequence.clone() else {
-        return;
-    };
-    body(ui, |ui| {
-        let steps = preview.len().to_string();
-        let objects = preview.snapshot.len().to_string();
-        note(
-            ui,
-            egui::RichText::new(crate::i18n::trf(
-                "assistant.sequence_summary",
-                &[("steps", &steps), ("n", &objects)],
-            ))
-            .color(Tokens::text())
-            .size(12.0),
-        );
-        ui.add_space(6.0);
-        for (index, step) in preview.steps.iter().enumerate() {
-            let i = (index + 1).to_string();
-            let n = step.ids.len().to_string();
-            let text = match step.intent {
-                Intent::Move {
-                    direction,
-                    distance_mm,
-                } => {
-                    let dir = tr(direction.name_key());
-                    let mm = format!("{:.2}", distance_mm);
-                    crate::i18n::trf(
-                        "assistant.sequence_step_move",
-                        &[("i", &i), ("dir", &dir), ("mm", &mm), ("n", &n)],
-                    )
-                }
-                Intent::ScaleFont { factor } => {
-                    let factor = format!("{:.2}", factor);
-                    crate::i18n::trf(
-                        "assistant.sequence_step_font",
-                        &[("i", &i), ("factor", &factor), ("n", &n)],
-                    )
-                }
-            };
-            timeline_row(
-                ui,
-                Tokens::ACCENT,
-                egui::RichText::new(text).color(Tokens::text()).size(12.0),
-            );
-            ui.add_space(4.0);
-        }
-        ui.add_space(2.0);
-        if let Some(reason) = preview.stale_reason(app) {
-            let warn = ui.visuals().warn_fg_color;
-            banner(
-                ui,
-                warn,
-                egui::RichText::new(tr(reason)).color(Tokens::text()).size(12.0),
-            );
-            ui.add_space(6.0);
-            let cancel_key = "assistant.preview_cancel";
-            if secondary_button(ui, true, cancel_key, tr(cancel_key), 32.0).clicked() {
-                panel_input::cancel_pending(app);
-            }
-            return;
-        }
-        let mut set_before: Option<bool> = None;
-        egui::Frame::new()
-            .fill(Tokens::control_fill())
-            .stroke(egui::Stroke::new(1.0, Tokens::border()))
-            .corner_radius(10.0)
-            .inner_margin(egui::Margin::same(4))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for (flag, key) in [
-                        (true, "assistant.preview_before"),
-                        (false, "assistant.preview_after"),
-                    ] {
-                        let selected = preview.show_before == flag;
-                        if ui
-                            .add(
-                                egui::Button::selectable(
-                                    selected,
-                                    egui::RichText::new(tr(key)).size(12.0),
-                                )
-                                .min_size(egui::vec2(0.0, 26.0))
-                                .corner_radius(8.0),
-                            )
-                            .clicked()
-                        {
-                            set_before = Some(flag);
-                        }
-                    }
-                });
-            });
-        if let Some(flag) = set_before {
-            if let Some(state) = app.assistant_sequence.as_mut() {
-                state.show_before = flag;
-            }
-        }
-        let show_before = app
-            .assistant_sequence
-            .as_ref()
-            .map(|state| state.show_before)
-            .unwrap_or(preview.show_before);
-        let bounds = if show_before {
-            preview.before
-        } else {
-            preview.after
-        };
-        let side = tr(if show_before {
-            "assistant.preview_before"
-        } else {
-            "assistant.preview_after"
-        });
-        let x = format!("{:.2}", bounds.x0);
-        let y = format!("{:.2}", bounds.y0);
-        let w = format!("{:.2}", bounds.x1 - bounds.x0);
-        let h = format!("{:.2}", bounds.y1 - bounds.y0);
-        ui.add_space(6.0);
-        note(
-            ui,
-            egui::RichText::new(crate::i18n::trf(
-                "assistant.preview_box",
-                &[("side", &side), ("x", &x), ("y", &y), ("w", &w), ("h", &h)],
-            ))
-            .color(Tokens::text())
-            .size(12.0),
-        );
-        ui.add_space(8.0);
-        let [do_apply, do_cancel] = preview_actions(ui, &objects);
-        if do_cancel {
-            panel_input::cancel_pending(app);
-            return;
-        }
-        if do_apply {
-            let box_id = egui::Id::new("assistant_instruction_box");
-            if let ApplyOutcome::Applied { steps, count } = panel_input::apply_current(app) {
-                let steps_text = steps.to_string();
-                let count_text = count.to_string();
-                app.status = crate::i18n::trf(
-                    "assistant.sequence_applied",
-                    &[("steps", &steps_text), ("n", &count_text)],
-                );
-                panel_input::restore_canvas_focus(ui.ctx(), box_id);
-            }
-        }
-    });
+    if app.assistant_sequence.is_some() {
+        body(ui, |ui| comparison::show(app, ui));
+    }
 }
 
 /// The list of the selected objects, each with its kind and its size,
@@ -1770,143 +1626,18 @@ fn move_form(app: &mut App, ui: &mut Ui) {
     });
 }
 
-fn preview_actions(ui: &mut Ui, count: &str) -> [bool; 2] {
-    let apply = "assistant.preview_apply";
-    let cancel = "assistant.preview_cancel";
-    let do_apply =
-        primary_button(ui, true, apply, crate::i18n::trf(apply, &[("n", count)]), 36.0).clicked();
-    ui.add_space(6.0);
-    let do_cancel = secondary_button(ui, true, cancel, tr(cancel), 32.0).clicked();
-    [do_apply, do_cancel]
-}
-
-/// The isolated preview area (A08): shows the old and the previewed boxes
-/// of the move on a copy of the drawing, lets the user switch between
-/// them, and applies or cancels. Previewing changes nothing in the
-/// original drawing, its history or its saved state.
+/// The precise move has one configurable step and uses the same card.
 fn preview_section(app: &mut App, ui: &mut Ui) {
-    use crate::assistant::preview::{apply, cancel};
-
-    let empty_text = tr("assistant.preview_hint");
     body(ui, |ui| {
-        let Some(preview) = app.assistant_preview.as_ref() else {
+        if app.assistant_preview.is_some() && app.assistant_sequence.is_none() {
+            comparison::show(app, ui);
+        } else {
             note(
                 ui,
-                egui::RichText::new(empty_text)
+                egui::RichText::new(tr("assistant.preview_hint"))
                     .color(Tokens::text_dim())
                     .size(11.5),
             );
-            return;
-        };
-        let direction = preview.direction;
-        let distance = preview.distance_mm;
-        let count = preview.len();
-        let n = count.to_string();
-        let dir = tr(direction.name_key());
-        let mm = format!("{:.2}", distance);
-        note(
-            ui,
-            egui::RichText::new(crate::i18n::trf(
-                "assistant.preview_summary",
-                &[("dir", &dir), ("mm", &mm), ("n", &n)],
-            ))
-            .color(Tokens::text())
-            .size(12.0),
-        );
-        ui.add_space(4.0);
-        hint(ui, &tr("assistant.preview_isolated_note"));
-
-        let stale = preview.stale_reason(app);
-        let mut set_before: Option<bool> = None;
-        let mut do_apply = false;
-        let do_cancel;
-        let cancel_key = "assistant.preview_cancel";
-        ui.add_space(8.0);
-        if let Some(reason) = stale {
-            let warn = ui.visuals().warn_fg_color;
-            banner(
-                ui,
-                warn,
-                egui::RichText::new(tr(reason)).color(Tokens::text()).size(12.0),
-            );
-            ui.add_space(6.0);
-            do_cancel = secondary_button(ui, true, cancel_key, tr(cancel_key), 32.0).clicked();
-        } else {
-            egui::Frame::new()
-                .fill(Tokens::control_fill())
-                .stroke(egui::Stroke::new(1.0, Tokens::border()))
-                .corner_radius(10.0)
-                .inner_margin(egui::Margin::same(4))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        for (flag, key) in [
-                            (true, "assistant.preview_before"),
-                            (false, "assistant.preview_after"),
-                        ] {
-                            let selected = preview.show_before == flag;
-                            if ui
-                                .add(
-                                    egui::Button::selectable(
-                                        selected,
-                                        egui::RichText::new(tr(key)).size(12.0),
-                                    )
-                                    .min_size(egui::vec2(0.0, 26.0))
-                                    .corner_radius(8.0),
-                                )
-                                .clicked()
-                            {
-                                set_before = Some(flag);
-                            }
-                        }
-                    });
-                });
-            let side_key = if preview.show_before {
-                "assistant.preview_before"
-            } else {
-                "assistant.preview_after"
-            };
-            let side = tr(side_key);
-            let bounds = preview.shown_bounds();
-            let x = format!("{:.2}", bounds.x0);
-            let y = format!("{:.2}", bounds.y0);
-            let w = format!("{:.2}", bounds.x1 - bounds.x0);
-            let h = format!("{:.2}", bounds.y1 - bounds.y0);
-            ui.add_space(6.0);
-            note(
-                ui,
-                egui::RichText::new(crate::i18n::trf(
-                    "assistant.preview_box",
-                    &[("side", &side), ("x", &x), ("y", &y), ("w", &w), ("h", &h)],
-                ))
-                .color(Tokens::text())
-                .size(12.0),
-            );
-            ui.add_space(8.0);
-            [do_apply, do_cancel] = preview_actions(ui, &n);
-        }
-        if let Some(flag) = set_before {
-            if let Some(state) = app.assistant_preview.as_mut() {
-                state.show_before = flag;
-            }
-        }
-        if do_cancel {
-            crate::assistant::teaching::exit(app);
-            cancel(app);
-            return;
-        }
-        if do_apply {
-            if let Some(moved) = apply(app) {
-                let applied = moved.to_string();
-                app.status = crate::i18n::trf(
-                    "assistant.preview_applied",
-                    &[("dir", &dir), ("mm", &mm), ("n", &applied)],
-                );
-                crate::assistant::panel_input::remember_move_applied(
-                    app, direction, distance, moved,
-                );
-            }
         }
     });
 }
@@ -2029,7 +1760,6 @@ fn context(app: &App) -> (String, String, String, String) {
 
 /// Take the panel out of every docker column and floating window.
 pub fn close(app: &mut App) {
-    crate::assistant::teaching::exit(app);
     app.close_docker(DockerTab::Assistant);
 }
 

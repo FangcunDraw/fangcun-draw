@@ -6605,6 +6605,10 @@ impl App {
     pub fn close_docker(&mut self, tab: DockerTab) {
         if tab == DockerTab::Assistant {
             self.assistant_panel_state.cancel(&mut self.assistant_requests);
+            crate::assistant::teaching::exit(self);
+            if self.assistant_sequence.is_some() || self.assistant_preview.is_some() {
+                crate::assistant::panel_input::cancel_pending(self);
+            }
         }
         // A panel in a window of its own is opened there again (#3950).
         self.closed_own_windows.retain(|f| f.tab != tab);

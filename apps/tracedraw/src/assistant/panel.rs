@@ -12,7 +12,6 @@ fn request_controls(
 }
 
 use super::{
-    batch,
     follow_up::{self, Decision, Previous},
     input::{Action, FrameInput},
     intent::{self, Intent, ParseError},
@@ -248,45 +247,32 @@ impl Panel {
         if self.job.is_some() || self.clarify || !self.text.trim().is_empty() {
             return;
         }
-        if let Some((_, preview)) = &self.preview {
-            let valid = preview.is_valid(app);
-            if !valid {
-                ui.label(tr("assistant.stale_changed"));
-            }
-            for step in &preview.steps {
-                match step.intent {
-                    Intent::Move { .. } => {
-                        ui.label(format!("Δx {:.2} mm   Δy {:.2} mm", step.dx, step.dy))
+        if let Some((_, preview)) = &mut self.preview {
+            use crate::ui::assistant_docker::comparison::{self, Action, Preview};
+            match comparison::draw(ui, app, Preview::Sequence(preview)) {
+                Action::Check(index, checked) => match preview.with_checked(app, index, checked) {
+                    Ok(plan) => {
+                        *preview = plan;
+                        self.notice = None;
                     }
-                    Intent::ScaleFont { .. } => ui.label(format!(
-                        "{:.2} -> {:.2} pt",
-                        step.font_before.unwrap_or_default(),
-                        step.font_after.unwrap_or_default()
-                    )),
-                };
-            }
-            let n = batch::targets_of(&preview.plan_steps).len();
-            if ui
-                .add_enabled(
-                    valid,
-                    Ib::with_text(
-                        "assistant.preview_apply",
-                        tr("assistant.preview_apply").replace("{n}", &n.to_string()),
-                    ),
-                )
-                .clicked()
-            {
-                if let Some((id, p)) = self.preview.take() {
-                    self.notice = Some(if sequence::apply(app, p, id.0).is_ok() {
-                        self.applied = Some(SelectionSnapshot::take(app));
-                        "assistant.applied"
-                    } else {
-                        "assistant.check_instruction"
-                    });
+                    Err(_) => self.notice = Some("assistant.check_instruction"),
+                },
+                Action::Apply => {
+                    if let Some((id, plan)) = self.preview.take() {
+                        self.notice = Some(if sequence::apply(app, plan, id.0).is_ok() {
+                            self.applied = Some(SelectionSnapshot::take(app));
+                            "assistant.applied"
+                        } else {
+                            "assistant.check_instruction"
+                        });
+                    }
                 }
-            } else if ui.add(Ib::new("assistant.preview_cancel")).clicked() {
-                self.preview = None;
-                self.applied = None;
+                Action::Cancel => {
+                    preview.choices.diff.cancel();
+                    self.preview = None;
+                    self.applied = None;
+                }
+                Action::None => {}
             }
         }
     }

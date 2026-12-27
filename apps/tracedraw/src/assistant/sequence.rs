@@ -26,6 +26,7 @@ use crate::assistant::batch::{self, BatchError, Plan, PlanStep, MAX_STEPS};
 use crate::assistant::guard::{check_app, GuardPolicy};
 use crate::assistant::intent::{self, Intent, ParseError};
 use crate::assistant::movement::displacement;
+use crate::assistant::preview_diff::PreviewDiff;
 use crate::assistant::snapshot::SelectionSnapshot;
 use tracedraw_core::document::{Document, Shape, ShapeKind};
 use tracedraw_core::geometry::Rect;
@@ -73,6 +74,15 @@ pub struct SequencePreview {
     pub after: Rect,
     /// true shows the old box, false the previewed new box.
     pub show_before: bool,
+    /// The original list stays available for rechecking. The steps and
+    /// plan above always describe exactly what Apply will execute.
+    pub(crate) choices: Box<PreviewChoices>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PreviewChoices {
+    pub diff: PreviewDiff,
+    pub actions: Vec<(Intent, usize)>,
 }
 
 /// Why a multi-step preview could not be built.
@@ -94,6 +104,64 @@ pub enum SequenceError {
 }
 
 impl SequencePreview {
+    /// Follow the original step indices, even if an earlier row was unchecked.
+    /// Rebuild on a copy so later steps no longer include excluded changes.
+    /// Reject stale previews before taking a new selection snapshot.
+    pub(crate) fn with_checked(
+        &self,
+        app: &App,
+        index: usize,
+        checked: bool,
+    ) -> Result<Self, SequenceError> {
+        if !self.is_valid(app) {
+            return Err(SequenceError::Blocked);
+        }
+        let mut choices = self.choices.clone();
+        if choices.diff.truncated() {
+            return Err(SequenceError::TooManySteps);
+        }
+        choices
+            .diff
+            .set_checked(index, checked)
+            .map_err(|_| SequenceError::StepFailed(index))?;
+        let selected = choices
+            .diff
+            .apply_scope()
+            .into_iter()
+            .map(|i| {
+                choices
+                    .actions
+                    .get(i)
+                    .map(|a| a.0)
+                    .ok_or(SequenceError::StepFailed(i))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if selected.is_empty() {
+            return Ok(Self {
+                snapshot: self.snapshot.clone(),
+                steps: Vec::new(),
+                plan_steps: Vec::new(),
+                before: self.before,
+                after: self.before,
+                show_before: self.show_before,
+                choices,
+            });
+        }
+        let mut plan = build(app, &selected)?;
+        plan.show_before = self.show_before;
+        plan.choices = choices;
+        Ok(plan)
+    }
+
+    /// Local moves target the whole selection, font steps its text subset.
+    pub(crate) fn target_count(&self) -> usize {
+        self.steps
+            .iter()
+            .map(|step| step.ids.len())
+            .max()
+            .unwrap_or(0)
+    }
+
     /// How many steps the sequence has.
     pub fn len(&self) -> usize {
         self.steps.len()
@@ -301,6 +369,10 @@ pub fn build(app: &App, intents: &[Intent]) -> Result<SequencePreview, SequenceE
         });
     }
     let after = bounds_of(isolated.document(), &ids).ok_or(SequenceError::StepFailed(0))?;
+    let choices = Box::new(PreviewChoices {
+        diff: PreviewDiff::from_steps(&steps),
+        actions: steps.iter().map(|s| (s.intent, s.ids.len())).collect(),
+    });
     Ok(SequencePreview {
         snapshot,
         plan_steps,
@@ -308,6 +380,7 @@ pub fn build(app: &App, intents: &[Intent]) -> Result<SequencePreview, SequenceE
         before,
         after,
         show_before: false,
+        choices,
     })
 }
 
@@ -317,10 +390,16 @@ pub fn build(app: &App, intents: &[Intent]) -> Result<SequencePreview, SequenceE
 /// [`BatchError::Stale`], a plan id that already succeeded is
 /// [`BatchError::AlreadyApplied`], and nothing is changed in either case.
 /// A successful sequence is one undo step and one redo step.
-pub fn apply(app: &mut App, preview: SequencePreview, plan_id: u64) -> Result<usize, BatchError> {
+pub fn apply(
+    app: &mut App,
+    mut preview: SequencePreview,
+    plan_id: u64,
+) -> Result<usize, BatchError> {
     let plan = Plan::new(plan_id, preview.snapshot, preview.plan_steps)
         .inspect_err(|_| super::history::failed(app))?;
-    batch::execute(app, &plan)
+    let count = batch::execute(app, &plan)?;
+    preview.choices.diff.mark_applied();
+    Ok(count)
 }
 
 /// The page-space box around `ids` in `doc`, if any of them is there.

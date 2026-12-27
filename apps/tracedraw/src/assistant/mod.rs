@@ -83,6 +83,7 @@ pub mod plugin_manifest;
 pub mod plugin_sandbox;
 pub mod presets;
 pub mod preview;
+pub mod preview_diff;
 pub mod upscale_compare;
 pub mod reminder;
 pub mod proof;
