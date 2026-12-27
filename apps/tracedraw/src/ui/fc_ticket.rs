@@ -60,6 +60,7 @@ pub(super) fn show(
     if ui.text_edit_singleline(&mut draft.order).changed() {
         draft.copied_at = None;
     }
+    ui.small(tr("fc_due.hint"));
     for (label, value) in [(&material, &mut draft.material), (&due, &mut draft.due)] {
         ui.label(label.as_str());
         if ui.text_edit_singleline(value).changed() {
@@ -103,7 +104,7 @@ pub(super) fn show(
         draft.due.trim(),
         draft.notes.trim()
     );
-    super::fc_jobs::record(app, ui, &draft.order, &text);
+    super::fc_jobs::record(app, ui, &draft.order, &text, draft.due.trim(), copies);
     let now = ui.input(|i| i.time);
     let button = Ib::with_text("menu.edit.copy", tr("fc_ticket.copy"));
     if ui

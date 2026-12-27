@@ -185,6 +185,8 @@ pub(crate) mod fc_history;
 mod fc_print;
 pub(crate) mod fc_jobs;
 mod fc_account;
+mod fc_deadline;
+mod fc_dispatch;
 mod fc_receipt;
 mod fc_statement;
 mod fc_ticket;
