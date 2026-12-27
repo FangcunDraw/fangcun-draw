@@ -1,16 +1,19 @@
-# E86 样式资源面板规则（Issue #303）
+# E86 对象样式卡片与检索规则（Issue #303）
 
 - 日期：2026-12-27
 - 基线：`origin/main` `0c1bd0f`
 - 分支：`feat/e86-style-panel`
-- 实现：`apps/tracedraw/src/style_panel.rs`（纯逻辑，不依赖界面、语言包、时钟、文件系统、环境、线程或网络）
+- 检索模型 `apps/tracedraw/src/style_panel.rs`
+- 界面入口 `apps/tracedraw/src/ui/dockers2.rs` 和 `apps/tracedraw/src/ui/dockers2/style_cards.rs`
 - 规格来源：Issue #303「样式资源面板」与任务书
 
 ## 范围与边界
 
-样式资源面板列出可复用的填充、描边、文本、效果与图层预设样式，提供搜索框与类别筛选，并让用户把某个样式应用到选区。本模块只承载这些规则：一个样式条目是什么、条目属于哪个类别、查询与类别如何组合、行的显示顺序、空结果的含义、每个类别有多少条、样式应用到对象的哪一部分，以及某一行的一行摘要。
+打开「对象样式」面板，选中一个对象后点「新建样式」。新样式取自选区中的第一个对象，并与选中对象建立关联。面板顶部按名称搜索图稿中的样式。清空搜索即可恢复全部卡片。未选对象时仍可查看样式，创建、应用和更新按钮会停用。
 
-模块是纯逻辑的草稿（Draft）：不包含界面代码，不接入语言包，不修改任何面板文件，只新增本文件、`lib.rs` 中的 `mod style_panel;` 与本文档三处。宿主在构建界面时调用一次 `StylePanel::build`，随后用搜索框文本与所选类别调用 `StylePanel::search`，渲染有界的 `StyleMatch`；`counts_by_category` 供类别标签显示数量，`apply_target` 告诉宿主把选中的条目应用到什么部分，`preview_line` 给出某行有界的一行摘要。构建与搜索遇到坏输入都不 panic，而是返回 `StyleError`。
+卡片展示填充、轮廓和透明度缩略图，并为启用文字部分的样式列出字体与字号。可直接修改名称、切换样式包含的属性、应用到选区、从选区更新或加入共享库。更新会同步到已关联的对象。删除时先显示样式名与影响，确认后才解除关联，保留对象外观。删除图稿样式可撤销。移除共享库条目属于偏好设置变更，另有不可撤销的确认提示。
+
+底层模型支持五种类别、类别筛选与通用应用目标。当前对象样式可以同时包含多种属性，因此面板按主要类别排序，搜索框匹配名称，应用时仍使用图稿的完整属性组合。没有增设图层预设或修改文件格式。
 
 ## 常量
 
@@ -162,21 +165,32 @@
 
 以上 17 行与 17 个 `#[test]` 一一对应：`new_accepts_bounds_and_refuses_bad_fields` 覆盖条目边界与坏字段校验，`build_accepts_valid_entries_and_reports_length` 覆盖构建成功与结构体字面量被拒。
 
-## 集成计划
+## 界面接入
 
-1. 面板向 `StylePanel::build` 传入当前样式列表（内置 `builtin = true`，用户样式 `builtin = false`），构建失败时记录日志并退化为不展示样式，不影响绘图。
-2. 搜索框文本与类别标签分别传入 `search(query, category)`；空查询配合某类别即「列出该类全部样式」。
-3. 类别标签数量取自 `counts_by_category()`，与 `StyleCategory::ALL` 一一对应。
-4. 双击或回车应用时，先 `apply_target(id)` 得到 `ApplyTarget`，再由宿主把对应样式属性组装成 `tracedraw_core::Command` 经 `Engine::run` 应用，符合「一切皆命令」。
-5. 行的悬停提示与列表摘要使用 `preview_line(id)`，保证有界与单行。
-6. 用户可见文案统一走 i18n 表（`docs/i18n.md`），本模块不含任何界面字符串。
+- 面板按可用宽度显示一至四列。180 至 340 点宽时为单列，按钮与属性选项自动换行。空图稿保留创建入口、用途说明、默认属性和可用的共享样式。
+- 检索按 `MAX_RESULTS` 分批调用 `StylePanel::build` 与 `search`，合并排序后保留原图稿索引。旧图稿中的同名样式、尚未编号的样式和过长名称都不会被覆盖或遗漏。搜索结果在查询、文档或修订变化时重新计算。
+- 纯色和轮廓直接绘制，复杂填充复用填充编辑器的预览缓存。修改样式或撤销后，缩略图重新读取当前定义。
+- 创建和应用复用 `App::new_style_from_selection` 与 `App::apply_style`，保留文字选区和旧文件编号行为。更新、名称与属性编辑、删除均使用 `Command::SetObjectStyles`。切换文档、撤销或替换待删样式后，原确认失效。
+- 新文案使用 `docker.style_*` 语言键。图标按钮提供操作提示，禁用的选区操作仍可查看提示。
 
-## CI 说明
+## 界面验证
 
-- 代码为纯逻辑，`cargo build -p tracedraw`、`cargo clippy --workspace -D warnings` 与 `cargo test --workspace` 应保持无警告通过（本地与 CI 均使用固定工具链 1.97.0）。本次按任务要求未运行 cargo，仅静态自查。
-- 模块无 `std::fs`/`std::env`/`std::process`/`std::thread`/`std::net`/`Instant`/`SystemTime`，可在 `wasm32-unknown-unknown` 下原样编译。
-- 非测试代码无 `unwrap`/`expect`/`panic!`/`todo!`/`unimplemented!`，无原始下标访问，`edition 2021`，全英文注释与代码，无破折号（em dash）。
+使用离线虚构图稿运行下列命令，实际结果和两档渲染图随 PR 记录。
+
+```sh
+cargo test -p tracedraw --lib -- style_panel:: style_cards::tests styles::tests --test-threads=1
+FANGCUN_SHOTS=/tmp/fangcun-e86 cargo test -p tracedraw --lib ui_pr398_shots -- --test-threads=1
+```
+
+| 测试 | 覆盖点 |
+|---|---|
+| `card_buttons_link_update_preview_confirm_and_undo` | 从空面板点击创建、应用、更新，检查已关联对象及缩略图颜色，再取消删除、确认删除并撤销 |
+| `search_keeps_original_indices_and_legacy_styles` | 旧图稿中的同名未编号样式，搜索后点击第二张卡片，另检查超过 300 项与长名称 |
+| `confirmation_does_not_follow_a_replaced_drawing_or_library_entry` | 更换图稿或替换共享库条目后不能沿用上一次确认 |
+| `ui_pr398_shots` | 检查空状态和已有样式时的 180 至 340 点窄面板及 420 点双列，按需输出 100% 与 150% 软件渲染图 |
+
+在原生窗口复核时，可再用文字对象更新普通样式，检查字符和段落选项首次出现时均已勾选；放入渐变填充，检查撤销后预览与关联对象一致。
 
 ## 回退
 
-回退整分支合并即可：删除本模块、`lib.rs` 的 `mod style_panel;` 与本文档三处。因未改动任何现有面板，回退不会影响其他功能；不要只删除模块而留下 `mod` 声明或面板引用，否则会编译失败。
+如需回退，撤销本 PR 的合并提交，一并还原对象样式入口、卡片组件、检索模型、模块声明与语言键。图稿格式和对象样式命令未改动。
