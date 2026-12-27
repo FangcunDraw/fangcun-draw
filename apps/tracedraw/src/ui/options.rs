@@ -4536,6 +4536,44 @@ fn autocorrect_tab(app: &mut App, ui: &mut Ui) {
 
 // ----- Customization -----------------------------------------------------
 
+fn reset_panel_widths(app: &mut App, ui: &mut Ui) -> egui::Response {
+    let reset = ui
+        .ibutton("options.reset_panel_widths")
+        .rich_tip(tr("options.reset_panel_widths_tip"));
+    if reset.clicked() {
+        app.settings.panel_widths.clear();
+        ui.ctx().request_repaint();
+    }
+    reset
+}
+
+#[test]
+fn panel_widths_reset_by_keyboard_and_cancel() {
+    let mut app = App::headless();
+    app.settings.panel_widths.insert("toolbox".into(), 84);
+    let snap = OptionsSnapshot::take(&app);
+    let ctx = crate::theme::ui_context();
+    for pressed in [false, true] {
+        let mut input = egui::RawInput::default();
+        if pressed {
+            input.events.push(egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        let mut out = ctx.run_ui(input, |ui| {
+            reset_panel_widths(&mut app, ui).request_focus();
+        });
+        out.textures_delta.clear();
+    }
+    assert!(app.settings.panel_widths.is_empty());
+    snap.restore(&mut app);
+    assert_eq!(app.settings.panel_widths.get("toolbox"), Some(&84));
+}
+
 /// The interface sizes the Appearance slider offers, in percent.
 const UI_SIZE_RANGE: std::ops::RangeInclusive<f32> = 75.0..=250.0;
 
@@ -4700,6 +4738,7 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
     if adv {
         layout_choices(app, ui);
     }
+    reset_panel_widths(app, ui);
     let sys = crate::system_prefs::get();
     // Greyed with the reason where the system's text size cannot be read
     // (#1412): macOS has none for programs of this kind.

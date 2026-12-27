@@ -470,7 +470,7 @@ fn exact(key: &str) -> Option<Src> {
         | "docker.new_from_selection" | "find.from_selection" | "export_docker.add_selection"
         | "shelf.add_selection" | "coords.replace" => Src::Glyph(Glyph::SelectAll),
         "docker.step" => Src::B(B::FindNext),
-        "docker.reset_panel" | "toolbox.reset" => Src::B(B::Reset),
+        "docker.reset_panel" | "toolbox.reset" | "options.reset_panel_widths" => Src::B(B::Reset),
         // Pages, guides and the grid.
         "menu.layout.insert_page" | "export_docker.add_pages" | "export_docker.add_current_page" => {
             Src::B(B::PagePlus)

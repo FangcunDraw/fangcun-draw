@@ -37,8 +37,7 @@
 //! the width that fits the window, and [`PanelWidths::fit`] answers the
 //! same question for every panel without touching what is remembered.
 
-// The module is added on its own and no interface code calls it yet, so
-// its items would otherwise be reported as unused.
+// The standalone import/export API is also available to layout tools.
 #![allow(dead_code)]
 
 use std::fmt;
@@ -169,6 +168,17 @@ impl PanelId {
     /// The panel's own bounds: `(min_width, max_width)`.
     pub fn bounds(self) -> (f64, f64) {
         (self.min_width(), self.max_width())
+    }
+
+    /// Only the active page of a column occupies space. Reserve canvas
+    /// room without counting all the other (inactive) tabs as open.
+    pub fn column_bounds(self, room: f32, natural: f32) -> std::ops::RangeInclusive<f32> {
+        let (low, high) = self.bounds();
+        // Toolbox captions need their full width even at a larger icon size.
+        let floor = if self == Self::Toolbox { natural } else { low as f32 };
+        let available = (room - MIN_CANVAS_WIDTH as f32).max(0.0);
+        let upper = available.min((high as f32).max(floor));
+        floor.min(upper)..=upper
     }
 
     /// The panel's place in [`PanelId::ALL`].
@@ -639,6 +649,19 @@ mod tests {
 
     /// A window wide enough for every panel at its default width.
     const ROOMY: f64 = 8000.0;
+
+    #[test]
+    fn a_visible_column_keeps_the_canvas_and_honors_tool_captions() {
+        for id in PanelId::ALL {
+            for room in [140.0, 420.0, 640.0, 1400.0] {
+                let bounds = id.column_bounds(room, 74.0);
+                assert!(bounds.start() <= bounds.end());
+                assert!(*bounds.end() <= (room - MIN_CANVAS_WIDTH as f32).max(0.0));
+                assert!(*bounds.end() <= id.max_width() as f32);
+            }
+        }
+        assert_eq!(PanelId::Toolbox.column_bounds(700.0, 76.0), 76.0..=240.0);
+    }
 
     #[test]
     fn the_panel_table_is_consistent() {

@@ -316,6 +316,43 @@ impl ContextMenuPreferences {
 /// (#4340).
 pub const SPLASH_MAX_SECONDS: f32 = 10.0;
 
+/// Ignore a malformed width without losing unrelated preferences or other tabs.
+fn read_panel_widths<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, u16>, D::Error> {
+    use crate::app::DockerTab;
+    let mut widths = BTreeMap::new();
+    if let serde_json::Value::Object(values) = serde_json::Value::deserialize(deserializer)? {
+        let tabs = DockerTab::ALL
+            .into_iter()
+            .chain(DockerTab::PIXEL)
+            .chain([DockerTab::Assistant, DockerTab::External]);
+        for key in tabs.map(DockerTab::key).chain(["toolbox"]) {
+            if let Some(width) = values.get(key).and_then(serde_json::Value::as_u64) {
+                if (1..=crate::panel_width::MAX_PANEL_WIDTH as u64).contains(&width) {
+                    widths.insert(key.to_owned(), width as u16);
+                }
+            }
+        }
+    }
+    Ok(widths)
+}
+
+#[test]
+fn panel_widths_keep_other_settings_and_skip_bad_entries() {
+    let settings: Settings = serde_json::from_str(
+        r#"{"language":"zh-TW","panel_widths":{"toolbox":98,"docker.undo":-1,
+            "docker.color":79000,"docker.objects":"bad","unknown":90}}"#,
+    ).unwrap();
+    assert_eq!(settings.language, "zh-TW");
+    assert_eq!(settings.panel_widths, BTreeMap::from([("toolbox".into(), 98)]));
+    let settings: Settings = serde_json::from_str(
+        r#"{"language":"fr","panel_widths":false}"#,
+    ).unwrap();
+    assert_eq!(settings.language, "fr");
+    assert!(settings.panel_widths.is_empty());
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -1583,6 +1620,9 @@ pub struct Settings {
     /// Dockers' own choices.
     #[serde(default)]
     pub panels: PanelPrefs,
+    /// Widths explicitly chosen for the toolbox and individual docker tabs.
+    #[serde(default, deserialize_with = "read_panel_widths", skip_serializing_if = "BTreeMap::is_empty")]
+    pub panel_widths: BTreeMap<String, u16>,
     /// The Time Tracker's toolbar and idle time.
     #[serde(default)]
     pub time_tracker: TimeTrackerPrefs,
@@ -3982,6 +4022,7 @@ impl Default for Settings {
             tools: ToolPrefs::default(),
             view: ViewPrefs::default(),
             panels: PanelPrefs::default(),
+            panel_widths: BTreeMap::new(),
             autocorrect: crate::autocorrect::AutocorrectPrefs::default(),
             spelling: SpellingPrefs::default(),
             thesaurus_file: None,

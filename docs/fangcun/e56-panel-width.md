@@ -13,15 +13,10 @@
 双击拖动柄回到默认值、按面板记住上次宽度，以及一套带版本号的严格导出与导入，
 用于重启后恢复宽度且不超过窗口。
 
-本次只加逻辑模块，不做界面，因此：
-
-- 没有截图、没有 24 种语言包键，也没有改 `docs/features.md`、
-  `DesignTasks-v1.1.csv` 或任何其他模块。
-- 没有改共享入口 `ui/theme.rs`、`settings.rs`、`ui/dockers.rs`。
-- 只改 3 个文件：新增 `apps/tracedraw/src/panel_width.rs`，
-  在 `apps/tracedraw/src/lib.rs` 里加一行 `mod panel_width;`，
-  新增本文档。本 PR 保持 Draft。
-- 模块完全自包含，不引用其他模块的接口；只用标准库和已有的 `serde_json`。
+在桌面布局中，拖动工具箱或停靠列朝向画布的一条边调整宽度，悬停会高亮并改变
+指针，松手后将该项宽度保存到偏好。双击这条边恢复当前项默认宽度。也可通过
+「选项 → 自定义 → 外观 → 重置面板宽度」一次恢复全部，支持按 Tab 聚焦、
+Enter 激活和取消设置。手机保留整页模式，图像编辑工具箱保持原有布局。
 
 模块不使用 `std::fs`、`std::env`、`std::process`、`SystemTime::now`、`Instant`、
 网络或线程，浏览器（wasm32）构建可以直接使用。非测试代码没有 `unwrap`、
@@ -191,41 +186,28 @@ widths.import_json(&text)?;
 | `the_error_codes_are_unique_and_the_messages_are_english` | 12 个短码唯一、非空、snake_case；`Display` 与 `std::error::Error` 文本非空且为 ASCII |
 | `extreme_window_widths_never_panic_and_stay_finite` | 0、负数、极大值、无穷、NaN 的窗口宽度下 `fit` / `set` / `reset` / `reset_all` 都不 panic，宽度有限且不小于 0 |
 
-## 接入计划（后续 PR）
+## 应用中的布局和存储
 
-本 PR 只加逻辑模块，以下内容留到之后的 PR：
+上表是独立宽度 API 的默认值。已经在使用的工作区继续采用原有的初始布局，
+停靠列为 340 点，工具箱按按钮与标题实际宽度确定。双击恢复这些初始值。
+界面用 `PanelId::column_bounds` 对当前打开的列按上表限制最大宽度，工具箱还
+会为文字标题保留空间。列内仅最前面的标签占用宽度，其他功能面板沿用属性面板
+的范围。布局会为未绘制的停靠标签栏和默认调色板留出位置，再为画布预留
+240 点。桌面窗口容不下最小宽度时，打开的面板临时覆盖在画布上，仍可通过
+标签栏切换和收起。窗口恢复后面板回到停靠列，缩小窗口不改记忆。
 
-1. 在 `ui/dockers.rs` 与工具箱的拖动柄上接入 `set` / `fit`，并画出拖动柄的高亮。
-2. 拖动柄上显示左右调整的指针光标。
-3. 在设置或菜单里加「重置面板宽度」，调用 `reset_all`。
-4. 在 `settings.rs` 里用 `export_json` / `import_json` 读写宽度，
-   启动时恢复，窗口变窄时用 `fit` 收缩而不改写记住的值。
-5. 补 24 种语言包的界面键。
-6. 补窄面板的截图与可视检查（`scripts/visual/`）。
+应用将明确拖过的宽度按各停靠标签的固定键和工具箱键保存到 `panel_widths`，
+以便不同标签在同一列中独立恢复。读取时跳过格式错误、超出上限或未知的
+宽度项，保留其他设置。原有版本化格式仍可单独导入和导出。
 
-云端可运行以下命令验证：
+## 验证与回退
 
 ```sh
 cargo test -p tracedraw --lib panel_width
-cargo clippy --workspace --tests
-cargo build -p tracedraw
+cargo test -p tracedraw --lib ui_pr332_shots
 ```
 
-## 本地验证结果与未验证项
-
-本地环境没有 Rust 工具链（无 `cargo`、`rustc`、`rustfmt`、`clippy`），CI 才是权威：
-
-- 已完成：按编译器视角逐段复核了类型、借用与所有权；结构体字面量字段齐全；
-  局部变量没有遮蔽辅助函数名；临时值都绑定到了局部变量；只用了 1.97.0 可用的标准库接口；
-  核对了 `serde_json` 在 `apps/tracedraw` 中的既有用法（与 `plugin_audit.rs` 相同的
-  `Map` / `Value` 严格解析方式）；确认非测试代码没有 `unwrap`、`expect`、`panic!`、
-  `todo!`、`unimplemented!` 或对外部数据的裸索引，没有 `std::fs`、时钟、环境或网络调用，
-  没有新增依赖，没有 em dash，未改动其他模块。
-- 未验证：真实编译与 `cargo test` 运行结果、`cargo clippy --tests` 告警、
-  `rustfmt` 格式检查、wasm32 构建；需要云端 CI 运行上面的命令确认。
-
-## 可回退方法
-
-删除 `apps/tracedraw/src/panel_width.rs`、`docs/fangcun/e56-panel-width.md`，
-并移除 `apps/tracedraw/src/lib.rs` 中的 `mod panel_width;` 一行即可。
-该模块自包含，没有其他模块引用，也没有界面或语言包改动，回退不影响任何现有功能。
+测试覆盖拖动两个边缘、重读设置、切换标签、双击单项复位、键盘复位和取消，
+以及模拟 150% 缩放下的窄桌面窗口、多列和损坏的设置项。截图在指定输出目录
+时生成。实际桌面交互及浏览器构建需另验。
+回退时撤销本项的合并提交。

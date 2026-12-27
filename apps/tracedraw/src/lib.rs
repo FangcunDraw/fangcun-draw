@@ -178,6 +178,8 @@ mod help_scene_list;
 mod help_scenes;
 #[cfg(test)]
 mod help_shots;
+#[cfg(test)]
+mod batch_shot;
 mod hunspell;
 mod i18n;
 mod image_dpi;
@@ -255,8 +257,8 @@ mod page_drop;
 mod page_names;
 mod painterly_tool;
 mod palette;
-mod palm;
 mod panel_width;
+mod palm;
 mod parallel_lines;
 mod pen;
 mod pen_look;
