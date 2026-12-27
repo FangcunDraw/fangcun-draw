@@ -1518,10 +1518,9 @@ fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace)
     // user dragged it to): the page lies in a child that never widens the
     // panel, clipped to the docker, so no section can push it wider.
     let mut page = crate::ui::docker_form::page_ui(ui, content, app.settings.panels.density);
-    // Fit to Path has a long stack of fields. Recover the tab strip's
-    // height from the gaps so the Order list stays in reach without
-    // shrinking the fields or changing the other pages' density.
-    if front == DockerTab::FitToPath && content.top() > page_top {
+    // Recover the tab strip's height from the gaps above the order list
+    // and the outline opacity slider. Keep the controls at their full size.
+    if matches!(front, DockerTab::FitToPath | DockerTab::Properties) && content.top() > page_top {
         let gap = &mut page.spacing_mut().item_spacing.y;
         *gap = (*gap - 1.0).max(1.0);
     }
