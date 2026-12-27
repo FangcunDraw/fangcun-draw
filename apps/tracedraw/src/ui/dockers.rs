@@ -1510,6 +1510,7 @@ fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace)
     let full = ui.max_rect();
     docker_title(app, ui, front, place);
     let content = egui::Rect::from_min_max(egui::pos2(full.left(), full.top() + TITLE_H), full.max);
+    let page_top = content.top();
     let content = panel_tab_row::show(app, ui, place, front, content);
     ui.painter()
         .rect_filled(content, 0.0, crate::theme::Tokens::field());
@@ -1517,6 +1518,13 @@ fn docker_part(app: &mut App, ui: &mut Ui, front: DockerTab, place: DockerPlace)
     // user dragged it to): the page lies in a child that never widens the
     // panel, clipped to the docker, so no section can push it wider.
     let mut page = crate::ui::docker_form::page_ui(ui, content, app.settings.panels.density);
+    // Fit to Path has a long stack of fields. Recover the tab strip's
+    // height from the gaps so the Order list stays in reach without
+    // shrinking the fields or changing the other pages' density.
+    if front == DockerTab::FitToPath && content.top() > page_top {
+        let gap = &mut page.spacing_mut().item_spacing.y;
+        *gap = (*gap - 1.0).max(1.0);
+    }
     #[cfg(test)]
     let initial_width = page.max_rect().width();
     ui.advance_cursor_after_rect(content);
