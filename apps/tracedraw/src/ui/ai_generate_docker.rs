@@ -1175,8 +1175,8 @@ fn enlarged_window(app: &mut App, ctx: &egui::Context) {
     let mut open = true;
     let screen = ctx.content_rect();
     let max = Vec2::new(
-        (screen.width() - 80.0).max(320.0),
-        (screen.height() - 160.0).max(240.0),
+        (screen.width() - 40.0).max(1.0),
+        (screen.height() - 96.0).max(1.0),
     );
     let mut zoom = crate::ai_gallery::gallery(|g| g.zoom);
     let mut step = 0;
@@ -1184,56 +1184,58 @@ fn enlarged_window(app: &mut App, ctx: &egui::Context) {
         .id(id.with("window"))
         .open(&mut open)
         .resizable(true)
-        .default_size(Vec2::new(max.x.min(1000.0), max.y.min(760.0)))
+        .min_size(max.min(Vec2::new(226.0, 140.0)))
+        .max_size(max)
+        .default_size(max.min(Vec2::new(1000.0, 760.0)))
         .show(ctx, |ui| {
-            let room = ui.available_size().max(Vec2::new(320.0, 240.0));
-            // The picture grows with the zoom, and the window scrolls
-            // when it is bigger than the room.
+            // Lay out the controls first. The image takes only the space left
+            // after the toolbar, including when the controls wrap.
+            let slider_width = (ui.available_width() - 128.0).clamp(48.0, 100.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().slider_width = slider_width;
+                if count > 1 {
+                    if ui
+                        .add(crate::ui::btn_icons::Ib::with_text(
+                            "aigen.gallery_previous",
+                            "",
+                        ))
+                        .rich_tip(tr("aigen.gallery_previous"))
+                        .clicked()
+                    {
+                        step = -1;
+                    }
+                    if ui
+                        .add(crate::ui::btn_icons::Ib::with_text("aigen.gallery_next", ""))
+                        .rich_tip(tr("aigen.gallery_next"))
+                        .clicked()
+                    {
+                        step = 1;
+                    }
+                }
+                ui.add(egui::Slider::new(&mut zoom, 0.25..=4.0).suffix("x"));
+            });
+            let room = ui.available_size().max(Vec2::splat(1.0));
+            let Some(result) = app.ai_image.results.get(shown) else {
+                return;
+            };
+            let Some(tex) = enlarged_texture(ctx, &result.png) else {
+                return;
+            };
+            let pixels = tex.size_vec2();
+            let fit = (room.x / pixels.x).min(room.y / pixels.y);
+            let size = pixels * (fit * zoom);
             egui::ScrollArea::both()
                 .id_salt("aigen_enlarged_picture")
+                .min_scrolled_width(0.0)
+                .min_scrolled_height(0.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    if let Some(r) = app.ai_image.results.get(shown) {
-                        if let Some(tex) = texture(ctx, &r.png) {
-                            let s = tex.size_vec2();
-                            let scale = zoom * room.x.min(room.y) / s.x.max(s.y);
-                            let size = s * scale;
-                            let (_, at) = ui.allocate_space(size);
-                            ui.painter().image(
-                                tex.id(),
-                                at,
-                                egui::Rect::from_min_size(egui::Pos2::ZERO, s),
-                                egui::Color32::WHITE,
-                            );
-                        }
-                    }
+                    let (_, canvas) = ui.allocate_space(room.max(size));
+                    let at = egui::Rect::from_center_size(canvas.center(), size);
+                    // The painter samples normalized UVs, not pixel coordinates.
+                    let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                    ui.painter().image(tex.id(), at, uv, Color32::WHITE);
                 });
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add(crate::ui::btn_icons::Ib::with_text(
-                        "aigen.gallery_previous",
-                        "",
-                    ))
-                    .rich_tip(tr("aigen.gallery_previous"))
-                    .clicked()
-                {
-                    step = -1;
-                }
-                if ui
-                    .add(crate::ui::btn_icons::Ib::with_text("aigen.gallery_next", ""))
-                    .rich_tip(tr("aigen.gallery_next"))
-                    .clicked()
-                {
-                    step = 1;
-                }
-                let mut z = zoom;
-                if ui
-                    .add(egui::Slider::new(&mut z, 0.25..=4.0).suffix("x"))
-                    .changed()
-                {
-                    zoom = z;
-                }
-            });
         });
     crate::ai_gallery::gallery_mut(|g| g.set_zoom(zoom));
     if step != 0 {
@@ -1560,14 +1562,44 @@ fn texture(ctx: &egui::Context, png: &[u8]) -> Option<egui::TextureHandle> {
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
         return Some(t);
     }
+    let t = load_gallery_texture(ctx, png, 256)?;
+    ctx.data_mut(|d| d.insert_temp(key, t.clone()));
+    Some(t)
+}
+
+/// Keep just one larger texture. Switching candidates replaces this slot
+/// without retaining a high-resolution copy of every result.
+fn enlarged_texture(ctx: &egui::Context, png: &[u8]) -> Option<egui::TextureHandle> {
+    use std::hash::{Hash, Hasher};
+    let limit = ctx.input(|i| i.max_texture_side.clamp(1, 2048)) as u32;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    png.hash(&mut h);
+    let signature = (h.finish(), limit);
+    let key = egui::Id::new("aigen_large_texture");
+    type Cached = ((u64, u32), egui::TextureHandle);
+    if let Some((_, texture)) = ctx
+        .data(|d| d.get_temp::<Cached>(key))
+        .filter(|(cached, _)| *cached == signature)
+    {
+        return Some(texture);
+    }
+    let texture = load_gallery_texture(ctx, png, limit)?;
+    ctx.data_mut(|d| d.insert_temp(key, (signature, texture.clone())));
+    Some(texture)
+}
+
+fn load_gallery_texture(
+    ctx: &egui::Context,
+    png: &[u8],
+    limit: u32,
+) -> Option<egui::TextureHandle> {
     let img = crate::bitmap_fx::decode(png)?;
-    // Thumbnails stay small.
-    let img = if img.width().max(img.height()) > 256 {
-        let s = 256.0 / img.width().max(img.height()) as f32;
+    let img = if img.width().max(img.height()) > limit {
+        let s = limit as f32 / img.width().max(img.height()) as f32;
         crate::bitmap_fx::resample(
             &img,
-            ((img.width() as f32 * s) as u32).max(1),
-            ((img.height() as f32 * s) as u32).max(1),
+            ((img.width() as f32 * s).round() as u32).clamp(1, limit),
+            ((img.height() as f32 * s).round() as u32).clamp(1, limit),
         )
     } else {
         img
@@ -1576,9 +1608,7 @@ fn texture(ctx: &egui::Context, png: &[u8]) -> Option<egui::TextureHandle> {
         [img.width() as usize, img.height() as usize],
         img.as_raw(),
     );
-    let t = ctx.load_texture("aigen", image, egui::TextureOptions::LINEAR);
-    ctx.data_mut(|d| d.insert_temp(key, t.clone()));
-    Some(t)
+    Some(ctx.load_texture("aigen", image, egui::TextureOptions::LINEAR))
 }
 
 /// A tile `w` wide with a picture and a name under it.
@@ -2252,6 +2282,73 @@ mod tests {
             png,
             width: 8,
             height: 8,
+        }
+    }
+
+    #[test]
+    fn enlarged_gallery_uses_more_detail_than_the_thumbnail() {
+        let ctx = crate::theme::ui_context();
+        let img = image::RgbaImage::from_fn(640, 320, |x, y| {
+            image::Rgba([x as u8, y as u8, 30, 255])
+        });
+        let png = crate::bitmap_fx::encode(&img).expect("encode wide image");
+        let thumb = texture(&ctx, &png).expect("thumbnail");
+        let large = enlarged_texture(&ctx, &png).expect("preview");
+        assert_eq!(thumb.size(), [256, 128]);
+        assert_eq!(large.size(), [640, 320]);
+        assert_eq!(enlarged_texture(&ctx, &png).unwrap().id(), large.id());
+        let other = enlarged_texture(&ctx, &gallery_picture(42).png).unwrap();
+        assert_ne!(other.id(), large.id());
+        assert_eq!(other.size(), [8, 8]);
+    }
+
+    #[test]
+    fn enlarged_gallery_samples_the_whole_picture_and_keeps_zoom_visible() {
+        for (width, height, zoom) in [(320.0, 400.0, 1.0), (1280.0, 800.0, 4.0)] {
+            let ctx = crate::theme::ui_context();
+            ctx.enable_accesskit();
+            let mut app = ready_app();
+            crate::ai_gallery::reset();
+            crate::ai_gallery::gallery_mut(|g| {
+                g.enlarged = true;
+                g.set_zoom(zoom);
+            });
+            app.ai_image.results = vec![gallery_picture(12), gallery_picture(90)];
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+            let mut frame = || {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                ctx.run_ui(input, |_| enlarged_window(&mut app, &ctx))
+            };
+            // Let the floating window finish its initial sizing pass.
+            for _ in 0..3 {
+                let _ = frame();
+            }
+            let out = frame();
+            let tex = enlarged_texture(&ctx, &app.ai_image.results[0].png).unwrap();
+            let update = out.platform_output.accesskit_update.expect("widget bounds");
+            let slider = update
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == egui::accesskit::Role::Slider)
+                .and_then(|(_, n)| n.bounds())
+                .expect("zoom slider");
+            assert!(slider.x0 >= 0.0 && slider.x1 <= f64::from(width));
+            assert!(slider.y0 >= 0.0 && slider.y1 <= f64::from(height));
+            let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
+            let picture = primitives
+                .iter()
+                .find_map(|p| match &p.primitive {
+                    egui::epaint::Primitive::Mesh(m) if m.texture_id == tex.id() => Some(m),
+                    _ => None,
+                })
+                .expect("painted gallery image");
+            assert!(picture.vertices.iter().any(|v| v.uv == egui::Pos2::ZERO));
+            assert!(picture.vertices.iter().any(|v| v.uv == egui::pos2(1.0, 1.0)));
+            assert!(picture.vertices.iter().all(|v| v.pos.y >= slider.y1 as f32));
+            crate::ai_gallery::reset();
         }
     }
 
