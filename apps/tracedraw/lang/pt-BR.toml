@@ -15384,3 +15384,7 @@ aigen.round_current = "Rodada {current} de {rounds}" # mt
 aigen.round_partial = "Concluído em parte" # mt
 aigen.round_timeout = "Tempo limite do pedido esgotado" # mt
 aigen.round_requests = "A previsão é que {service} cobre {n} pedidos usando sua chave. Novas tentativas automáticas podem aumentar esse número." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

@@ -15384,3 +15384,7 @@ aigen.round_current = "第{current}ラウンド（全{rounds}ラウンド）" # 
 aigen.round_partial = "一部完了" # mt
 aigen.round_timeout = "リクエストがタイムアウトしました" # mt
 aigen.round_requests = "{service} へのリクエストは約{n}件で、ご自身のAPIキーに対して課金されます。自動再試行で件数が増えることがあります。" # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

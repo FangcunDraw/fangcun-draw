@@ -15384,3 +15384,7 @@ aigen.round_current = "{current}. kör, összesen {rounds}" # mt
 aigen.round_partial = "Részben elkészült" # mt
 aigen.round_timeout = "A kérés túllépte az időkorlátot" # mt
 aigen.round_requests = "A(z) {service} szolgáltatás várhatóan {n} kérést számláz a kulcsodra. Az automatikus újrapróbálkozások növelhetik a kérések számát." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

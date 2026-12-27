@@ -15384,3 +15384,7 @@ aigen.round_current = "Turno {current} di {rounds}" # mt
 aigen.round_partial = "Completato in parte" # mt
 aigen.round_timeout = "Tempo di attesa scaduto" # mt
 aigen.round_requests = "Si stima che {service} addebiterà {n} richieste sulla tua chiave. I tentativi automatici possono aumentare il numero di richieste." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

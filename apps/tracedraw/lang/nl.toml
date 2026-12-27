@@ -15384,3 +15384,7 @@ aigen.round_current = "Ronde {current} van {rounds}" # mt
 aigen.round_partial = "Deels voltooid" # mt
 aigen.round_timeout = "Time-out bij verzoek" # mt
 aigen.round_requests = "Naar schatting brengt {service} via je sleutel {n} verzoeken in rekening. Automatische herhaalpogingen kunnen dit aantal verhogen." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

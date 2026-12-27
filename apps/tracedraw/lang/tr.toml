@@ -15384,3 +15384,7 @@ aigen.round_current = "Tur {current} / {rounds}" # mt
 aigen.round_partial = "Kısmen tamamlandı" # mt
 aigen.round_timeout = "İstek zaman aşımına uğradı" # mt
 aigen.round_requests = "{service} hizmeti, anahtarınız üzerinden tahmini {n} istek için ücret alacak. Otomatik yeniden denemeler istek sayısını artırabilir." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

@@ -15384,3 +15384,7 @@ aigen.round_current = "Раунд {current} из {rounds}" # mt
 aigen.round_partial = "Выполнено частично" # mt
 aigen.round_timeout = "Время ожидания ответа истекло" # mt
 aigen.round_requests = "Сервис {service} спишет с вашего счёта плату примерно за {n} запросов по вашему ключу. Автоматические повторы могут увеличить число запросов." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

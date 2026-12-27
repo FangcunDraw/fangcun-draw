@@ -8,7 +8,7 @@
 use crate::ui::btn_icons::IconUi;
 use crate::app::App;
 use crate::i18n::{tr, trf};
-use crate::ui::dialogs::{ok_cancel, window};
+use crate::ui::dialogs::{group, ok_cancel, window};
 use crate::ui::tips::RichTip;
 use egui::Context;
 use std::path::PathBuf;
@@ -415,21 +415,23 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PdfTextState, close: &mut b
             .unwrap_or_default();
         ui.label(trf("pdf_import.prompt", &[("name", &name)]));
         ui.add_space(6.0);
-        ui.label(tr("pdf_import.text_as"));
-        // Opened as pictures too, with the pages and their size (#2570).
-        read_as_choices(ui, &mut st.curves, Some((&mut st.picture, &mut st.dpi)));
+        group(ui, &tr("ui.import_group_text"), |ui| {
+            ui.label(tr("pdf_import.text_as"));
+            // Opened as pictures too, with the pages and their size (#2570).
+            read_as_choices(ui, &mut st.curves, Some((&mut st.picture, &mut st.dpi)));
+            let text = !st.curves && !st.picture;
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                paragraphs_checkbox(ui, &mut st.paragraphs, text);
+            });
+            ui.add_space(4.0);
+            reduce_pictures_checkbox(ui, &mut st.reduce_pictures);
+            ui.add_space(4.0);
+            ui.checkbox(&mut st.dont_ask, tr("pdf_import.dont_ask"));
+        });
         if st.picture && !st.import {
             open_picture_choices(app, ui, st);
         }
-        let text = !st.curves && !st.picture;
-        ui.horizontal(|ui| {
-            ui.add_space(24.0);
-            paragraphs_checkbox(ui, &mut st.paragraphs, text);
-        });
-        ui.add_space(4.0);
-        reduce_pictures_checkbox(ui, &mut st.reduce_pictures);
-        ui.add_space(4.0);
-        ui.checkbox(&mut st.dont_ask, tr("pdf_import.dont_ask"));
         if ok_cancel(ui, close) {
             app.settings.formats.pdf_text_as_curves = st.curves;
             app.settings.formats.pdf_text_paragraphs = st.paragraphs;

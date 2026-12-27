@@ -15384,3 +15384,7 @@ aigen.round_current = "회차 {current}/{rounds}" # mt
 aigen.round_partial = "일부 완료" # mt
 aigen.round_timeout = "요청 시간 초과" # mt
 aigen.round_requests = "{service}에서 사용자 API 키로 약 {n}건의 요청에 대한 요금을 청구합니다. 자동 재시도로 요청 수가 늘어날 수 있습니다." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

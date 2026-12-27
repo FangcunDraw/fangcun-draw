@@ -15384,3 +15384,7 @@ aigen.round_current = "Ronda {current} de {rounds}" # mt
 aigen.round_partial = "Completado en parte" # mt
 aigen.round_timeout = "Se agotó el tiempo de la petición" # mt
 aigen.round_requests = "Se estima que {service} cobrará {n} peticiones con su clave. Los reintentos automáticos pueden aumentar esa cifra." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

@@ -15384,3 +15384,7 @@ aigen.round_current = "Kolo {current} z {rounds}" # mt
 aigen.round_partial = "Částečně dokončeno" # mt
 aigen.round_timeout = "Časový limit požadavku vypršel" # mt
 aigen.round_requests = "Služba {service} vám naúčtuje odhadem {n} požadavků na váš klíč. Automatické opakování může počet požadavků zvýšit." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

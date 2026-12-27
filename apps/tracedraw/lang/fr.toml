@@ -15384,3 +15384,7 @@ aigen.round_current = "Série {current} sur {rounds}" # mt
 aigen.round_partial = "Partiellement terminé" # mt
 aigen.round_timeout = "Délai de la requête dépassé" # mt
 aigen.round_requests = "{service} devrait facturer {n} requêtes sur votre clé. Les nouvelles tentatives automatiques peuvent augmenter ce nombre." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

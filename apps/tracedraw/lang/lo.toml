@@ -15384,3 +15384,7 @@ aigen.round_current = "ຮອບທີ {current} ຈາກ {rounds} ຮອບ" #
 aigen.round_partial = "ສຳເລັດບາງສ່ວນ" # mt
 aigen.round_timeout = "ຄຳຮ້ອງຂໍໝົດເວລາ" # mt
 aigen.round_requests = "{service} ຈະຄິດຄ່າບໍລິການຕາມຄີ API ຂອງທ່ານ ສຳລັບປະມານ {n} ຄຳຮ້ອງຂໍ. ການລອງໃໝ່ອັດຕະໂນມັດອາດເພີ່ມຈຳນວນຄຳຮ້ອງຂໍ." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

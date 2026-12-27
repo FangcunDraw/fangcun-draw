@@ -15384,3 +15384,7 @@ aigen.round_current = "Putaran {current} dari {rounds}" # mt
 aigen.round_partial = "Selesai sebagian" # mt
 aigen.round_timeout = "Waktu permintaan habis" # mt
 aigen.round_requests = "{service} akan mengenakan biaya untuk sekitar {n} permintaan melalui kunci API Anda. Percobaan ulang otomatis dapat menambah jumlah permintaan." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

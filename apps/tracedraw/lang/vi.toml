@@ -15379,3 +15379,7 @@ aigen.round_current = "Lượt {current}/{rounds}" # mt
 aigen.round_partial = "Hoàn thành một phần" # mt
 aigen.round_timeout = "Yêu cầu đã hết thời gian chờ" # mt
 aigen.round_requests = "{service} sẽ tính phí theo khóa API của bạn cho khoảng {n} yêu cầu. Việc tự động thử lại có thể làm tăng số yêu cầu." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

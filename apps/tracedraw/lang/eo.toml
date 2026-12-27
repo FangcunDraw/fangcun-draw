@@ -15377,3 +15377,7 @@ aigen.round_current = "Rondo {current} el {rounds}" # mt
 aigen.round_partial = "Parte finita" # mt
 aigen.round_timeout = "La peto eltempiĝis" # mt
 aigen.round_requests = "Laŭtakse {service} fakturos {n} petojn per via ŝlosilo. Aŭtomataj riprovoj povas pliigi tiun nombron." # mt
+ui.import_group_pages = "Pages"
+ui.import_group_scale = "Size and placement"
+ui.import_group_text = "Text handling"
+ui.import_summary = "Importing {pages} pages: {range}"

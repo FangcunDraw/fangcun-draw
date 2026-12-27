@@ -15384,3 +15384,7 @@ aigen.round_current = "第 {current} 輪，共 {rounds} 輪" # mt
 aigen.round_partial = "部分生成失敗" # mt
 aigen.round_timeout = "請求逾時" # mt
 aigen.round_requests = "預計向 {service} 發出 {n} 次請求，由服務商依你的金鑰計費。自動重試可能增加請求次數。" # mt
+ui.import_group_pages = "頁碼範圍"
+ui.import_group_scale = "大小與放置"
+ui.import_group_text = "文字處理方式"
+ui.import_summary = "將導入 {pages} 頁，範圍 {range}"
