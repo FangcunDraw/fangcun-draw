@@ -209,6 +209,8 @@ pub mod windows;
 pub mod writing_tools;
 #[cfg(test)]
 mod panel_layout_tests;
+#[cfg(test)]
+mod panel_regression;
 
 use crate::app::App;
 use crate::canvas;
