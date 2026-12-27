@@ -31,8 +31,6 @@
 //! boundary and never echoed back unbounded; the errors carry fixed English
 //! messages.
 
-#![allow(dead_code)]
-
 use std::collections::BTreeMap;
 
 /// The most characters any label or text keeps. Longer input is cut at a

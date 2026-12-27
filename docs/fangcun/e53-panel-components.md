@@ -1,10 +1,21 @@
 # E53 面板统一组件规格（Issue #270）
 
-- 日期：2026-12-27
-- 基线：`origin/main` `ef251aa`
-- 分支：`feat/e53-panel-components`
-- 实现：`apps/tracedraw/src/panel_components.rs`（纯逻辑，不依赖界面、语言包、文件系统、环境变量、进程、时钟、线程或网络，wasm32 安全）
-- 规格来源：Issue #270「面板统一组件规格」与任务书
+## 界面接入
+
+助手和连接管理共用 `apps/tracedraw/src/ui/panel_components.rs` 的绘制方法。
+几何和文本约束来自 `apps/tracedraw/src/panel_components.rs`。沿用现有语言键、
+提示文案和图标。连接管理和助手均保留各自已有的会话状态。
+
+| 组件 | 界面用途 |
+|---|---|
+| `SectionCard` | 共用卡片边框、内边距、圆角、标题竖条和展开箭头。整个标题行可点击或通过键盘聚焦 |
+| `HintBanner` | 助手提示及连接状态说明按可用宽度折行，保留原有长诊断和多行信息 |
+| `StatusPill` | 助手分区计数和连接状态使用统一胶囊，短标题过长时截断，保留助手原有悬停说明 |
+| `TagChip` | 预设分类筛选复用原有列表、文件夹图标与选中状态，切换分类不修改预设 |
+
+助手使用原有 `folded_sections`，连接管理继续使用 egui 的 `CollapsingState`。
+仅标题行响应折叠，不会拦截正文按钮。卡片默认采用 8 点内边距、6 点圆角和
+1 点描边，沿用当前主题，连接管理继续尊重阴影开关。
 
 ## 范围与边界
 
@@ -15,8 +26,6 @@
 
 - 纯逻辑：不使用 `std::fs`、`std::env`、`std::process`、`SystemTime::now`、`Instant`、网络或线程。
 - 非测试代码不使用 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，也不对用户或文件数据做裸索引。
-- 编辑范围恰好三个文件：本模块、`apps/tracedraw/src/lib.rs` 中新增的 `mod panel_components;`、本说明文档。
-- 不修改 `ui/theme.rs`，不改动任何面板代码，不引入语言包。
 
 ## 组件与字段边界
 
@@ -144,25 +153,16 @@
 | `error_display_and_error_trait` | 各 `Display` 文本；可装箱为 `std::error::Error` |
 | `extreme_input_never_panics` | `u16::MAX` 规格、超长文本、宽度 0 与 `usize::MAX` 均不 panic |
 
-## 界面接入计划
+## 验证与回退
 
-本模块为 Draft，仅提供纯逻辑，不接入任何面板。后续接入分两步：
+`ui_pr371_shots` 在 180、340 逻辑像素宽度下绘制实际助手检查分区，模拟点击分类筛选
+标签和连续展开、折叠，检查宽度及状态。截图使用未配置任何服务的空白样稿，展示
+助手与连接管理。执行记录与 100%、150% 的离线渲染图见 PR。尚需原生窗口检查。
 
-1. 用 `SectionCardSpec`、`CollapsibleSection`、`HintBanner`、`StatusPill`、`TagChip` 替换各面板里重复的卡片
-   绘制代码，把散落的间距、圆角、边框数字统一为本模块的常量与 `padding_for` / `radius_for`。折叠状态迁到
-   `CollapseMemory`（会话内），保持展开/收起偏好跨重绘不丢失。
-2. 用户可见字符串仍走 i18n 表。每个面板约需 24 个语言键（标题、折叠/展开、空状态、各横幅与药丸标签等），
-   待各面板接入时在语言包中补齐；本模块不内置任何文案，`code()` 只作为稳定键，不作为显示文本。
+```sh
+cargo test -p tracedraw --lib panel_components
+cargo test -p tracedraw --lib ui::assistant_docker
+cargo test -p tracedraw --lib ui::connections
+```
 
-集成时保持只读：本模块不持有任何 `Document` 引用，也不改动文档；面板按规则读取并绘制。
-
-## CI 说明
-
-- 三文件改动纳入现有工作流；本次不运行 `cargo`，由 CI 执行。合并前应在 pin 的 1.97.0 工具链上确认
-  `cargo build -p tracedraw` 与 `cargo clippy --workspace`（库 crate 的 `-D warnings`）无告警，`cargo test` 全绿。
-- 文档 `merged-work` 检查照常运行，本 Draft 未删除任何既有测试。
-
-## 回退
-
-撤销本 PR 的合并提交，删除 `apps/tracedraw/src/panel_components.rs`、`lib.rs` 中的 `mod panel_components;`
-以及本说明文档即可。无配置、数据或服务需要迁移或清理。
+回退该 PR 可恢复原有卡片绘制，不涉及任何用户设置文件迁移。
