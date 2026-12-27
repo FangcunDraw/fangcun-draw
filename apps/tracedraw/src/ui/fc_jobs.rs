@@ -7,6 +7,8 @@ struct Job {
     number: String,
     text: String,
     stage: u8,
+    #[serde(default)]
+    account: super::fc_account::Account,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -15,6 +17,8 @@ pub(crate) struct Register {
     jobs: Vec<Job>,
     #[serde(skip)]
     query: String,
+    #[serde(skip)]
+    balance: u8,
     #[serde(skip)]
     filter: Option<u8>,
     #[serde(skip)]
@@ -48,9 +52,11 @@ pub(super) fn record(app: &mut App, ui: &mut egui::Ui, number: &str, text: &str)
             number: number.to_owned(),
             text: text.to_owned(),
             stage: 0,
+            account: Default::default(),
         });
         book.query.clear();
         book.filter = None;
+        book.balance = 0;
         if !app.settings.try_save() {
             app.settings.fc_jobs.jobs.pop();
             app.status = tr("fc_print.storage");
@@ -71,9 +77,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         tr("fc_jobs.ready"),
         tr("fc_jobs.done"),
     ];
+    let mut account_change = None;
     let mut update = None;
     let mut print = None;
     let mut handover = None;
+    let mut statement = None;
     egui::CollapsingHeader::new(format!("{} ({})", tr("fc_jobs.title"), book.jobs.len()))
         .id_salt("fc_jobs")
         .show(ui, |ui| {
@@ -88,6 +96,17 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                     ui.selectable_value(&mut book.filter, Some(i as u8), format!("{label} {n}"));
                 }
             });
+            let filters = [
+                tr("fc_pay.all"),
+                tr("fc_pay.open"),
+                tr("fc_pay.settled"),
+                tr("fc_pay.unpriced"),
+            ];
+            ui.horizontal_wrapped(|ui| {
+                for (i, label) in filters.iter().enumerate() {
+                    ui.selectable_value(&mut book.balance, i as u8, label.as_str());
+                }
+            });
             ui.add(egui::TextEdit::singleline(&mut book.query).hint_text(tr("fc_jobs.search")));
             let q = book.query.trim().to_lowercase();
             let visible: Vec<_> = book
@@ -97,13 +116,26 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 .rev()
                 .filter(|(_, job)| {
                     book.filter.is_none_or(|s| s == job.stage)
-                        && (q.is_empty() || job.text.to_lowercase().contains(&q))
+                        && match book.balance {
+                            1 => job.account.due().is_some_and(|n| n > 0),
+                            2 => job.account.due() == Some(0),
+                            3 => job.account.total.is_none(),
+                            _ => true,
+                        }
+                        && (q.is_empty()
+                            || job.text.to_lowercase().contains(&q)
+                            || job.account.customer.to_lowercase().contains(&q))
                 })
                 .collect();
             if visible.is_empty() {
                 ui.small(tr("fc_shift.none"));
                 return;
             }
+            let accounts: Vec<_> = visible
+                .iter()
+                .map(|(_, job)| (job.number.as_str(), &job.account))
+                .collect();
+            statement = super::fc_statement::show(ui, &accounts);
             let title = format!("{} ({})", tr("fc_shift.title"), visible.len());
             ui.strong(title.as_str());
             ui.horizontal_wrapped(|ui| {
@@ -159,6 +191,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                         .id_salt("job")
                         .show(ui, |ui| {
                             ui.label(job.text.as_str());
+                            let mut account = job.account.clone();
+                            if super::fc_receipt::show(ui, &mut account) {
+                                account_change = Some((index, account));
+                            }
                             ui.horizontal_wrapped(|ui| {
                                 for (i, name) in stages.iter().enumerate() {
                                     if ui
@@ -193,6 +229,14 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                                         .then(|| job.number.clone());
                                 }
                                 if book.pending.as_ref() == Some(&job.number)
+                                    && job.account.total.is_some()
+                                {
+                                    ui.colored_label(
+                                        ui.visuals().error_fg_color,
+                                        tr("fc_pay.delete_warn"),
+                                    );
+                                }
+                                if book.pending.as_ref() == Some(&job.number)
                                     && ui
                                         .add(Ib::with_text(
                                             "menu.edit.delete",
@@ -207,7 +251,16 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 });
             }
         });
-    if let Some((index, stage)) = update {
+    if let Some((index, account)) = account_change {
+        book.pending = None;
+        let old = std::mem::replace(&mut book.jobs[index].account, account);
+        if !app.settings.try_save() {
+            app.settings.fc_jobs.jobs[index].account = old;
+            app.status = tr("fc_print.storage");
+        } else {
+            app.status = tr("fc_pay.saved");
+        }
+    } else if let Some((index, stage)) = update {
         let old = book.jobs.clone();
         if let Some(stage) = stage {
             if let Some(job) = book.jobs.get_mut(index) {
@@ -224,6 +277,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     if let Some((title, items)) = handover {
         super::fc_print::handover(app, &title, &items);
+    }
+    if let Some(text) = statement {
+        super::fc_print::statement(app, &text);
     }
     if let Some(text) = print {
         super::fc_print::save(app, &text, true);

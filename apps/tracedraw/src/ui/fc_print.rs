@@ -9,21 +9,33 @@ fn escape(value: &str) -> String {
 }
 
 pub(super) fn save(app: &mut App, text: &str, ticket: bool) {
+    sheet(
+        app,
+        text,
+        if ticket {
+            "fc_print.check"
+        } else {
+            "fc_print.accept"
+        },
+        if ticket {
+            "production-ticket.html"
+        } else {
+            "customer-quote.html"
+        },
+    );
+}
+
+pub(super) fn statement(app: &mut App, text: &str) {
+    sheet(app, text, "fc_print.accept", "customer-statement.html");
+}
+
+fn sheet(app: &mut App, text: &str, sign: &str, name: &str) {
     let mut lines = text.lines();
     let heading = escape(lines.next().unwrap_or_default());
     let body = lines
         .map(|line| format!("<p>{}</p>", escape(line)))
         .collect::<String>();
-    let signature = escape(&tr(if ticket {
-        "fc_print.check"
-    } else {
-        "fc_print.accept"
-    }));
-    let name = if ticket {
-        "production-ticket.html"
-    } else {
-        "customer-quote.html"
-    };
+    let signature = escape(&tr(sign));
     export(app, heading, body, signature, name);
 }
 
