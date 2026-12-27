@@ -8399,6 +8399,11 @@ fn print_dialog(app: &mut App, ctx: &Context, st: &mut PrintState, close: &mut b
         .id_salt(if preview { "print_preview_pane" } else { "print_settings" })
         .resizable(egui::vec2(width, 668.), egui::vec2(160., 220.))
         .show(ctx, |ui| {
+            // The newly shown layout starts in an invisible sizing pass.
+            // Paint the sheets in this frame, including on first toggle.
+            if ui.is_sizing_pass() {
+                ctx.request_discard("measure the print preview layout");
+            }
             if output_dialog::print(app, ui, st, close) {
                 match crate::export::print(app, st) {
                     Ok(msg) if !msg.is_empty() => app.status = msg,
