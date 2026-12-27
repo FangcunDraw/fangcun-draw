@@ -612,6 +612,9 @@ pub struct Settings {
     pub new_document: crate::new_document::NewDocSettings,
     /// Colour of the area around the page (Customization > Appearance).
     #[serde(default = "default_desktop")]
+    /// Preview new pages with a transparency checkerboard.
+    #[serde(default = "default_true")]
+    pub transparent_page_preview: bool,
     pub desktop_rgb: [u8; 3],
     /// The desktop colour was picked: white too is then white, not the
     /// theme's colour that white stood for (#530).
@@ -4065,6 +4068,7 @@ impl Default for Settings {
             show_new_document_dialog: true,
             show_scrollbars: true,
             new_document: crate::new_document::NewDocSettings::default(),
+            transparent_page_preview: true,
             desktop_rgb: default_desktop(),
             desktop_custom: false,
             status_info: crate::ui::status::StatusInfo::default(),

@@ -2160,8 +2160,6 @@ pub struct App {
     /// its border, so a white page on a white desktop can keep its edge
     /// without the shadow, or the other way round (#1906).
     pub show_page_shadow: bool,
-    /// View > Page > Transparent background preview.
-    pub show_transparent_page: bool,
     pub simulate_overprints: bool,
     /// View > Separations: the ink the drawing window shows alone, an
     /// index of [`App::separation_names`]; `None` shows every ink.
@@ -4311,7 +4309,6 @@ impl App {
             proof_colors: false,
             show_page_border: true,
             show_page_shadow: true,
-            show_transparent_page: true,
             simulate_overprints: false,
             view_plate: None,
             view_plate_doc: std::cell::RefCell::new(None),

@@ -1530,7 +1530,7 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         if others {
             crate::multipage::draw_other_papers(app, painter, rect);
         }
-        if app.show_transparent_page {
+        if app.settings.transparent_page_preview {
             paint_transparency_checkerboard(painter, paper);
         } else {
             painter.rect_filled(paper, 0.0, Tokens::PAGE);
