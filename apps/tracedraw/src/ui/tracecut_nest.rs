@@ -264,8 +264,22 @@ pub fn settings(ui: &mut Ui, units: Units, st: &mut TraceCutState) {
         ToolId::CuttingTime => time(ui, st),
         ToolId::Cost => {
             let s = &mut st.settings.cost;
+            super::fc_materials::show(ui, s);
             check(ui, &mut s.customer_quote, "tracecut.quote_mode");
             if s.customer_quote {
+                ui.collapsing(tr("fc_price.tiers"), |ui| {
+                    ui.small(tr("fc_price.rule"));
+                    for (i, (count, discount)) in s.quote_tiers.iter_mut().enumerate() {
+                        ui.push_id(i, |ui| {
+                            row(ui, &tr("fc_price.from"), |ui| {
+                                whole(ui, count, (0, 100_000), "fc_price.from")
+                            });
+                            row(ui, &tr("fc_price.off"), |ui| {
+                                number(ui, discount, (0.0, 100.0), 2, "fc_price.off")
+                            });
+                        });
+                    }
+                });
                 for (key, value, limit) in [
                     ("tracecut.quote_fee", &mut s.order_fee, 1e9),
                     ("tracecut.quote_markup", &mut s.markup_percent, 1000.0),

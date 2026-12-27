@@ -180,6 +180,8 @@ pub mod tracecut;
 pub mod tracecut_cut;
 pub mod tracecut_make;
 pub mod tracecut_nest;
+mod fc_materials;
+mod fc_ticket;
 pub mod update_card;
 pub mod update_progress;
 // The audit reads widget names, which egui keeps only in debug builds.
