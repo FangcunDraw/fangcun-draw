@@ -4071,14 +4071,94 @@ fn page_grid_keeps_cards_in_a_single_column_on_narrow_panels() {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn page_card_delete_confirms_only_the_target_even_with_other_tabs_selected() {
+    use crate::ui::{dialogs::Dialog, window_bars::PageTabAction};
+    let mut app = App::headless();
+    let first = app.page;
+    page_card_action(&mut app, first, PageTabAction::Delete);
+    assert!(matches!(app.dialog, Dialog::None));
+    app.add_page();
+    let target = app.page;
+    app.add_page();
+    let last = app.page;
+    app.settings.page_tabs_multi_select = true;
+    app.picked_pages = vec![first, last];
+    let before = app.engine.revision();
+    page_card_action(&mut app, target, PageTabAction::Delete);
+    assert_eq!(app.page, target);
+    assert_eq!(app.engine.revision(), before);
+    assert_eq!(app.picked_pages, vec![first, last]);
+    assert!(matches!(app.dialog, Dialog::DeletePage { from: 2, to: 2, through: false }));
+}
+
+#[cfg(test)]
+#[test]
+fn ui_pr360_shots() {
+    use egui::{Event, Id, Pos2, Rect};
+    let mut app = App::headless();
+    let first = app.page;
+    app.add_page();
+    let second = app.page;
+    app.add_page();
+    let last = app.page;
+    for width in [180., 340.] {
+        let ctx = crate::theme::ui_context();
+        App::setup_context(&ctx);
+        let frame = |app: &mut App, events| {
+            let mut out = ctx.run_ui(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 800.))),
+                events,
+                ..Default::default()
+            }, |ui| {
+                page_cards(app, ui);
+                assert!(ui.min_rect().right() <= width + 1., "{:?}", ui.min_rect());
+            });
+            out.textures_delta.clear();
+        };
+        frame(&mut app, Vec::new());
+        frame(&mut app, Vec::new());
+        let thumbnail = |id: tracedraw_core::PageId| {
+            let (preview, title) = ctx.data(|d| {
+                d.get_temp::<(Rect, Rect)>(Id::new(("page_card", id)))
+            }).expect("page card");
+            assert!(title.top() >= preview.bottom());
+            assert!(title.left() >= preview.left() - 1. && title.right() <= preview.right() + 1.);
+            assert!(ctx.content_rect().contains_rect(preview));
+            preview
+        };
+        let a = thumbnail(first);
+        let b = thumbnail(second);
+        assert!(thumbnail(last).top() >= b.bottom());
+        if width == 180. {
+            assert!(b.top() >= a.bottom());
+        } else {
+            assert!(b.left() >= a.right() && b.top() == a.top());
+        }
+        let button = |pos, pressed| Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+        };
+        app.goto_page(2);
+        for pressed in [true, false] {
+            frame(&mut app, vec![Event::PointerMoved(a.center()), button(a.center(), pressed)]);
+        }
+        assert_eq!(app.page, first);
+        frame(&mut app, vec![button(a.center(), true)]);
+        frame(&mut app, vec![Event::PointerMoved(b.center())]);
+        frame(&mut app, vec![button(b.center(), false)]);
+        let order = |app: &App| app.doc().pages.iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(order(&app), vec![second, first, last]);
+        app.undo();
+        assert_eq!(order(&app), vec![first, second, last]);
+    }
+    if std::env::var_os("FANGCUN_SHOTS").is_some() {
+        crate::batch_shot::render("360", 320., 370., |ui| page_cards(&mut app, ui));
+    }
+}
+
 fn pages(app: &mut App, ui: &mut Ui) {
-    let pages: Vec<(tracedraw_core::PageId, String, tracedraw_core::Size)> = app
-        .doc()
-        .pages
-        .iter()
-        .map(|p| (p.id, p.name.clone(), p.size))
-        .collect();
-    let n = pages.len();
+    let n = app.doc().pages.len();
     // Rows wrap when the panel is narrowed, buttons and page details
     // going onto the next line instead of past the edge (#4148).
     ui.horizontal_wrapped(|ui| {
@@ -4116,6 +4196,32 @@ fn pages(app: &mut App, ui: &mut Ui) {
     crate::master_pages::master_section(app, ui);
     // Pages chosen together and what is done to them (#4739).
     crate::page_batch::batch_section(app, ui);
+    page_cards(app, ui);
+}
+
+/// A card targets one page. The separate selection in the bottom tab bar
+/// must not turn a card's Delete command into a multi-page deletion.
+fn page_card_action(app: &mut App, id: tracedraw_core::PageId, action: crate::ui::window_bars::PageTabAction) {
+    let Some(index) = app.doc().pages.iter().position(|p| p.id == id) else {
+        return;
+    };
+    app.goto_page(index);
+    if app.page != id {
+        return;
+    }
+    if action == crate::ui::window_bars::PageTabAction::Delete {
+        if app.doc().pages.len() > 1 {
+            app.ask_delete_page();
+        }
+    } else {
+        crate::ui::window_bars::apply_page_tab_action(app, action);
+    }
+}
+
+fn page_cards(app: &mut App, ui: &mut Ui) {
+    use crate::ui::window_bars::PageTabAction;
+    let pages: Vec<_> = app.doc().pages.iter().map(|p| (p.id, p.name.clone(), p.size)).collect();
+    let n = pages.len();
     let revision = app.engine.revision();
     let Some(slot) = app.docs.get(app.active_doc) else {
         return;
@@ -4126,10 +4232,17 @@ fn pages(app: &mut App, ui: &mut Ui) {
     let cols = page_grid_columns(width, gap);
     let card_width = ((width - gap * (cols - 1) as f32) / cols as f32).max(1.0);
     let mut reorder = None;
+    let mut action = None;
     for first in (0..=n).step_by(cols) {
         ui.horizontal_top(|ui| {
             for i in first..(first + cols).min(n + 1) {
-                ui.push_id((window, i), |ui| {
+                // Only the grid is horizontal. Give each card its own vertical
+                // layout before measuring the preview and controls inside it.
+                let card = egui::UiBuilder::new()
+                    .id_salt((window, pages.get(i).map(|p| p.0)))
+                    .layout(egui::Layout::top_down(egui::Align::Min));
+                ui.scope_builder(card, |ui| {
+                    ui.set_width(card_width);
                     let active = pages.get(i).is_some_and(|(id, _, _)| *id == app.page);
                     let border = if active { Tokens::text() } else { Tokens::border() };
                     egui::Frame::new()
@@ -4138,7 +4251,7 @@ fn pages(app: &mut App, ui: &mut Ui) {
                         .corner_radius(6.0)
                         .inner_margin(egui::Margin::same(5))
                         .show(ui, |ui| {
-                            ui.set_width((card_width - 12.0).max(1.0));
+                            ui.set_width(ui.available_width());
                             let Some((id, name, size)) = pages.get(i) else {
                                 if ui.add_sized(
                                     egui::vec2(ui.available_width(), PAGE_THUMB),
@@ -4167,9 +4280,10 @@ fn pages(app: &mut App, ui: &mut Ui) {
                             if thumb.clicked() {
                                 app.goto_page(i);
                             }
-                            let mut menu_action = None;
                             thumb.context_menu(|ui| {
-                                menu_action = crate::ui::window_bars::page_tab_menu(app, ui);
+                                if let Some(command) = crate::ui::window_bars::page_tab_menu(app, ui) {
+                                    action = Some((*id, command));
+                                }
                                 if crate::ui::menus::item(ui, "docker.page_move_up", "", i > 0) {
                                     reorder = Some((*id, i.saturating_sub(1)));
                                 }
@@ -4177,19 +4291,15 @@ fn pages(app: &mut App, ui: &mut Ui) {
                                     reorder = Some((*id, i + 1));
                                 }
                             });
-                            if let Some(action) = menu_action {
-                                app.goto_page(i);
-                                crate::ui::window_bars::apply_page_tab_action(app, action);
-                            }
-
                             let label = match app.master_prefix_of(*id) {
                                 Some(p) => format!("{}. {name}  [{p}]", i + 1),
                                 None => format!("{}. {name}", i + 1),
                             };
-                            if ui.add(egui::Button::selectable(active, label).truncate())
-                                .rich_tip(name)
-                                .clicked()
-                            {
+                            let title = ui.add(egui::Button::selectable(active, label).truncate())
+                                .rich_tip(name);
+                            #[cfg(test)]
+                            ui.data_mut(|d| d.insert_temp(egui::Id::new(("page_card", id)), (rect, title.rect)));
+                            if title.clicked() {
                                 app.goto_page(i);
                             }
                             ui.add(egui::Label::new(egui::RichText::new(format!(
@@ -4206,22 +4316,17 @@ fn pages(app: &mut App, ui: &mut Ui) {
                                         app.toggle_page_choice(*id);
                                     }
                                 }
-                                for key in ["menu.layout.rename_page", "menu.layout.duplicate_page", "menu.layout.delete_page"] {
-                                    let enabled = key != "menu.layout.delete_page" || n > 1;
+                                for (key, command) in [
+                                    ("menu.layout.rename_page", PageTabAction::Rename),
+                                    ("menu.layout.duplicate_page", PageTabAction::Duplicate),
+                                    ("menu.layout.delete_page", PageTabAction::Delete),
+                                ] {
+                                    let enabled = command != PageTabAction::Delete || n > 1;
                                     if ui.add_enabled(enabled, crate::ui::btn_icons::Ib::with_text(key, "").small())
                                         .rich_tip(crate::ui::tips::keyed(key))
                                         .clicked()
                                     {
-                                        app.goto_page(i);
-                                        match key {
-                                            "menu.layout.rename_page" => {
-                                                app.dialog = crate::ui::dialogs::Dialog::RenamePage { name: name.clone() };
-                                            }
-                                            "menu.layout.duplicate_page" => {
-                                                app.dialog = crate::ui::dialogs::Dialog::duplicate_page();
-                                            }
-                                            _ => app.ask_delete_page(),
-                                        }
+                                        action = Some((*id, command));
                                     }
                                 }
                             });
@@ -4230,7 +4335,9 @@ fn pages(app: &mut App, ui: &mut Ui) {
             }
         });
     }
-    if let Some((page, to)) = reorder {
+    if let Some((page, command)) = action {
+        page_card_action(app, page, command);
+    } else if let Some((page, to)) = reorder {
         if app.doc().page(page).is_ok() && to < app.doc().pages.len() {
             app.run(Command::MovePage { page, to });
         }
