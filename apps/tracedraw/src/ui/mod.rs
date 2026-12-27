@@ -189,6 +189,7 @@ mod fc_deadline;
 mod fc_dispatch;
 mod fc_receipt;
 mod fc_statement;
+mod fc_diecut;
 mod fc_ticket;
 pub mod update_card;
 pub mod update_progress;
