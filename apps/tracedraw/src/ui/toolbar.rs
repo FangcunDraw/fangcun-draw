@@ -10,6 +10,8 @@ use crate::ui::tips::RichTip;
 use egui::{Ui, Vec2};
 use tracedraw_core::{document::ShapeKind, geometry::Rect, Fill};
 
+mod standard_more;
+
 fn vsep(ui: &mut Ui) {
     crate::ui::overflow::bar_separator(ui, 6.0);
 }
@@ -49,6 +51,41 @@ fn std_frame(ui: &Ui, rect: egui::Rect, hovered: bool, pressed: bool) {
     crate::theme::paint_icon_button(ui.painter(), rect, hovered, pressed);
 }
 
+/// The tooltip starts with the action and its shortcut, followed by help.
+fn toolbar_accessible_name(tip: &str) -> &str {
+    tip.lines().find(|line| !line.trim().is_empty()).map_or("", str::trim)
+}
+
+fn describe_toolbar_button(ui: &Ui, response: &egui::Response, tip: &str, enabled: bool) {
+    response.widget_info(|| egui::WidgetInfo::labeled(
+        egui::WidgetType::Button, enabled, toolbar_accessible_name(tip),
+    ));
+    if enabled && response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect.shrink(1.0), 3.0, egui::Stroke::new(1.0, Tokens::text()),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// Announce the same toggle state as the pressed toolbar picture.
+fn describe_toggle(response: &egui::Response, action: icons::Action, pressed: bool) {
+    use egui::accesskit::Toggled;
+    use icons::Action::{Dockers, ShowGrid, ShowGuidelines, ShowRulers, SnapOff};
+    if matches!(action, Dockers | ShowGrid | ShowGuidelines | ShowRulers | SnapOff) {
+        response.ctx.accesskit_node_builder(response.id, |node| {
+            node.set_toggled(if pressed { Toggled::True } else { Toggled::False });
+        });
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn toolbar_button_name_keeps_the_shortcut_but_omits_the_help_text() {
+    assert_eq!(toolbar_accessible_name("\n  Save (Ctrl+S)\nSave this drawing."), "Save (Ctrl+S)");
+    assert_eq!(toolbar_accessible_name(""), "");
+}
+
 /// The Save button is lit while the drawing has changes to save (or has
 /// never been saved) and pale once it is saved: it
 /// looked the same whether the drawing was saved or not (#2640).
@@ -64,6 +101,9 @@ pub(crate) fn std_button(
     enabled: bool,
     pressed: bool,
 ) -> egui::Response {
+    if standard_more::in_menu(ui) {
+        return standard_more::action(ui, action, tip, enabled, pressed, false);
+    }
     let (rect, resp) = ui.allocate_exact_size(
         Vec2::splat(std_btn()),
         if enabled {
@@ -73,6 +113,8 @@ pub(crate) fn std_button(
         },
     );
     std_frame(ui, rect, enabled && resp.hovered(), pressed);
+    describe_toolbar_button(ui, &resp, tip, enabled);
+    describe_toggle(&resp, action, pressed);
     let resp = resp.on_hover_ui(|ui| rich_tip(ui, tip));
     icons::draw_action(
         ui.painter(),
@@ -90,9 +132,13 @@ pub(crate) fn std_button(
 /// A standard toolbar button that opens a list: the icon with a small
 /// down arrow on its right, one button.
 fn std_list_button(ui: &mut Ui, action: icons::Action, tip: &str) -> egui::Response {
+    if standard_more::in_menu(ui) {
+        return standard_more::action(ui, action, tip, true, false, true);
+    }
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(std_btn() + 11.0, std_btn()), egui::Sense::click());
     std_frame(ui, rect, resp.hovered(), resp.is_pointer_button_down_on());
+    describe_toolbar_button(ui, &resp, tip, true);
     let resp = resp.on_hover_ui(|ui| rich_tip(ui, tip));
     let icon = egui::Rect::from_center_size(
         egui::pos2(rect.left() + std_btn() / 2.0, rect.center().y),
@@ -137,6 +183,7 @@ pub(crate) fn mod_button(ui: &mut Ui, label: &str, tip: &str, held: bool) -> egu
     let width = (galley.size().x + 10.0).max(std_btn());
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, std_btn()), egui::Sense::click());
     std_frame(ui, rect, resp.hovered(), held);
+    describe_toolbar_button(ui, &resp, tip, true);
     let resp = resp.on_hover_ui(|ui| rich_tip(ui, tip));
     ui.painter()
         .galley(rect.center() - galley.size() / 2.0, galley, Tokens::icon());
@@ -153,9 +200,16 @@ fn std_arrow(ui: &mut Ui, id: &str, enabled: bool) -> egui::Response {
             egui::Sense::hover()
         },
     );
-    let resp = resp.rich_tip(tr("toolbar.more"));
-    let _ = id;
+    // The arrows open lists, not the main buttons' commands.
+    let name = tr(match id {
+        "open_recent" => "menu.file.open_recent",
+        "undo" => "menu.edit.undo",
+        _ => "menu.edit.redo",
+    });
+    let tip = format!("{}: {name}", tr("toolbar.more"));
     std_frame(ui, rect, enabled && resp.hovered(), false);
+    describe_toolbar_button(ui, &resp, &tip, enabled);
+    let resp = resp.rich_tip(tip);
     let c = rect.center();
     let color = if enabled {
         Tokens::text_dim()
@@ -303,6 +357,7 @@ fn zoom_box(app: &mut App, ui: &mut Ui, id: &str, width: f32) {
                     Tokens::text_dim(),
                     egui::Stroke::NONE,
                 ));
+                describe_toolbar_button(ui, &resp, &tr("toolbar.zoom_levels"), true);
                 let levels_id = egui::Id::new((id, "levels"));
                 // Down, Alt+Down or F4 on the arrow opens the levels (#1839).
                 crate::ui::keynav::list_button_keys(ui.ctx(), &resp, levels_id);
@@ -322,7 +377,9 @@ pub fn standard_toolbar(app: &mut App, ui: &mut Ui) {
     bar_row(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 1.0;
         ui.set_min_height(std_btn());
-        crate::ui::bar_items::draw_bar(app, ui, crate::ui::bar_items::ItemBar::Standard, draw_item);
+        if !standard_more::draw(app, ui) {
+            crate::ui::bar_items::draw_bar(app, ui, crate::ui::bar_items::ItemBar::Standard, draw_item);
+        }
     });
 }
 
@@ -434,6 +491,7 @@ fn std_pic_button(
         },
     );
     std_frame(ui, rect, enabled && resp.hovered(), false);
+    describe_toolbar_button(ui, &resp, tip, enabled);
     let resp = resp.on_hover_ui(|ui| rich_tip(ui, tip));
     crate::ui::propbar::draw_pic(
         ui.painter(),
@@ -457,6 +515,7 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
     // Screen, even with drawings open behind it).
     let doc = app.drawing_shown();
     let has = doc && !app.selection.is_empty();
+    let tip = |key: &str| standard_more::shortcut_tip(id, key);
     match id {
         crate::ui::bar_items::SEP => std_sep(ui),
         "new" => {
@@ -778,7 +837,7 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
             } else {
                 (crate::ui::propbar::Pic::ZoomOut, "menu.view.zoom_out")
             };
-            if std_pic_button(ui, pic, &tr(key), doc).clicked() {
+            if std_pic_button(ui, pic, &standard_more::shortcut_title(id, key), doc).clicked() {
                 app.zoom_step(zoom_in);
             }
         }
@@ -786,7 +845,7 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
             if std_pic_button(
                 ui,
                 crate::ui::propbar::Pic::ZoomSelected,
-                &tr("toolbar.zoom_to_selected"),
+                &tip("toolbar.zoom_to_selected"),
                 has,
             )
             .clicked()
@@ -798,7 +857,7 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
             if std_pic_button(
                 ui,
                 crate::ui::propbar::Pic::ZoomAll,
-                &tr("toolbar.zoom_to_fit"),
+                &tip("toolbar.zoom_to_fit"),
                 doc,
             )
             .clicked()
@@ -810,7 +869,7 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
             if std_pic_button(
                 ui,
                 crate::ui::propbar::Pic::ZoomPage,
-                &tr("toolbar.zoom_to_page"),
+                &tip("toolbar.zoom_to_page"),
                 doc,
             )
             .clicked()
@@ -822,7 +881,7 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
             if std_pic_button(
                 ui,
                 crate::ui::propbar::Pic::ZoomWidth,
-                &tr("toolbar.zoom_to_width"),
+                &tip("toolbar.zoom_to_width"),
                 doc,
             )
             .clicked()
@@ -834,7 +893,7 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
             if std_pic_button(
                 ui,
                 crate::ui::propbar::Pic::ZoomHeight,
-                &tr("toolbar.zoom_to_height"),
+                &tip("toolbar.zoom_to_height"),
                 doc,
             )
             .clicked()
@@ -856,7 +915,10 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
 fn tool_item(app: &mut App, ui: &mut Ui, t: Tool) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(std_btn()), egui::Sense::click());
     std_frame(ui, rect, resp.hovered(), app.tool == t);
-    let resp = resp.on_hover_ui(|ui| rich_tip(ui, &t.name()));
+    let keys = crate::ui::toolbox::tool_keys(app, t);
+    let title = if keys.is_empty() { t.name() } else { format!("{} ({keys})", t.name()) };
+    describe_toolbar_button(ui, &resp, &title, true);
+    let resp = resp.on_hover_ui(|ui| crate::ui::toolbox::tool_tooltip(ui, t, &keys));
     icons::draw(
         ui.painter(),
         egui::Rect::from_center_size(rect.center(), Vec2::splat(std_icon())),
@@ -868,27 +930,34 @@ fn tool_item(app: &mut App, ui: &mut Ui, t: Tool) {
     }
 }
 
+/// Keep space for the arrow even when a translated label or a macro
+/// name is wider than the overflow menu. The tip keeps the whole name.
+fn bar_label(ui: &Ui, name: &str, extra: f32, ink: egui::Color32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        name.to_owned(), egui::FontId::proportional(13.0), ink,
+    );
+    if standard_more::in_menu(ui) {
+        job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - extra).max(1.0));
+    }
+    ui.painter().layout_job(job)
+}
+
 /// A menu command as a toolbar button: its menu picture, or its name
 /// when it has none; a click runs it as its menu item would.
 fn command_item(app: &mut App, ui: &mut Ui, key: &str) {
     // A macro's button is named "Module.Macro" (#5024).
     let name = crate::macros::command_name(key).map_or_else(|| tr(key), |(n, _)| n);
-    let font = egui::FontId::proportional(13.0);
     let picture = crate::ui::menus::has_menu_picture(key);
-    let width = if picture {
-        std_btn()
-    } else {
-        ui.painter()
-            .layout_no_wrap(name.clone(), font.clone(), Tokens::text())
-            .size()
-            .x
-            + 12.0
-    };
+    let label = (!picture).then(|| bar_label(ui, &name, 12.0, Tokens::text()));
+    let width = label.as_ref().map_or(std_btn(), |g| g.size().x + 12.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, std_btn()), egui::Sense::click());
     // A toggle (Snap To Objects, Page Border) shows pushed in while on.
     let on = crate::ui::menus::command_on(app, ui.ctx(), key).unwrap_or(false);
     std_frame(ui, rect, resp.hovered(), on);
-    let resp = resp.on_hover_ui(|ui| rich_tip(ui, &name));
+    let keys = crate::ui::menus::invoke::shown_shortcut(key, "");
+    let title = if keys.is_empty() { name.clone() } else { format!("{name} ({keys})") };
+    describe_toolbar_button(ui, &resp, &title, true);
+    let resp = resp.rich_tip(title);
     if picture {
         crate::ui::menus::draw_menu_picture(
             ui.painter(),
@@ -896,14 +965,8 @@ fn command_item(app: &mut App, ui: &mut Ui, key: &str) {
             key,
             Tokens::icon(),
         );
-    } else {
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            name.clone(),
-            font,
-            Tokens::text(),
-        );
+    } else if let Some(label) = label {
+        ui.painter().galley(rect.center() - label.size() * 0.5, label, Tokens::text());
     }
     if resp.clicked() && !crate::ui::menus::run_command(app, ui.ctx(), key) {
         app.status = trf("status.command_unavailable", &[("name", &name)]);
@@ -915,13 +978,9 @@ fn snap_to_button(app: &mut App, ui: &mut Ui, bar: &str, doc: bool) {
     // As wide as its label needs (at least the English size), with
     // room for the arrow.
     let label = tr("menu.view.snap_to");
-    let font = egui::FontId::proportional(13.0);
-    let text_w = ui
-        .painter()
-        .layout_no_wrap(label.clone(), font.clone(), Tokens::text())
-        .size()
-        .x;
-    let width = (text_w + 6.0 + 22.0).max(86.0);
+    let ink = if doc { Tokens::text() } else { Tokens::text_dim() };
+    let text = bar_label(ui, &label, 28.0, ink);
+    let width = (text.size().x + 28.0).max(86.0);
     let sense = if doc {
         egui::Sense::click()
     } else {
@@ -933,16 +992,10 @@ fn snap_to_button(app: &mut App, ui: &mut Ui, bar: &str, doc: bool) {
         "toolbar.snap_to_desc",
     ));
     std_frame(ui, rect, doc && snap_resp.hovered(), false);
-    ui.painter().text(
-        egui::pos2(rect.left() + 6.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        font,
-        if doc {
-            Tokens::text()
-        } else {
-            Tokens::text_dim()
-        },
+    describe_toolbar_button(ui, &snap_resp, &label, doc);
+    ui.painter().galley(
+        egui::pos2(rect.left() + 6.0, rect.center().y - text.size().y * 0.5),
+        text, ink,
     );
     let c = egui::pos2(rect.right() - 9.0, rect.center().y);
     ui.painter().add(egui::epaint::PathShape::convex_polygon(
@@ -1034,14 +1087,12 @@ fn launch_button(app: &mut App, ui: &mut Ui, bar: &str) {
 /// commands in its list.
 fn ai_button(app: &mut App, ui: &mut Ui) {
     let label = tr("toolbar.ai_generate");
-    let galley = ui.painter().layout_no_wrap(
-        label.clone(),
-        egui::FontId::proportional(13.0),
-        Tokens::text(),
-    );
+    let galley = bar_label(ui, &label, 52.0, Tokens::text());
     let w = galley.size().x + 52.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, std_btn()), egui::Sense::click());
     std_frame(ui, rect, resp.hovered(), false);
+    let title = standard_more::shortcut_title("ai", "toolbar.ai_generate");
+    describe_toolbar_button(ui, &resp, &title, true);
     let p = ui.painter();
     p.text(
         egui::pos2(rect.left() + 14.0, rect.center().y),
@@ -1065,16 +1116,7 @@ fn ai_button(app: &mut App, ui: &mut Ui) {
         Tokens::text_dim(),
         egui::Stroke::NONE,
     ));
-    let resp = resp.on_hover_ui(|ui| {
-        rich_tip(
-            ui,
-            &format!(
-                "{}\n{}",
-                tr("toolbar.ai_generate"),
-                tr("toolbar.ai_generate_tip")
-            ),
-        )
-    });
+    let resp = resp.rich_tip(format!("{title}\n{}", tr("toolbar.ai_generate_tip")));
     // The arrow is a button of its own: it opens the list.
     let arrow_rect =
         egui::Rect::from_min_max(egui::pos2(rect.right() - 18.0, rect.top()), rect.max);
@@ -1088,6 +1130,7 @@ fn ai_button(app: &mut App, ui: &mut Ui) {
             "toolbar.more",
             "toolbar.ai_more_desc",
         ));
+    describe_toolbar_button(ui, &arrow, &tr("toolbar.ai_more_desc"), true);
     if resp.clicked() && !arrow.clicked() && !arrow.hovered() {
         app.open_ai_generate();
     }
