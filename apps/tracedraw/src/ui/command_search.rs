@@ -654,6 +654,33 @@ pub fn bar_field(app: &mut App, ui: &mut egui::Ui) {
 /// The box, while it is open: the text box, the matching rows grouped by
 /// kind and what the keys do. A command chosen runs on the next frame,
 /// through the menus like a shortcut of the user's.
+/// Suggest a few nearby names when normal search finds nothing.
+fn nearby_names(entries: &[Found], query: &str) -> Vec<String> {
+    let query: Vec<char> = query.trim().to_lowercase().chars().take(32).collect();
+    if query.len() < 2 {
+        return Vec::new();
+    }
+    let mut matches: Vec<_> = entries.iter().filter_map(|entry| {
+        let name: Vec<char> = entry.name.to_lowercase().chars().take(32).collect();
+        let distance = edits(&query, &name);
+        (distance <= (query.len() / 3).max(1)).then_some((distance, entry.name.as_str()))
+    }).collect();
+    matches.sort_unstable();
+    matches.dedup();
+    matches.into_iter().take(3).map(|(_, name)| name.to_owned()).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn nearby_names_suggest_a_typo_without_offering_unrelated_commands() {
+    let entries = [
+        Found::new("test.one", "Export".into(), String::new(), String::new()),
+        Found::new("test.two", "Delete".into(), String::new(), String::new()),
+    ];
+    assert_eq!(nearby_names(&entries, "expor"), vec!["Export"]);
+    assert!(nearby_names(&entries, "颜色").is_empty());
+}
+
 pub fn show(app: &mut App, ctx: &egui::Context) {
     if !app.command_search.open {
         return;
@@ -738,6 +765,15 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         .size(11.0),
                 );
             }
+            if items.is_empty() {
+                for name in nearby_names(&st.entries, &st.query) {
+                    if ui.add(egui::Button::new(&name).truncate()).clicked() {
+                        st.query = name;
+                        st.selected = 0;
+                        ctx.request_repaint();
+                    }
+                }
+            }
             let row_h = ui.spacing().interact_size.y + 14.0;
             // The list takes its own height: the box's area offers last
             // frame's size as its room, so a list that shrank to the one
@@ -789,21 +825,49 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         } else {
                             ui.visuals().text_color()
                         };
-                        let left = rect.left() + 6.0;
-                        ui.painter().text(
+                        let icon = egui::Rect::from_center_size(
+                            egui::pos2(rect.left() + 14.0, rect.center().y),
+                            egui::vec2(16.0, 16.0),
+                        );
+                        if !crate::ui::btn_icons::draw(ui.painter(), icon, &f.key, text) {
+                            ui.painter().circle_filled(icon.center(), 2.0, Tokens::text_dim());
+                        }
+                        let pill_font = egui::FontId::proportional(11.0);
+                        let pill = ui.painter().layout_no_wrap(
+                            f.shortcut.clone(), pill_font, Tokens::text_dim(),
+                        );
+                        let pill_right = rect.right() - 28.0;
+                        let pill_left = pill_right - pill.size().x - 10.0;
+                        let show_pill = !f.shortcut.is_empty() && pill_left >= rect.left() + 64.0;
+                        let text_end = if show_pill { pill_left - 4.0 } else { pill_right };
+                        let left = icon.right() + 5.0;
+                        let text_rect = egui::Rect::from_min_max(
+                            egui::pos2(left, rect.top()),
+                            egui::pos2(text_end.max(left), rect.bottom()),
+                        );
+                        let painter = ui.painter().with_clip_rect(text_rect);
+                        painter.text(
                             egui::pos2(left, rect.top() + 3.0),
                             egui::Align2::LEFT_TOP,
                             &f.name,
                             egui::FontId::proportional(13.0),
                             text,
                         );
-                        ui.painter().text(
+                        painter.text(
                             egui::pos2(left, rect.bottom() - 3.0),
                             egui::Align2::LEFT_BOTTOM,
                             reason.as_ref().unwrap_or(&f.place),
                             egui::FontId::proportional(10.5),
                             Tokens::text_dim(),
                         );
+                        if show_pill {
+                            let keycap = egui::Rect::from_center_size(
+                                egui::pos2((pill_left + pill_right) / 2.0, rect.center().y),
+                                egui::vec2(pill_right - pill_left, 18.0),
+                            );
+                            ui.painter().rect_filled(keycap, 5.0, Tokens::field());
+                            ui.painter().galley(keycap.center() - pill.size() / 2.0, pill, Tokens::text_dim());
+                        }
                         // The star at the right end: a click stars the
                         // row or takes its star away.
                         let id = f.id();
@@ -826,15 +890,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 Tokens::text_dim()
                             };
                             star(ui.painter(), star_rect.center(), 7.0, starred, c);
-                        }
-                        if !f.shortcut.is_empty() {
-                            ui.painter().text(
-                                egui::pos2(star_rect.left() - 4.0, rect.center().y),
-                                egui::Align2::RIGHT_CENTER,
-                                &f.shortcut,
-                                egui::FontId::proportional(11.0),
-                                Tokens::text_dim(),
-                            );
                         }
                         if star_resp.clicked() {
                             star_of = Some(id);
