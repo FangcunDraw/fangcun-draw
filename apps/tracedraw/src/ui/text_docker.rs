@@ -40,6 +40,8 @@ use tracedraw_core::{
     VerticalAlign,
 };
 
+mod typography;
+
 /// The sections, by the names kept in the preferences.
 const SECTIONS: [(&str, &str); 3] = [
     ("character", "docker.character"),
@@ -189,6 +191,7 @@ fn picture_button(
     draw: impl FnOnce(&egui::Painter, Rect),
 ) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(28.0, 26.0), Sense::click());
+    typography::name(&resp, tip, pressed);
     if pressed {
         ui.painter().rect_filled(rect, 2.0, Tokens::tool_active());
     } else if resp.hovered() {
@@ -208,6 +211,7 @@ fn header(app: &mut App, ui: &mut Ui, id: &str, title: &str, gear: bool) -> (boo
     let open = is_open(app, id);
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
+    typography::name(&resp, title, open);
     let resp = resp.rich_tip_with(|| format!("{title}\n{}", tr("docker.section_desc")));
     let fill = if resp.hovered() {
         Tokens::tool_hover()
@@ -436,14 +440,23 @@ fn width_name(pt: f64) -> String {
 
 /// Edit the selected text's spans with `f`: the characters selected while
 /// editing, else every span of every selected text object (one undo step).
-pub(crate) fn edit_spans(app: &mut App, f: impl Fn(&mut TextSpan) + Clone) {
-    // Table cells being edited take the change.
+pub(crate) fn edit_spans(app: &mut App, f: impl Fn(&mut TextSpan)) {
+    edit_spans_by_target(app, |_, _| &f);
+}
+
+/// Build one style edit per object. A preset needs the individual text
+/// scale, but still uses the same character selection and undo paths.
+fn edit_spans_by_target<F: Fn(&mut TextSpan)>(
+    app: &mut App,
+    edit: impl Fn(&App, Option<tracedraw_core::ShapeId>) -> F,
+) {
+    // Table cells being edited take the change in their own units.
     if app.table_edit.is_some() {
-        app.cells_apply_style(f);
+        app.cells_apply_style(edit(app, None));
         return;
     }
-    if app.text_edit.as_ref().is_some_and(|te| te.has_selection()) {
-        app.text_apply_style(f);
+    if let Some(te) = app.text_edit.as_ref().filter(|te| te.has_selection()) {
+        app.text_apply_style(edit(app, Some(te.shape)));
         return;
     }
     let cmds: Vec<tracedraw_core::Command> = app
@@ -461,7 +474,7 @@ pub(crate) fn edit_spans(app: &mut App, f: impl Fn(&mut TextSpan) + Clone) {
                 // The characters chosen with the Shape tool, else all of
                 // them (#1662).
                 let chosen = app.chosen_chars(s.id);
-                let spans = crate::text_nodes::apply_to_chars(spans, &chosen, f.clone());
+                let spans = crate::text_nodes::apply_to_chars(spans, &chosen, edit(app, Some(s.id)));
                 Some(tracedraw_core::Command::SetShapeKind {
                     shape: s.id,
                     kind: ShapeKind::Text {
@@ -592,8 +605,9 @@ pub(crate) fn apply_to_default(app: &mut App) {
     }
 }
 
-/// Draw the docker.
-const TYPE_PRESETS: [(f64, bool, f64); 3] = [(24.0, true, 0.0), (12.0, false, 0.0), (9.0, false, 2.0)];
+/// Display size in points, bold and tracking in percent.
+const TYPE_PRESETS: [(f64, bool, f64); 3] =
+    [(24.0, true, 0.0), (12.0, false, 0.0), (9.0, false, 2.0)];
 
 fn set_type_preset(span: &mut TextSpan, (size, bold, tracking): (f64, bool, f64)) {
     span.size_pt = size;
@@ -614,38 +628,17 @@ fn type_preset_updates_size_weight_and_tracking_together() {
     assert_eq!(span.text, "Text");
 }
 
-fn typography_presets(app: &mut App, ui: &mut Ui, first: Option<&tracedraw_core::Shape>) {
-    let current = first.and_then(|shape| app.shown_span(shape))
-        .map(|span| (span.size_pt, span.bold, span.tracking_pct));
-    egui::Frame::new()
-        .fill(Tokens::panel())
-        .stroke(egui::Stroke::new(1.0, Tokens::border()))
-        .corner_radius(6.0)
-        .inner_margin(egui::Margin::same(5))
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(tr("toolbar.font_size")).strong());
-            ui.horizontal_wrapped(|ui| {
-                for preset in TYPE_PRESETS {
-                    let label = egui::RichText::new(format!("{} pt", preset.0));
-                    let label = if preset.1 { label.strong() } else { label };
-                    if ui.add_enabled(
-                        first.is_some(),
-                        egui::Button::selectable(current == Some(preset), label),
-                    ).clicked() {
-                        edit_spans(app, move |span| set_type_preset(span, preset));
-                    }
-                }
-            });
-        });
-}
-
-pub fn text_docker(app: &mut App, ui: &mut Ui) {
-    // The active table cell shows as the text it holds.
-    let first = app.active_cell_text_shape().or_else(|| {
+fn first_text(app: &App) -> Option<Shape> {
+    app.active_cell_text_shape().or_else(|| {
         app.selected_shapes()
             .into_iter()
             .find(|s| matches!(s.kind, ShapeKind::Text { .. }))
-    });
+    })
+}
+
+/// Draw the docker.
+pub fn text_docker(app: &mut App, ui: &mut Ui) {
+    let mut first = first_text(app);
     // With the Shape tool the property bar does not read the text fields:
     // the docker reads them itself, from the first chosen character
     // (#1662).
@@ -660,6 +653,9 @@ pub fn text_docker(app: &mut App, ui: &mut Ui) {
                 show_from(app, i);
             }
         }
+        if ui.available_size_before_wrap().x < 58.0 {
+            ui.end_row();
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let checks = app.settings.text_docker_checks;
             if picture_button(ui, checks, &tr("docker.text_show_ticks"), eye_picture) {
@@ -672,22 +668,25 @@ pub fn text_docker(app: &mut App, ui: &mut Ui) {
     });
     ui.add_space(2.0);
     for (i, (id, key)) in SECTIONS.iter().enumerate().skip(from) {
-        let (open, gear) = header(app, ui, id, &tr(key), i == 1);
-        if gear {
-            app.dialog = crate::ui::dialogs::Dialog::CustomHyphens(Default::default());
-        }
-        if open {
-            ui.add_space(4.0);
-            match i {
-                0 => {
-                    typography_presets(app, ui, first.as_ref());
-                    character_panel(app, ui, first.as_ref(), "docker", true, false);
-                }
-                1 => paragraph_panel(app, ui, first.as_ref(), "docker", true, false),
-                _ => frame_panel(app, ui, first.as_ref(), "docker", true, false),
+        typography::card(ui, |ui| {
+            let (open, gear) = header(app, ui, id, &tr(key), i == 1);
+            if gear {
+                app.dialog = crate::ui::dialogs::Dialog::CustomHyphens(Default::default());
             }
-            ui.add_space(6.0);
-        }
+            if open {
+                ui.add_space(4.0);
+                match i {
+                    0 => {
+                        if typography::controls(app, ui, first.as_ref()) {
+                            first = first_text(app);
+                        }
+                        character_panel(app, ui, first.as_ref(), "docker", true, false);
+                    }
+                    1 => paragraph_panel(app, ui, first.as_ref(), "docker", true, false),
+                    _ => frame_panel(app, ui, first.as_ref(), "docker", true, false),
+                }
+            }
+        });
     }
     if first.is_none() {
         ui.label(
@@ -715,6 +714,7 @@ fn fill_row(
     let names = [tr("docker.no_fill"), tr("docker.uniform_fill")];
     crate::ui::keynav::ComboBox::from_id_salt(id)
         .width(120.0)
+        .truncate()
         .selected_text(names[usize::from(uniform)].clone())
         .show_ui(ui, |ui| {
             if ui.selectable_label(!uniform, &names[0]).clicked() && uniform {
@@ -727,6 +727,9 @@ fn fill_row(
         .response
         .rich_tip(format!("{tip}\n{}", tr("docker.text_paint_desc")));
     let mut c = color.unwrap_or(Color::BLACK);
+    if ui.available_size_before_wrap().x < 32.0 {
+        ui.end_row();
+    }
     ui.add_enabled_ui(uniform, |ui| {
         if crate::ui::color_picker::color_button(ui, &mut c) {
             out = Some(Some(Fill::Solid(c)));
@@ -771,6 +774,7 @@ fn style_list(app: &mut App, ui: &mut Ui, salt: &str) -> bool {
     let mut changed = false;
     crate::ui::keynav::ComboBox::from_id_salt(format!("{salt}_text_style"))
         .width(110.0)
+        .truncate()
         .selected_text(shown)
         .show_ui(ui, |ui| {
             let mut chosen = None;
@@ -869,7 +873,7 @@ pub(crate) fn character_panel(
 ) {
     // The character at the caret, the first one chosen with the Shape
     // tool, else the text's first (#1662).
-    let span = first.and_then(|t| app.shown_span(t));
+    let span = first.and_then(|t| typography::current_span(app, t));
     let mut changed = false;
     ui.horizontal(|ui| {
         let w = ui.available_width()
@@ -888,9 +892,12 @@ pub(crate) fn character_panel(
         });
         row_check_when(app, ui, "font", show_checks);
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         changed |= style_list(app, ui, salt);
         row_check_when(app, ui, "style", show_checks);
+        if ui.available_size_before_wrap().x < 110.0 {
+            ui.end_row();
+        }
         changed |= crate::ui::toolbar::text_size_list(app, ui);
         // The axes of a variable font, beside its size (#870).
         font_axes_button(app, ui, salt);
@@ -900,7 +907,7 @@ pub(crate) fn character_panel(
         app.apply_text_style();
     }
     // Range kerning and underline.
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new("AV").strong().size(11.0))
             .rich_tip(tr("docker.tracking"));
         let mut kern = span.as_ref().map_or(0.0, |s| s.tracking_pct);
@@ -918,6 +925,9 @@ pub(crate) fn character_panel(
         let style = span
             .as_ref()
             .map_or(LineStyle::from(app.text_underline), |s| s.underline);
+        if ui.available_size_before_wrap().x < 164.0 {
+            ui.end_row();
+        }
         ui.label(egui::RichText::new("U").underline().size(14.0))
             .rich_tip(crate::ui::tips::pair(
                 "toolbar.underline",
@@ -933,7 +943,7 @@ pub(crate) fn character_panel(
             } else {
                 0.0
             };
-        let list_w = (ui.available_width() - after - ui.spacing().item_spacing.x)
+        let list_w = (ui.available_size_before_wrap().x - after - ui.spacing().item_spacing.x)
             .clamp(110.0, LINE_STYLE_LIST_W);
         if let Some(picked) = line_style_list(
             ui,
@@ -973,7 +983,7 @@ pub(crate) fn character_panel(
     // selected text is underlined.
     if let Some(sp) = span.as_ref().filter(|s| s.underline.is_on()) {
         let adjust = sp.underline_adjust.unwrap_or_default();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let (mut off, mut thick) = (adjust.offset_pct, adjust.thickness_pct);
             ui.label(tr("docker.underline_offset"))
                 .rich_tip(tr("docker.underline_offset_tip"));
@@ -1011,7 +1021,7 @@ pub(crate) fn character_panel(
             .and_then(|s| s.fill.clone())
             .unwrap_or_else(|| t.fill.clone())
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if let Some(f) = fill_row(
             ui,
             &format!("{salt}_text_fill"),
@@ -1038,7 +1048,7 @@ pub(crate) fn character_panel(
             remember_background(app, c);
         }
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if let Some(f) = fill_row(
             ui,
             &format!("{salt}_text_background"),
@@ -1496,6 +1506,7 @@ fn line_style_list(
     let mut picked = None;
     egui::ComboBox::from_id_salt(id)
         .width(width)
+        .truncate()
         .selected_text(line_style_name(current))
         .show_ui(ui, |ui| {
             for s in LineStyle::ALL {
@@ -1539,8 +1550,11 @@ fn record_style_control(_ui: &Ui, _name: &str, _rect: Rect) {}
 /// box set as the object's overprint leaves the characters following
 /// the object.
 fn character_styles(app: &mut App, ui: &mut Ui, sp: &TextSpan, first: Option<&Shape>, salt: &str) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("docker.strikethrough"));
+        if ui.available_size_before_wrap().x < LINE_STYLE_LIST_W {
+            ui.end_row();
+        }
         if let Some(picked) = line_style_list(
             ui,
             &format!("{salt}_strikethrough"),
@@ -1559,6 +1573,7 @@ fn character_styles(app: &mut App, ui: &mut Ui, sp: &TextSpan, first: Option<&Sh
                     .min_size(Vec2::new(26.0, 22.0)),
             )
             .rich_tip(crate::ui::tips::keyed("docker.all_caps"));
+        typography::name(&caps, &tr("docker.all_caps"), sp.all_caps);
         record_style_control(ui, "all_caps", caps.rect);
         if caps.clicked() {
             let on = !sp.all_caps;
@@ -1912,8 +1927,11 @@ pub(crate) fn paragraph_panel(
     show_checks: bool,
     force_expanded: bool,
 ) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
+        let current = first
+            .and_then(|t| app.paragraph_style_of(t))
+            .map_or(app.text_align, |(a, _)| a);
         for (a, pic, key) in [
             (TextAlign::None, Pic::TextNone, "docker.align_none"),
             (TextAlign::Left, Pic::TextLeft, "docker.align_left_short"),
@@ -1934,10 +1952,10 @@ pub(crate) fn paragraph_panel(
                 "docker.align_force_justify",
             ),
         ] {
-            let current = first
-                .and_then(|t| app.paragraph_style_of(t))
-                .map_or(app.text_align, |(a, _)| a);
-            if pic_button(ui, pic, &tr(key), true, current == a).clicked() {
+            let label = tr(key);
+            let response = pic_button(ui, pic, &label, true, current == a);
+            typography::name(&response, &label, current == a);
+            if response.clicked() {
                 set_align(app, a);
             }
         }
@@ -1951,7 +1969,7 @@ pub(crate) fn paragraph_panel(
         return;
     };
     // The direction the paragraph runs in (#2670).
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         use tracedraw_core::TextDirection as D;
         let tip = crate::ui::tips::pair("docker.text_direction", "docker.text_direction_desc");
         ui.label(tr("docker.text_direction")).rich_tip(&tip);
@@ -2036,7 +2054,7 @@ pub(crate) fn paragraph_panel(
         }
         resp.rich_tip(tr(key));
     };
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         line_icon(ui, ParaIcon::Leading, "docker.leading");
         let (range, suffix) = match p.leading_unit {
             LeadingUnit::Points => (0.0..=2000.0, " pt"),
@@ -2050,8 +2068,12 @@ pub(crate) fn paragraph_panel(
                 LeadingUnit::PercentPointSize => "docker.leading_point_size",
             })
         };
+        if ui.available_size_before_wrap().x < 120.0 {
+            ui.end_row();
+        }
         crate::ui::keynav::ComboBox::from_id_salt(format!("{salt}_leading_unit"))
             .width(120.0)
+            .truncate()
             .selected_text(unit_name(p.leading_unit))
             .show_ui(ui, |ui| {
                 for u in LeadingUnit::ALL {
@@ -2077,20 +2099,30 @@ pub(crate) fn paragraph_panel(
                         pc = true;
                     }
                 }
-            });
+            })
+            .response
+            .rich_tip(tr("docker.leading"));
         row_check_when(app, ui, "leading", show_checks);
     });
-    egui::Grid::new(format!("{salt}_text_paragraph"))
-        .num_columns(4)
+    let stacked = ui.available_width() < 248.0;
+    egui::Grid::new((format!("{salt}_text_paragraph"), stacked))
+        .num_columns(if stacked { 2 } else { 4 })
+        .min_col_width(18.0)
         .spacing([4.0, 4.0])
         .show(ui, |ui| {
             line_icon(ui, ParaIcon::LeftIndent, "docker.left_indent");
             pc |= length(ui, app, &mut p.left_indent);
+            if stacked {
+                ui.end_row();
+            }
             line_icon(ui, ParaIcon::SpaceBefore, "docker.space_before");
             pc |= space_field(ui, app, &mut p, true, t_size_pt(t));
             ui.end_row();
             line_icon(ui, ParaIcon::FirstLineIndent, "docker.first_line_indent");
             pc |= length(ui, app, &mut p.first_line_indent);
+            if stacked {
+                ui.end_row();
+            }
             line_icon(ui, ParaIcon::SpaceAfter, "docker.space_after");
             pc |= space_field(ui, app, &mut p, false, t_size_pt(t));
             ui.end_row();
@@ -2100,7 +2132,7 @@ pub(crate) fn paragraph_panel(
         });
     // The paragraph's tab stops at a glance, and the Tabs dialog box that
     // sets them (#2003).
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let tip = crate::ui::tips::pair("dialog.tab_stops", "docker.tabs_tip");
         ui.label(tr("dialog.tab_stops")).rich_tip(&tip);
         if ui.ibutton("menu.text.tabs").rich_tip(&tip).clicked() {
