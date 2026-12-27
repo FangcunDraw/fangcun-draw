@@ -9677,6 +9677,7 @@ docker.all_pages = "すべてのページ、または現在のページのみを
 docker.go_to_page = "ページへ移動" # mt
 docker.move_to_layer = "レイヤーへ移動" # mt
 docker.copy_to_layer = "レイヤーへコピー" # mt
+docker.batch_delete_desc = "Delete only the selected objects or layers. Undo restores the entire batch."
 docker.select_layer_objects = "レイヤーのオブジェクトを選択" # mt
 docker.layer_to_master = "マスターページへ移動 (すべてのページ)" # mt
 docker.master_to_page = "現在のページへ移動" # mt

@@ -221,6 +221,15 @@ impl BatchBar {
         }
         let locked = self.snapshot.objects.iter().filter(|o| o.locked).count();
         let hidden = self.snapshot.objects.iter().filter(|o| !o.visible).count();
+        Self::available_for(action, n, locked, hidden)
+    }
+
+    /// Shared availability check for the interactive bar. Avoid materializing
+    /// text, bounds or styles for thousands of selected shapes during paint.
+    pub(crate) fn available_for(action: BatchAction, n: usize, locked: usize, hidden: usize) -> bool {
+        if n == 0 || locked > n || hidden > n {
+            return false;
+        }
         let unlocked = n - locked;
         let visible = n - hidden;
         match action {

@@ -9677,6 +9677,7 @@ docker.all_pages = "Tampilkan semua halaman atau hanya halaman saat ini" # mt
 docker.go_to_page = "Buka halaman" # mt
 docker.move_to_layer = "Pindahkan ke lapisan" # mt
 docker.copy_to_layer = "Salin ke lapisan" # mt
+docker.batch_delete_desc = "Delete only the selected objects or layers. Undo restores the entire batch."
 docker.select_layer_objects = "Pilih objek lapisan" # mt
 docker.layer_to_master = "Pindahkan ke halaman master (semua halaman)" # mt
 docker.master_to_page = "Pindahkan ke halaman saat ini" # mt

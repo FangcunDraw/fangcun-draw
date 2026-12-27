@@ -179,6 +179,8 @@ mod help_scene_list;
 mod help_scenes;
 #[cfg(test)]
 mod help_shots;
+#[cfg(test)]
+mod batch_shot;
 mod hunspell;
 mod i18n;
 mod image_dpi;
@@ -206,8 +208,8 @@ mod join_tool;
 mod freehand_reshape;
 mod kind_nodes;
 mod knife;
-mod last_style;
 mod layer_batch;
+mod last_style;
 mod lens;
 mod live_fill_pick;
 mod live_guides;

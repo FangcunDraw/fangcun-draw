@@ -9687,6 +9687,7 @@ docker.all_pages = "ສະແດງທຸກໜ້າ, ຫຼື ສະເພາ
 docker.go_to_page = "ໄປຫາໜ້າ"
 docker.move_to_layer = "ຍ້າຍໄປຊັ້ນ"
 docker.copy_to_layer = "ສຳເນົາໄປຊັ້ນ" # mt
+docker.batch_delete_desc = "Delete only the selected objects or layers. Undo restores the entire batch."
 docker.select_layer_objects = "ເລືອກວັດຖຸຂອງຊັ້ນນີ້"
 docker.layer_to_master = "ຍ້າຍໄປໜ້າຫຼັກ (ທຸກໜ້າ)"
 docker.master_to_page = "ຍ້າຍໄປໜ້າປະຈຸບັນ"

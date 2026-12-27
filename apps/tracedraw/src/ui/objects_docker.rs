@@ -798,8 +798,10 @@ fn shape_hit(s: &Shape, needle: &str) -> bool {
 pub fn objects_docker(app: &mut App, ui: &mut Ui) {
     // The search field at the top of the panel (#4258).
     layer_search(ui);
-    batch::show(app, ui);
-    let content_h = (ui.available_height() - BAR_H - 4.0).max(40.0);
+    let batch_h = batch::height(app, ui);
+    let gaps = if batch_h > 0. { 2. } else { 1. };
+    let content_h = (ui.available_height() - BAR_H - batch_h - gaps * ui.spacing().item_spacing.y)
+        .max(1.0);
     let mut scroll = egui::ScrollArea::vertical()
         .max_height(content_h)
         .auto_shrink([false, false]);
@@ -830,6 +832,9 @@ pub fn objects_docker(app: &mut App, ui: &mut Ui) {
         crate::ui::bars::ctrl_wheel_steps(ui, out.inner_rect, egui::Id::new("objects_thumb_wheel"))
     {
         zoom_thumbs(app, steps);
+    }
+    if batch_h > 0. {
+        batch::show(app, ui);
     }
     bottom_bar(app, ui);
 }

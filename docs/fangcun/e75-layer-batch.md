@@ -8,26 +8,9 @@
 
 ## 范围与边界
 
-本 PR 只新增一个自包含的纯逻辑模块，为对象（图层）面板底部的浮动批量操作栏
-提供规则：选中数量、单个与多个选择时九个动作里哪些可用（锁定、解锁、显示、
-隐藏、成组、删除），参数与边界校验，以及生成一个原子批量计划，把所有动作作为
-一次编辑应用、一次 `App::undo()` 还原。
+复用对象面板既有的批量操作入口，将其固定在可滚动的树和底部工具栏之间。只在有明确选择时显示。面板宽度不足时按钮换行，计数区分对象、图层与仅供解锁的标记。执行后状态栏显示变更数量或失败原因。图层和对象混合选择、只读、层级越界、锁定等限制沿用原有检查。
 
-本次不改界面、不加 24 个语言包、不动共享入口（`ui/theme.rs`、`settings.rs`、
-`ui/dockers.rs`）。模块不自行变更文档：它只读文档，真正的变更通过现有批量入口
-`Engine::run_batch` 执行；所有命令在一个历史步骤里应用，任一命令失败时整体回滚，
-文档、选择与撤销历史保持原样。模块不使用 `std::fs`、`std::env`、`std::process`、
-`SystemTime::now`、`Instant`、网络或线程，wasm32 安全；Rust 版本 2021；代码与
-注释为英文，无 em dash；非测试代码不使用 `unwrap`、`expect`、`panic!`、`todo!`、
-`unimplemented!`，也不对用户或文件数据做裸索引。
-
-有关联但本 PR 不修改的既有实现：`assistant::batch`（`Plan`、`PlanStep`、`execute`、
-`BatchError`、`MAX_STEPS`、`MAX_TARGETS`、`PlanLedger` 计划号行为）、
-`assistant::guard`（`check_ids`、`source_file_read_only`、`GuardPolicy`、
-`layer_holding`）、`assistant::snapshot::SelectionSnapshot`。锁定、解锁、显示、
-隐藏、成组、删除这些命令无法用 `assistant::batch` 的 `PlanStep` 表达，因此本模块
-改用同一套底层批量机制 `Engine::run_batch`（对象面板的批量锁定、隐藏、成组、删除
-正是用它），从而保持「一次编辑、一次撤销、失败回滚」的语义。
+对象操作的可用性来自 `BatchBar::available_for`，按文档、版本、页面和选择缓存动作，不缓存对象文本。批量删除只作用于明确选择，拒绝需要扩大选区、遗漏部分图层或删除页面最后一个图层的请求。对象删除使用检查过的 `BatchPlan`，将文本重排命令和删除一起提交。已有的层级调整、分组、取消分组和锁定标记仍走原来的命令路径。操作条不直接修改文档，无新增偏好或网络请求。
 
 ## 可用性表格
 
@@ -130,32 +113,8 @@ if !bar.is_empty() && bar.available(BatchAction::Lock) {
 | `error_codes_and_display_are_stable` | 10 个错误短码唯一非空、Display 非空、实现 `Error` |
 | `action_ids_round_trip` | 动作 id 与 parse 往返、未知名称返回 None、id 唯一 |
 
-## 接入计划（后续 PR）
+## 界面与验证
 
-- 操作栏渲染：在对象面板底部浮动栏里按 `available_actions()` 逐项显示按钮，
-  `label()` 作为前导计数文案，`is_empty()` 为真时不绘制。
-- 与画布选择同步且不触发刷新回路：栏只读当前 `app.selection`，构建 `BatchBar`
-  时不做任何变更，也不主动 `request_repaint`；仅在用户点击后调用一次
-  `apply`，通过引擎的常规历史步骤驱动重绘。
-- 24 个语言包键与窄面板截图：本 PR 不加任何语言键；后续 PR 为 6 个动作标签、
-  计数文案、10 个错误文案补齐 24 种语言，并在窄面板宽度下截图核对。
-- 计划号来源：由宿主递增分配，并在每次成功应用后记录，避免重复提交。
+`cargo test -p tracedraw --lib ui_pr336_shots` 模拟 180 点窄面板的点击，检查删除两项仅增加一次撤销、清空后隐藏与撤销还原。设置 `FANGCUN_SHOTS` 可输出两档截图。另运行 `cargo test -p tracedraw --lib layer_batch` 和 `cargo test -p tracedraw --lib objects_docker` 覆盖批量规则、不可编辑状态与原有图层交互。
 
-## 本地验证结果与未验证项
-
-本地环境没有 Rust 工具链（无 `cargo`、`rustfmt`、`clippy`、`rustc`），因此未运行
-编译与测试。已完成：对照真实源码逐项核对 `Command` 的 `SetLocked`、`SetVisible`、
-`Group`、`DeleteShapes` 变体与字段名，`Engine::run_batch` 的一次撤销与回滚语义，
-`assistant::batch` 的 `MAX_STEPS`、`MAX_TARGETS` 与 `PlanLedger` 计划号行为，
-`assistant::guard` 的 `check_ids`、`source_file_read_only`、`GuardPolicy`，
-`SelectionSnapshot` 的快照与过期判定，以及 `app.assistant_plans` 字段；逐段按编译器
-视角检查了所有结构体字面量字段是否齐全、借用与迁移、测试断言，确认非测试代码没有
-`unwrap`、`expect`、`panic!`、`todo!` 与对用户数据的裸索引，没有 `std::fs`、时钟或
-网络调用，没有新增依赖，没有 em dash。未验证：真实编译、`cargo test`、`cargo
-clippy --tests`、`rustfmt` 与 wasm32 构建，均以云端 CI（工具链 1.97.0）为准。
-
-## 可回退方法
-
-删除 `apps/tracedraw/src/layer_batch.rs`、`docs/fangcun/e75-layer-batch.md`，并移除
-`apps/tracedraw/src/lib.rs` 中的 `mod layer_batch;` 一行即可。该模块自包含，没有其他
-模块引用，也没有界面或语言包改动，回退不影响其他功能。
+回退时撤销对应合并提交，保留既有对象面板功能。

@@ -2,7 +2,9 @@
 //! active layer, a master, a blend endpoint or the rest of a page.
 use super::{tr, trf, App, Command, LayerId, PageId, RichTip, ShapeId, ShapeKind, Ui};
 use crate::assistant::guard::{self, GuardPolicy, GuardReason};
-use crate::ui::btn_icons::{self, Ib};
+use crate::layer_batch::{BatchAction, BatchBar};
+use crate::theme::Tokens;
+use crate::ui::btn_icons;
 use std::{collections::HashSet, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,6 +17,7 @@ enum Op {
     Down,
     Group,
     Ungroup,
+    Delete,
 }
 
 impl Op {
@@ -28,6 +31,7 @@ impl Op {
             Self::Down => "docker.move_down",
             Self::Group => "menu.object.group_group",
             Self::Ungroup => "menu.object.group_ungroup",
+            Self::Delete => "docker.delete",
         }
     }
     fn description(self) -> &'static str {
@@ -37,6 +41,7 @@ impl Op {
             Self::Up | Self::Down => "docker.batch_order_desc",
             Self::Group => "docker.batch_group_desc",
             Self::Ungroup => "docker.batch_ungroup_desc",
+            Self::Delete => "docker.batch_delete_desc",
         }
     }
 }
@@ -93,6 +98,60 @@ pub(super) fn pick_locked(app: &mut App, ui: &Ui, id: ShapeId) -> bool {
     true
 }
 
+const OPS: [Op; 9] = [
+    Op::Lock,
+    Op::Unlock,
+    Op::Hide,
+    Op::Show,
+    Op::Up,
+    Op::Down,
+    Op::Group,
+    Op::Ungroup,
+    Op::Delete,
+];
+const PITCH: f32 = 26.;
+const HEADER: f32 = 22.;
+
+fn columns(ui: &Ui) -> usize {
+    ((ui.available_width() / PITCH).floor() as usize).clamp(1, OPS.len())
+}
+
+/// Reserve the actual number of rows before laying out the scrolling tree.
+/// Only explicit picks count, never the active layer.
+pub(super) fn height(app: &App, ui: &Ui) -> f32 {
+    if app.selection.is_empty()
+        && app.selected_layers.is_empty()
+        && Marks::load(app, ui).ids.is_empty()
+    {
+        return 0.;
+    }
+    HEADER + OPS.len().div_ceil(columns(ui)) as f32 * PITCH
+}
+
+// Cache only the permitted actions, not any selected content.
+fn actions(app: &App, ui: &Ui, id: egui::Id) -> Vec<BatchAction> {
+    let key = egui::Id::new("objects_batch_available");
+    if let Some((_, actions)) = ui
+        .data(|d| d.get_temp::<(egui::Id, Vec<BatchAction>)>(key))
+        .filter(|(old, _)| *old == id)
+    {
+        return actions;
+    }
+    let shapes = app.selected_rc();
+    let actions: Vec<_> = if shapes.len() == app.selection.len() {
+        let locked = shapes.iter().filter(|s| s.locked).count();
+        let hidden = shapes.iter().filter(|s| !s.visible).count();
+        BatchAction::ALL
+            .into_iter()
+            .filter(|&op| BatchBar::available_for(op, shapes.len(), locked, hidden))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    ui.data_mut(|d| d.insert_temp(key, (id, actions.clone())));
+    actions
+}
+
 pub(super) fn show(app: &mut App, ui: &mut Ui) {
     use Op::*;
     let mut marks = Marks::load(app, ui);
@@ -107,66 +166,96 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     } else {
         ("docker.batch_objects", app.selection.len())
     };
-    let mut clicked = None;
+    if count == 0 {
+        return;
+    }
     let id = egui::Id::new((marks.context, &app.selection, &app.selected_layers));
-    ui.push_id(id, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().button_padding.x = 2.;
-            ui.spacing_mut().item_spacing.x = 3.;
-            btn_icons::with_icons_only(true, || {
-                for op in [Lock, Unlock, Hide, Show, Up, Down, Group, Ungroup] {
-                    let enabled = count > 0
-                        && match op {
-                            Unlock => layers || !marks.ids.is_empty(),
-                            Group => !layers && marks.ids.is_empty() && count >= 2,
-                            Ungroup => !layers && marks.ids.is_empty(),
-                            _ => marks.ids.is_empty(),
-                        };
-                    let icon = if op == Hide { Show.key() } else { op.key() };
-                    let tip = crate::ui::tips::pair(op.key(), op.description());
-                    let r = ui
-                        .add_enabled(enabled, Ib::with_text(icon, ""))
-                        .rich_tip_always(tip);
-                    if op == Hide {
-                        let p = r.rect.center();
-                        let v = egui::vec2(7., -7.);
-                        ui.painter().line_segment(
-                            [p - v, p + v],
-                            (1.5, crate::ui::propbar::icon_color(r.enabled())),
-                        );
-                    }
-                    if r.clicked() {
-                        clicked = Some(op);
-                    }
+    let allowed = if layers || !marks.ids.is_empty() {
+        Vec::new()
+    } else {
+        actions(app, ui, id)
+    };
+    let cols = columns(ui);
+    let size = egui::vec2(ui.available_width(), height(app, ui));
+    let (bar, title) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let paint = ui.painter_at(bar);
+    paint.rect_filled(bar, 3., Tokens::tab_strip());
+    let label = trf(key, &[("n", &count.to_string())]);
+    paint.text(
+        bar.min + egui::vec2(5., HEADER / 2.),
+        egui::Align2::LEFT_CENTER,
+        &label,
+        crate::theme::bold(12.),
+        Tokens::text(),
+    );
+    title.rich_tip_with(|| format!("{label}\n{}", tr("docker.batch_scope")));
+    let mut clicked = None;
+    for (i, op) in OPS.into_iter().enumerate() {
+        let enabled = if layers {
+            !matches!(op, Group | Ungroup) && app.selection.is_empty()
+        } else if !marks.ids.is_empty() {
+            op == Unlock
+        } else {
+            match op {
+                Lock => allowed.contains(&BatchAction::Lock),
+                Unlock => allowed.contains(&BatchAction::Unlock),
+                Show => allowed.contains(&BatchAction::Show),
+                Hide => allowed.contains(&BatchAction::Hide),
+                Group => allowed.contains(&BatchAction::Group),
+                Delete => {
+                    allowed.contains(&BatchAction::Delete)
+                        && count <= crate::assistant::batch::MAX_TARGETS
                 }
-            });
-            if let Some(op) = clicked {
-                let result = apply(app, op, &marks.ids);
-                match result {
-                    Ok((n, locked)) => {
-                        marks = Marks::new(app);
-                        marks.ids = Arc::new(locked);
-                        marks.result = trf("docker.batch_changed", &[("n", &n.to_string())]);
-                    }
-                    Err(msg) => marks.result = msg,
-                }
-                app.status = marks.result.clone();
+                Up | Down | Ungroup => true,
             }
-            // Keep the wheel target at the top of the list on wide panels.
-            if ui.available_size_before_wrap().x < 206.0 {
-                ui.end_row();
-            } else {
-                ui.add_space(5.0);
+        };
+        let start = bar.min
+            + egui::vec2(
+                (i % cols) as f32 * PITCH,
+                HEADER + (i / cols) as f32 * PITCH,
+            );
+        let r = egui::Rect::from_min_size(start, egui::Vec2::splat(PITCH)).shrink(1.);
+        let sense = if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let response = ui.interact(r, id.with(op.key()), sense);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tr(op.key()))
+        });
+        if enabled && (response.hovered() || response.has_focus()) {
+            paint.rect_filled(r, 3., Tokens::tool_hover());
+        }
+        let icon = if op == Hide { Show.key() } else { op.key() };
+        let color = if enabled && op == Delete {
+            ui.visuals().error_fg_color
+        } else {
+            crate::ui::propbar::icon_color(enabled)
+        };
+        btn_icons::draw(&paint, r.shrink(4.), icon, color);
+        if op == Hide {
+            let p = r.center();
+            let v = egui::vec2(7., -7.);
+            paint.line_segment([p - v, p + v], (1.5, color));
+        }
+        let tip = crate::ui::tips::pair(op.key(), op.description());
+        if response.rich_tip_always(tip).clicked() && enabled {
+            clicked = Some(op);
+        }
+    }
+    if let Some(op) = clicked {
+        match apply(app, op, &marks.ids) {
+            Ok((n, locked)) => {
+                marks = Marks::new(app);
+                marks.ids = Arc::new(locked);
+                marks.result = trf("docker.batch_changed", &[("n", &n.to_string())]);
             }
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let label = trf(key, &[("n", &count.to_string())]);
-            ui.strong(&label)
-                .rich_tip_with(|| format!("{label}\n{}", tr("docker.batch_scope")));
-            if !marks.result.is_empty() {
-                ui.label(&marks.result);
-            }
-        })
-    });
+            Err(msg) => marks.result = msg,
+        }
+        app.status = marks.result.clone();
+        ui.ctx().request_repaint();
+    }
     marks.save(ui);
 }
 
@@ -194,6 +283,28 @@ fn apply(
             return Err(tr(GuardReason::ReadOnly.key()));
         }
         let commands = layer_commands(app, op)?;
+        if op == Op::Delete {
+            let targets = super::deletable_layers_from(app.doc(), &app.selected_layers);
+            if targets.len() != app.selected_layers.len() {
+                return Err(tr("docker.batch_scope"));
+            }
+            let ids: Vec<_> = targets
+                .iter()
+                .filter_map(|&id| app.doc().layer(id).ok())
+                .flat_map(|l| l.shapes.iter().map(|s| s.id))
+                .collect();
+            if !ids.is_empty() && !guard::check_ids(app, &ids, &GuardPolicy::default()).can_apply()
+            {
+                return Err(tr("docker.batch_scope"));
+            }
+            let count = targets.len();
+            let before = app.engine.revision();
+            super::delete_layers(app, targets);
+            if app.engine.revision() == before {
+                return Err(tr("docker.batch_scope"));
+            }
+            return Ok((count, HashSet::new()));
+        }
         run(app, &commands)?;
         return Ok((commands.len(), HashSet::new()));
     }
@@ -340,6 +451,28 @@ fn objects(app: &mut App, ids: &[ShapeId], op: Op) -> Result<usize, String> {
     }
     let n = changes.len();
     match op {
+        Delete => {
+            // Never widen this action to unselected dimensions or a whole
+            // callout. The regular Delete command remains available for those.
+            let plan = BatchBar::from_selection(app)
+                .plan(BatchAction::Delete, app.engine.revision())
+                .map_err(|_| tr("docker.batch_scope"))?;
+            if plan.targets() != ids
+                || app.with_whole_callouts(ids.to_vec()) != ids
+                || (app.settings.delete_dimensions_with_object
+                    && !app.dimensions_measuring(ids).is_empty())
+                || app.dimension_part_delete_commands(ids).is_some()
+            {
+                return Err(tr("docker.batch_scope"));
+            }
+            let mut commands = plan.commands().to_vec();
+            commands.extend(app.flow_around_deleted(ids));
+            run(app, &commands)?;
+            if let Some(recording) = &mut app.recording {
+                recording.extend(commands);
+            }
+            app.select(Vec::new());
+        }
         Group | Ungroup => {
             if op == Group && (n < 2 || app.group_members().len() != n) {
                 return Err(tr(op.description()));
@@ -412,6 +545,86 @@ mod tests {
         assert_eq!(changed, n);
         assert_eq!(app.engine.undo_len(), before + usize::from(n > 0));
         marks
+    }
+
+    #[test]
+    fn ui_pr336_shots() {
+        let mut app = App::headless();
+        let ids = draw(&mut app, 3);
+        app.select(ids[..2].to_vec());
+        let ctx = crate::theme::ui_context();
+        let frame = |app: &mut App, events| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(180., 370.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    assert_eq!(height(app, ui) > 0., !app.selection.is_empty());
+                    super::super::objects_docker(app, ui);
+                },
+            );
+            out.textures_delta.clear();
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let id = egui::Id::new((
+            Marks::new(&app).context,
+            &app.selection,
+            &app.selected_layers,
+        ));
+        let delete = ctx
+            .read_response(id.with(Delete.key()))
+            .expect("batch delete")
+            .rect;
+        assert!(delete.right() <= 180. && delete.top() > 260. && delete.bottom() < 370.);
+        let pos = delete.center();
+        let before = app.engine.undo_len();
+        frame(&mut app, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert_eq!(stack(&app), vec![ids[2]]);
+        assert!(app.selection.is_empty());
+        assert_eq!(app.engine.undo_len(), before + 1);
+        frame(&mut app, vec![]);
+        app.undo();
+        assert_eq!(stack(&app), ids);
+        app.select(ids[..2].to_vec());
+        if std::env::var_os("FANGCUN_SHOTS").is_some() {
+            crate::batch_shot::render("336", 320., 350., |ui| {
+                super::super::objects_docker(&mut app, ui)
+            });
+        }
+    }
+
+    #[test]
+    fn batch_delete_never_falls_back_to_the_active_or_last_layer() {
+        let mut app = App::headless();
+        let ids = draw(&mut app, 1);
+        app.select(vec![]);
+        rejected(&mut app, Delete);
+        app.selected_layers = layers(&app);
+        rejected(&mut app, Delete);
+        app.selected_layers.clear();
+        app.run(Command::SetLocked {
+            shapes: ids.clone(),
+            locked: true,
+        });
+        app.selection = ids;
+        rejected(&mut app, Delete);
     }
 
     #[test]

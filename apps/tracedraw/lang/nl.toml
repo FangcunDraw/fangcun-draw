@@ -9677,6 +9677,7 @@ docker.all_pages = "Alle pagina's tonen of alleen de huidige" # mt
 docker.go_to_page = "Naar pagina gaan" # mt
 docker.move_to_layer = "Naar laag verplaatsen" # mt
 docker.copy_to_layer = "Naar laag kopiëren" # mt
+docker.batch_delete_desc = "Delete only the selected objects or layers. Undo restores the entire batch."
 docker.select_layer_objects = "Objecten van de laag selecteren" # mt
 docker.layer_to_master = "Naar de modelpagina verplaatsen (alle pagina's)" # mt
 docker.master_to_page = "Naar de huidige pagina verplaatsen" # mt

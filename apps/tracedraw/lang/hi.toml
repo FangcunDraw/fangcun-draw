@@ -9677,6 +9677,7 @@ docker.all_pages = "सभी पेज दिखाएँ, या केवल 
 docker.go_to_page = "पेज पर जाएँ" # mt
 docker.move_to_layer = "लेयर पर ले जाएँ" # mt
 docker.copy_to_layer = "लेयर पर कॉपी करें" # mt
+docker.batch_delete_desc = "Delete only the selected objects or layers. Undo restores the entire batch."
 docker.select_layer_objects = "लेयर के ऑब्जेक्ट चुनें" # mt
 docker.layer_to_master = "मास्टर पेज पर ले जाएँ (सभी पेज)" # mt
 docker.master_to_page = "वर्तमान पेज पर ले जाएँ" # mt

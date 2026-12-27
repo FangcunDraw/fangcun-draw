@@ -8675,6 +8675,7 @@ docker.all_pages = "Show all pages, or the current page only" # review
 docker.go_to_page = "Перейти до сторінки" # mt
 docker.move_to_layer = "Перемістити на шар" # mt
 docker.copy_to_layer = "Копіювати на шар" # mt
+docker.batch_delete_desc = "Delete only the selected objects or layers. Undo restores the entire batch."
 docker.select_layer_objects = "Select the layer's objects" # review
 docker.layer_to_master = "Move to Master Page (all pages)" # review
 docker.master_to_page = "Move to the current page" # review

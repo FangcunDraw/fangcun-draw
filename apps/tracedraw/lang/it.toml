@@ -9677,6 +9677,7 @@ docker.all_pages = "Mostra tutte le pagine o solo quella corrente" # mt
 docker.go_to_page = "Vai alla pagina" # mt
 docker.move_to_layer = "Sposta nel livello" # mt
 docker.copy_to_layer = "Copia nel livello" # mt
+docker.batch_delete_desc = "Delete only the selected objects or layers. Undo restores the entire batch."
 docker.select_layer_objects = "Seleziona gli oggetti del livello" # mt
 docker.layer_to_master = "Sposta nella pagina mastro (tutte le pagine)" # mt
 docker.master_to_page = "Sposta nella pagina corrente" # mt

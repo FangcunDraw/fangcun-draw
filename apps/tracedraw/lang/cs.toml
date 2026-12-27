@@ -9677,6 +9677,7 @@ docker.all_pages = "Zobrazit všechny stránky, nebo jen aktuální" # mt
 docker.go_to_page = "Přejít na stránku" # mt
 docker.move_to_layer = "Přesunout do vrstvy" # mt
 docker.copy_to_layer = "Kopírovat do vrstvy" # mt
+docker.batch_delete_desc = "Delete only the selected objects or layers. Undo restores the entire batch."
 docker.select_layer_objects = "Vybrat objekty vrstvy" # mt
 docker.layer_to_master = "Přesunout na vzorovou stránku (všechny stránky)" # mt
 docker.master_to_page = "Přesunout na aktuální stránku" # mt

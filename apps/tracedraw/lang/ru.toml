@@ -9677,6 +9677,7 @@ docker.all_pages = "Показывать все страницы или толь
 docker.go_to_page = "Перейти к странице" # mt
 docker.move_to_layer = "Переместить на слой" # mt
 docker.copy_to_layer = "Копировать на слой" # mt
+docker.batch_delete_desc = "Delete only the selected objects or layers. Undo restores the entire batch."
 docker.select_layer_objects = "Выделить объекты слоя" # mt
 docker.layer_to_master = "Переместить на мастер-страницу (все страницы)" # mt
 docker.master_to_page = "Переместить на текущую страницу" # mt

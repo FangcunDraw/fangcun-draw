@@ -9677,6 +9677,7 @@ docker.all_pages = "Mostrar todas las páginas o solo la actual" # mt
 docker.go_to_page = "Ir a la página" # mt
 docker.move_to_layer = "Mover a la capa" # mt
 docker.copy_to_layer = "Copiar a la capa" # mt
+docker.batch_delete_desc = "Delete only the selected objects or layers. Undo restores the entire batch."
 docker.select_layer_objects = "Seleccionar los objetos de la capa" # mt
 docker.layer_to_master = "Mover a la página maestra (todas las páginas)" # mt
 docker.master_to_page = "Mover a la página actual" # mt
