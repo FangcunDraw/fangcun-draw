@@ -475,6 +475,11 @@ pub struct Settings {
     /// (#5721).
     #[serde(default = "default_page_overview_gap")]
     pub page_overview_gap: f32,
+    /// The canvas page view kept between sessions: one page, the spread
+    /// of two or the grid of boxes (View > Page View, E151 #467). One
+    /// page at first, as before.
+    #[serde(default)]
+    pub page_view: PageView,
     /// Nudge distances kept in the list beside the Nudge field, mm (#4797).
     pub nudge_presets_mm: Vec<f64>,
     pub duplicate_offset_mm: [f64; 2],
@@ -3845,6 +3850,7 @@ impl Default for Settings {
             objects_layers_only: false,
             page_overview_layout: PageOverviewLayout::Grid,
             page_overview_gap: default_page_overview_gap(),
+            page_view: PageView::Single,
             font_list_grow: [0.0, 0.0],
             font_list_show_text: false,
             micro_nudge_mm: default_micro_nudge(),
@@ -4880,6 +4886,24 @@ fn default_focus_visibility() -> u8 {
 
 #[cfg(test)]
 mod tests {
+    /// The page view is kept between sessions and an older settings
+    /// file without it reads as one page (E151 #467).
+    #[test]
+    fn page_view_round_trips_and_defaults_to_single() {
+        let mut s = super::Settings::default();
+        assert_eq!(s.page_view, super::PageView::Single);
+        s.page_view = super::PageView::Spread;
+        let text = serde_json::to_string(&s).unwrap();
+        let back: super::Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.page_view, super::PageView::Spread);
+        let old: super::Settings =
+            serde_json::from_str("{\"language\":\"zh-CN\"}").unwrap();
+        assert_eq!(old.page_view, super::PageView::Single);
+        let named: super::Settings =
+            serde_json::from_str("{\"page_view\":\"grid\"}").unwrap();
+        assert_eq!(named.page_view, super::PageView::Grid);
+    }
+
     /// The same drawing opened from the file manager and from File >
     /// Open, spelled differently, is listed once (#4408).
     #[test]
@@ -6234,6 +6258,21 @@ pub struct ResampleLast {
 
 fn default_new_miter_limit() -> f64 {
     5.0
+}
+
+/// How the canvas shows the pages of a drawing (View > Page View):
+/// one page as before, the current spread of two, or every page as a
+/// box in a grid (E151, #467). Kept between sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageView {
+    /// One page on the desktop, as before.
+    #[default]
+    Single,
+    /// The current page and its spread partner beside it.
+    Spread,
+    /// Every page as a box in a grid, the current one marked.
+    Grid,
 }
 
 /// How Page Overview lays out the pages (#5721).

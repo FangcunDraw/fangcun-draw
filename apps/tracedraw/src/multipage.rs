@@ -184,6 +184,91 @@ pub fn page_at(placed: &[(PageId, Rect)], p: tracedraw_core::geometry::Point) ->
         .map(|(id, _)| *id)
 }
 
+/// The pages of the Spread page view, indices in page order (E151
+/// #467): the first page alone, the others in pairs beside each other,
+/// (2, 3), (4, 5) ... counted from one, so the even page (the first
+/// being right) is the left one of its pair. A pair's last page alone
+/// when the drawing ends on an odd page; an index past the pages pairs
+/// nothing.
+pub fn spread_pair(index: usize, n: usize) -> Vec<usize> {
+    if index >= n {
+        return Vec::new();
+    }
+    if index == 0 {
+        return vec![0];
+    }
+    let left = if index % 2 == 1 { index } else { index - 1 };
+    let mut pair = vec![left];
+    if left + 1 < n {
+        pair.push(left + 1);
+    }
+    pair
+}
+
+/// The most columns the Grid page view makes of a canvas `width` mm
+/// wide and pages `page_w` mm wide (E151 #467): as many pages as fit
+/// across with a little room between, one at the least, so a narrow
+/// window or an unreadable measure still shows the pages under each
+/// other.
+pub fn grid_columns(width: f64, page_w: f64) -> usize {
+    if !(width.is_finite() && page_w.is_finite()) || width <= 0.0 || page_w <= 0.0 {
+        return 1;
+    }
+    // A page takes its width and a tenth of it in room between.
+    (width / (page_w * 1.1)).floor().max(1.0) as usize
+}
+
+/// The pages' places in the Grid page view (E151 #467), in the current
+/// page's coordinates (mm, Y up): `columns` pages left to right then
+/// down, `gap` mm apart, tops lined up in each row, every page at the
+/// top left of its cell; the page `active` sits at the origin, so the
+/// grid keeps it where it is. An unknown `active` keeps the grid where
+/// the first page is.
+pub fn grid_layout(
+    pages: &[(PageId, Size)],
+    active: PageId,
+    gap: f64,
+    columns: usize,
+) -> Vec<(PageId, Rect)> {
+    let gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
+    let cols = columns.max(1);
+    let n = pages.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let rows = n.div_ceil(cols);
+    let mut col_w = vec![0.0f64; cols];
+    let mut row_h = vec![0.0f64; rows];
+    for (i, (_, size)) in pages.iter().enumerate() {
+        let (r, c) = (i / cols, i % cols);
+        if let Some(w) = col_w.get_mut(c) {
+            *w = w.max(size.width.max(0.0));
+        }
+        if let Some(h) = row_h.get_mut(r) {
+            *h = h.max(size.height.max(0.0));
+        }
+    }
+    let mut placed: Vec<(PageId, Rect)> = Vec::with_capacity(n);
+    for (i, (id, size)) in pages.iter().enumerate() {
+        let (r, c) = (i / cols, i % cols);
+        let x0: f64 = col_w.iter().take(c).sum::<f64>() + c as f64 * gap;
+        let top: f64 = -(row_h.iter().take(r).sum::<f64>() + r as f64 * gap);
+        let w = size.width.max(0.0);
+        let h = size.height.max(0.0);
+        placed.push((*id, Rect::new(x0, top - h, x0 + w, top)));
+    }
+    let (dx, dy) = placed
+        .iter()
+        .find(|(id, _)| *id == active)
+        .or(placed.first())
+        .map(|(_, r)| (r.x0, r.y0))
+        .unwrap_or((0.0, 0.0));
+    placed
+        .into_iter()
+        .map(|(id, r)| (id, Rect::new(r.x0 - dx, r.y0 - dy, r.x1 - dx, r.y1 - dy)))
+        .collect()
+}
+
 /// Everything the grid covers, for Zoom to Fit in this view.
 pub fn bounds(placed: &[(PageId, Rect)]) -> Option<Rect> {
     let mut it = placed.iter().map(|(_, r)| *r);
@@ -239,6 +324,12 @@ impl App {
         if self.multipage {
             return self.multipage_layout();
         }
+        // The Spread page view (E151 #467): the current page and its
+        // spread partner beside it, whether the drawing shows facing
+        // pages or not.
+        if self.settings.page_view == crate::settings::PageView::Spread {
+            return self.spread_view_pages();
+        }
         let doc = self.doc();
         if doc.facing().is_some() {
             let spread = doc.spread_at(self.page_index());
@@ -289,6 +380,94 @@ impl App {
                 .filter(|(id, _)| ids.contains(id) || *id == page)
                 .collect::<Vec<_>>(),
         )
+    }
+
+    /// View > Page View (E151 #467): one page, the spread of two or
+    /// the grid of boxes on the canvas. The view fits what the page
+    /// view shows. False when nothing changed.
+    pub fn set_page_view(&mut self, view: crate::settings::PageView) -> bool {
+        if self.settings.page_view == view {
+            return false;
+        }
+        self.settings.page_view = view;
+        self.fit_pending = true;
+        true
+    }
+
+    /// The pages of the Spread page view and where (E151 #467), in the
+    /// current page's coordinates: the pages [`spread_pair`] pairs the
+    /// current one into, laid out side by side ([`layout`], one row,
+    /// tops lined up), `gap` mm between. The current page alone when it
+    /// is the only page.
+    pub fn spread_view_pages(&self) -> Vec<(PageId, Rect)> {
+        let doc = self.doc();
+        let kept: Vec<(PageId, Size)> = spread_pair(self.page_index(), doc.pages.len())
+            .into_iter()
+            .filter_map(|i| doc.pages.get(i).map(|p| (p.id, p.size)))
+            .collect();
+        layout(&kept, self.page, doc.metadata.page_spacing())
+    }
+
+    /// The pages of the Grid page view and where (E151 #467), in the
+    /// current page's coordinates: every page a box ([`grid_layout`])
+    /// as wide as [`grid_columns`] makes of the canvas, the current
+    /// page at the origin. The current page drawn as always; the boxes
+    /// of the others drawn on the desktop, a click on one making that
+    /// page current.
+    pub fn grid_boxes(&self) -> Vec<(PageId, Rect)> {
+        let doc = self.doc();
+        let pages: Vec<(PageId, Size)> = doc.pages.iter().map(|p| (p.id, p.size)).collect();
+        let cols = grid_columns(self.grid_view_width(), self.page_size().width);
+        grid_layout(&pages, self.page, doc.metadata.page_spacing(), cols)
+    }
+
+    /// How wide the canvas shows, in the page's millimetres: nothing
+    /// when the window is not measured yet or the zoom is not usable.
+    fn grid_view_width(&self) -> f64 {
+        if self.view.zoom > 0.0 && self.view.zoom.is_finite() {
+            self.canvas_rect.width() as f64 / self.view.zoom as f64
+        } else {
+            0.0
+        }
+    }
+
+    /// In the Grid page view, a press on another page's box makes it
+    /// current before the tool sees the press, and the page stays where
+    /// its box was on screen, as a page of the Multipage View does
+    /// (#4527). True when the page changed.
+    pub fn grid_view_press(&mut self, s: Pos2) -> bool {
+        if self.multipage
+            || self.settings.page_view != crate::settings::PageView::Grid
+            || self.drawing_under_way()
+        {
+            return false;
+        }
+        let p = self.view.to_page(s);
+        let boxes = self.grid_boxes();
+        let Some(id) = page_at(&boxes, p) else {
+            return false;
+        };
+        if id == self.page {
+            return false;
+        }
+        let Some(index) = self.doc().pages.iter().position(|pg| pg.id == id) else {
+            return false;
+        };
+        let restricted = self.prepare_range_page_change(index);
+        if let Some((_, r)) = boxes.into_iter().find(|(pid, _)| *pid == id) {
+            self.view.origin = self.view.to_screen(tracedraw_core::geometry::Point::new(r.x0, r.y0));
+        }
+        let before = self.page;
+        self.page = id;
+        self.swap_page_pictures(before, id);
+        self.selection.clear();
+        self.focus.clear();
+        self.raster.borrow_mut().drop_focus_stash();
+        self.keep_picked_master_layer(index);
+        if restricted {
+            self.sync_layer_ranges(None);
+        }
+        true
     }
 
     /// Layout > Facing Pages and Document Options > Layout: show the
@@ -1014,11 +1193,19 @@ impl App {
         out
     }
 
-    /// What Zoom to Fit and a new view fit: the page, or every page in the
-    /// Multipage View.
+    /// What Zoom to Fit and a new view fit: the page, every page in the
+    /// Multipage View, the spread of the Spread page view, or every box
+    /// of the Grid page view.
     pub fn fit_rect(&self) -> Rect {
         if self.shows_other_pages() {
             if let Some(b) = bounds(&self.shown_pages()) {
+                return b;
+            }
+        }
+        // The Grid page view (E151 #467): its boxes, the current page
+        // at their origin.
+        if self.settings.page_view == crate::settings::PageView::Grid {
+            if let Some(b) = bounds(&self.grid_boxes()) {
                 return b;
             }
         }
@@ -1290,6 +1477,79 @@ pub fn paint_over_current_page(
     }
 }
 
+/// The marks of the Spread and Grid page views (E151 #467): in Spread,
+/// the current page marked with the accent colour over its border, its
+/// partner's plain one beside; in Grid, the pages other than the
+/// current one white boxes on the desktop, their border and their
+/// number below, the current page's box marked with the accent colour.
+/// A click on a grid box makes that page current.
+pub fn draw_grid_view(app: &App, painter: &Painter) {
+    if app.multipage {
+        return;
+    }
+    match app.settings.page_view {
+        crate::settings::PageView::Grid => draw_grid_boxes(app, painter),
+        // The current page's box marked, as the grid marks it.
+        crate::settings::PageView::Spread if app.shown_pages().len() > 1 => {
+            let paper = app.view.rect_to_screen(app.page_rect());
+            painter.rect_stroke(
+                paper,
+                0.0,
+                egui::Stroke::new(2.0, crate::theme::Tokens::ACCENT),
+                egui::StrokeKind::Outside,
+            );
+        }
+        _ => {}
+    }
+}
+
+fn draw_grid_boxes(app: &App, painter: &Painter) {
+    let boxes = app.grid_boxes();
+    if boxes.len() < 2 {
+        return;
+    }
+    let doc = app.doc();
+    let view = &app.view;
+    for (id, r) in boxes {
+        let Some(index) = doc.pages.iter().position(|p| p.id == id) else {
+            continue;
+        };
+        let paper = view.rect_to_screen(r);
+        if id != app.page {
+            painter.rect_filled(paper, 0.0, crate::theme::Tokens::PAGE);
+            painter.rect_stroke(
+                paper,
+                0.0,
+                egui::Stroke::new(1.0, crate::theme::Tokens::page_border()),
+                egui::StrokeKind::Inside,
+            );
+        } else {
+            // The current page: the accent colour marks it, over its
+            // own border (E151 #467).
+            painter.rect_stroke(
+                paper,
+                0.0,
+                egui::Stroke::new(2.0, crate::theme::Tokens::ACCENT),
+                egui::StrokeKind::Outside,
+            );
+        }
+        if let Some(label) = page_label(doc, index) {
+            let color = if id == app.page {
+                crate::theme::Tokens::text()
+            } else {
+                crate::theme::Tokens::text_dim()
+            };
+            painter.text(
+                paper.left_bottom() + egui::vec2(0.0, 6.0),
+                egui::Align2::LEFT_TOP,
+                label,
+                egui::FontId::proportional(12.0),
+                color,
+            );
+        }
+    }
+}
+
 /// The name shown under page `index`: its number and name; with facing
 /// pages, under the first page of a spread, the numbers and names of
 /// both its pages ("2-3: Page 2 / Page 3"), and none under the second
@@ -1510,6 +1770,113 @@ mod tests {
         (0..n)
             .map(|i| (PageId(i as u64 + 1), Size::new(100.0, 50.0)))
             .collect()
+    }
+
+    /// The Spread page view pairs the pages from one (E151 #467): the
+    /// first alone, then (2, 3), (4, 5) ..., an odd last page alone.
+    #[test]
+    fn the_spread_pairs_the_first_page_alone_then_two_by_two() {
+        assert_eq!(spread_pair(0, 1), vec![0]);
+        assert_eq!(spread_pair(0, 5), vec![0]);
+        assert_eq!(spread_pair(1, 5), vec![1, 2]);
+        assert_eq!(spread_pair(2, 5), vec![1, 2]);
+        assert_eq!(spread_pair(3, 5), vec![3, 4]);
+        assert_eq!(spread_pair(4, 5), vec![3, 4]);
+        // The drawing ends on an odd page: its last page alone.
+        assert_eq!(spread_pair(3, 4), vec![3]);
+        // An index past the pages pairs nothing.
+        assert_eq!(spread_pair(5, 5), Vec::<usize>::new());
+    }
+
+    /// The Spread page view shows the pair beside the current page
+    /// (E151 #467), the current one at the origin, and one page alone
+    /// while it is the only one.
+    #[test]
+    fn the_spread_page_view_shows_the_pair_beside_the_current_page() {
+        let mut app = App::headless();
+        for _ in 0..5 {
+            app.add_page();
+        }
+        app.set_page_view(crate::settings::PageView::Spread);
+        // Page 1 alone: nothing beside it.
+        assert_eq!(app.shown_pages().len(), 1);
+        assert!(!app.shows_other_pages());
+        app.goto_page(1);
+        let shown = app.shown_pages();
+        assert_eq!(shown.len(), 2);
+        assert!(app.shows_other_pages());
+        // The current page (2) at the origin, its partner (3) beside it.
+        assert_eq!(shown.iter().find(|(id, _)| *id == app.page).map(|(_, r)| *r).unwrap(), app.page_rect());
+        let other = shown.iter().find(|(id, _)| *id != app.page).unwrap();
+        assert_eq!(other.0, app.doc().pages[2].id);
+        // Going to the other page of the spread keeps both shown.
+        app.goto_page(2);
+        assert_eq!(app.page, app.doc().pages[2].id);
+        assert_eq!(app.shown_pages().len(), 2);
+    }
+
+    /// The Grid page view lays the pages out in the columns asked for,
+    /// the current one at the origin (E151 #467).
+    #[test]
+    fn the_grid_lays_the_pages_out_in_its_columns() {
+        let ps = pages(6);
+        let placed = grid_layout(&ps, PageId(3), 30.0, 2);
+        // Two columns, 30 mm apart, the next row below.
+        assert_eq!(placed[2].1, Rect::new(0.0, 0.0, 100.0, 50.0));
+        assert_eq!(placed[0].1, Rect::new(0.0, 80.0, 100.0, 130.0));
+        assert_eq!(placed[1].1, Rect::new(130.0, 80.0, 230.0, 130.0));
+        assert_eq!(placed[5].1, Rect::new(130.0, -80.0, 230.0, -30.0));
+        // More columns than pages: one row.
+        let placed = grid_layout(&pages(3), PageId(1), 30.0, 4);
+        assert_eq!(placed[2].1, Rect::new(260.0, 0.0, 360.0, 50.0));
+        // One column at the least: the pages under each other.
+        let placed = grid_layout(&pages(3), PageId(1), 30.0, 0);
+        assert_eq!(placed[1].1, Rect::new(0.0, -80.0, 100.0, -30.0));
+    }
+
+    /// The Grid page view's columns follow the canvas width (E151
+    /// #467): as many pages as fit with a little room between, one at
+    /// the least and a few at the most, and anything unreadable one.
+    #[test]
+    fn the_grid_takes_as_many_columns_as_fit_the_canvas() {
+        assert_eq!(grid_columns(0.0, 100.0), 1);
+        assert_eq!(grid_columns(-5.0, 100.0), 1);
+        assert_eq!(grid_columns(100.0, 0.0), 1);
+        assert_eq!(grid_columns(f64::NAN, 100.0), 1);
+        assert_eq!(grid_columns(100.0, f64::INFINITY), 1);
+        assert_eq!(grid_columns(110.0, 100.0), 1);
+        assert_eq!(grid_columns(220.0, 100.0), 2);
+        assert_eq!(grid_columns(329.9, 100.0), 2);
+        assert_eq!(grid_columns(330.0, 100.0), 3);
+    }
+
+    /// In the Grid page view a press on another page's box makes that
+    /// page current, where its box was (E151 #467).
+    #[test]
+    fn a_press_on_a_grid_box_makes_that_page_current() {
+        use tracedraw_core::geometry::Point;
+        let mut app = App::headless();
+        for _ in 0..3 {
+            app.add_page();
+        }
+        app.canvas_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        app.set_page_view(crate::settings::PageView::Grid);
+        let boxes = app.grid_boxes();
+        assert_eq!(boxes.len(), 3);
+        // The current page's box: a press keeps it.
+        let (id, r) = boxes[0];
+        assert_eq!(id, app.page);
+        let at = app.view.to_screen(Point::new((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0));
+        assert!(!app.grid_view_press(at));
+        assert_eq!(app.page, id);
+        // Another page's box: the page becomes current.
+        let (_, r) = boxes[2];
+        let at = app.view.to_screen(Point::new((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0));
+        assert!(app.grid_view_press(at));
+        assert_eq!(app.page, app.doc().pages[2].id);
+        // The view keeps the page where its box was.
+        let boxes = app.grid_boxes();
+        assert_eq!(boxes[2].0, app.page);
     }
 
     #[test]

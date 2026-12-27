@@ -397,6 +397,9 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
         .map(|t| (app.selection.to_vec(), t));
     LIVE_PREVIEW_SHOWN.with(|c| c.set(false));
     draw_page(app, painter, rect, live);
+    // The Grid page view: the boxes of the other pages on the desktop
+    // and the accent mark on the current one (E151 #467).
+    crate::multipage::draw_grid_view(app, painter);
     crate::pixel_edit_app::draw(app, painter);
     let doc: &Document = app.doc();
     draw_text_frames(app, painter, preview);
