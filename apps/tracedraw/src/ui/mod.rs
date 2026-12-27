@@ -9,6 +9,7 @@ pub mod hover_open;
 pub mod ai_bar;
 pub mod ai_docker;
 pub mod ai_generate_docker;
+mod panel_header;
 pub mod ai_reference_order_ui;
 pub mod ai_ui;
 pub mod align_docker;

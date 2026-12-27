@@ -5,8 +5,8 @@
 //! actions (collapse, pin, close). This module holds the data model for such a
 //! header as pure logic only: no interface, no language packs, no file system,
 //! no clock, no network and no threads, so it compiles for wasm32 and can be
-//! tested without a running app. It does not touch the theme or any panel; the
-//! caller builds a [`PanelHeaderSpec`] and reads it back.
+//! tested without a running app. The title row in ui/panel_header.rs renders
+//! a [`PanelHeaderSpec`] using the current colours and language.
 //!
 //! What it offers:
 //! - [`HeaderAction`]: `Collapse`, `Pin`, `Close`, each with a stable snake_case
@@ -31,9 +31,6 @@
 //!
 //! The module never echoes unbounded input: a title or icon key is validated
 //! before it is stored, and the errors carry fixed English messages.
-
-// The panel reads the accessors and tests cover the bulk builders.
-#![allow(dead_code)]
 
 /// The most characters a panel title keeps. A title longer than this is refused
 /// with [`HeaderError::TitleTooLong`] instead of being cut, so the caller knows

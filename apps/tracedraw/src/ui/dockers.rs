@@ -1559,15 +1559,18 @@ fn docker_title(app: &mut App, ui: &mut Ui, tab: DockerTab, place: DockerPlace) 
         "docker.title_desc"
     };
     let resp = resp.rich_tip(format!("{}\n{}", tab_name(tab), tr(desc)));
-    ui.painter()
-        .rect_filled(bar, 0.0, crate::theme::Tokens::tab_strip());
-    ui.painter().text(
-        egui::pos2(bar.left() + 7.0, bar.center().y),
-        egui::Align2::LEFT_CENTER,
-        tab_name(tab),
-        egui::FontId::proportional(12.0),
-        Tokens::text(),
-    );
+    let shared = super::panel_header::docker(app, ui, bar, tab, place);
+    if !shared {
+        ui.painter()
+            .rect_filled(bar, 0.0, crate::theme::Tokens::tab_strip());
+        ui.painter().text(
+            egui::pos2(bar.left() + 7.0, bar.center().y),
+            egui::Align2::LEFT_CENTER,
+            tab_name(tab),
+            egui::FontId::proportional(12.0),
+            Tokens::text(),
+        );
+    }
     // A panel in a window of its own moves with that window, by the
     // system's title bar; dragging docks only within the main window.
     if resp.drag_started_by(egui::PointerButton::Primary)
@@ -1604,6 +1607,9 @@ fn docker_title(app: &mut App, ui: &mut Ui, tab: DockerTab, place: DockerPlace) 
             docker_context_menu(app, ui, tab);
         })
     });
+    if shared {
+        return;
+    }
     let grey = crate::theme::Tokens::text_dim();
     // Close, at the right end.
     let close = egui::Rect::from_center_size(

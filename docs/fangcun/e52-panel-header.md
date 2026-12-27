@@ -1,11 +1,18 @@
 # E52 面板标题规格（Issue #269）
 
-- 日期：2026-12-27
-- 基线：`origin/main` `ef251aa`
-- 分支：`feat/e52-panel-header`
-- 实现：`apps/tracedraw/src/panel_header.rs`（纯逻辑，不依赖界面、语言包、网络、时钟、线程或文件系统，wasm32 安全）
-- 规格来源：Issue #269「面板标题规格」与任务书
-- 状态：草稿（仅数据模型，不含界面；未改动 `ui/theme.rs` 或任何面板）
+## 界面接入
+
+`ui/panel_header.rs` 与 `panel_header.rs` 负责绘制和数据校验。AI 生图、助手共用
+`ui/dockers.rs` 的拖拽、停靠和右键菜单，标题栏中的徽标分别统计生成结果和当前选区。
+固定按钮复用原菜单的面板锁定状态。打开其他面板时，锁定的面板留在原位。悬浮面板
+保留关闭操作，折叠和固定仅适用于停靠状态。
+
+连接管理嵌在助手面板中，徽标显示已就绪的通道数和总数。单击标题或展开图标均可
+切换原有折叠状态。该行只显示展开或折叠操作，避免误关整个助手。
+
+三个入口的高度都取自 `dockers::TITLE_H`。先预留可用操作按钮的热区，然后放置计数
+和图标，最后按实际字体测量标题并用省略号截断。鼠标提示和按钮的无障碍名称都使用
+当前语言。标题过长时仍能悬停查看全文。
 
 ## 范围与边界
 
@@ -15,7 +22,6 @@
 
 - 纯逻辑：不使用 `std::fs`、`std::env`、`std::process`、`SystemTime`、`Instant`、网络或线程。
 - 非测试代码不使用 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，也不对用户或文件数据做裸索引。
-- 文件头 `#![allow(dead_code)]`，因为接入前尚无界面调用。
 - 版次 2021；代码与注释为英文；全文不含破折号（em dash）。
 
 ## 布局
@@ -156,26 +162,17 @@ let spec = PanelHeaderSpec::new("Layers")?
 | `error_display_and_trait_object` | `Display` 文案正确；可作为 `std::error::Error` |
 | `extreme_input_never_panics` | 极大/极小宽度；字符上限标题；截断不 panic |
 
-## 接入计划
+## 验证与回退
 
-本 PR 只落地纯逻辑草稿，后续界面接入按以下步骤，且不在此 PR 改动主题或面板：
-
-1. 各停靠面板在构建时生成 `PanelHeaderSpec`，标题取自现有面板名，徽标取自列表计数。
-2. 面板绘制时用实测字符宽调用 `truncate(width_px, char_width_px)`，按 `truncated` 决定是否加提示。
-3. 三枚动作映射到现有的折叠、固定、关闭命令；不可用动作按 `is_available()` 置灰并保留 ` (unavailable)` 文案。
-4. 读屏名直接取 `header_a11y_name()` 与各动作 `a11y_name()`。
-5. 若某面板不支持固定，用 `ActionState::unavailable(HeaderAction::Pin)` 传入。
-
-## CI 说明
-
-- 仅新增一个纯逻辑模块与一行 `mod panel_header;`，不新增依赖，不影响 wasm32 构建。
-- 本地与 CI 用固定工具链 1.97.0；`cargo clippy --workspace` 在库 crate 上 `-D warnings` 需保持零告警。
-- 建议命令：
+`ui_pr370_shots` 在 180、340 逻辑像素宽度下绘制两个停靠标题，检查操作按钮的
+AccessKit 名称和点击范围，模拟固定、取消固定、折叠、关闭。连接管理沿用“未展开
+不显示凭据”的已有测试。100% 和 150% 离线渲染与运行结果见 PR，原生窗口拖拽
+仍需实机检查。
 
 ```sh
 cargo test -p tracedraw --lib panel_header
+cargo test -p tracedraw --lib ui::connections
+cargo test -p tracedraw --lib ui::dockers
 ```
 
-## 回退
-
-撤销本 PR 的合并提交即可。无需迁移配置、清除数据或修改服务。
+回退本 PR 可恢复原标题栏，面板锁定与折叠沿用既有存储。
