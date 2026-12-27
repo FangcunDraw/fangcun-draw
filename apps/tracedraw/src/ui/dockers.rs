@@ -1689,7 +1689,7 @@ fn docker_title(app: &mut App, ui: &mut Ui, tab: DockerTab, place: DockerPlace) 
 }
 
 /// The page of the docker `tab`: its own layout under the title bar.
-fn docker_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
+fn draw_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
     // Keep the history position and controls above the scrolling list.
     if tab == DockerTab::Undo {
         undo_docker(app, ui);
@@ -1718,6 +1718,93 @@ fn docker_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
         crate::ui::docker_form::begin_page(ui);
         docker_page_body(app, ui, tab);
         crate::ui::docker_form::end_page(ui);
+    });
+}
+
+/// View state belongs to a single tab across docked and floating hosts.
+#[derive(Clone, Copy, Default)]
+struct PageHealth {
+    failed: bool,
+    generation: u64,
+}
+
+impl PageHealth {
+    fn draw(&mut self, draw: impl FnOnce()) {
+        if !self.failed && std::panic::catch_unwind(std::panic::AssertUnwindSafe(draw)).is_err() {
+            self.failed = true;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.failed = false;
+        self.generation = self.generation.wrapping_add(1);
+    }
+}
+
+#[test]
+fn broken_page_is_quarantined_until_reset() {
+    let mut broken = PageHealth::default();
+    let mut neighbor = PageHealth::default();
+    let mut calls = 0;
+    broken.draw(|| panic!("injected drawing fault"));
+    broken.draw(|| calls += 100);
+    neighbor.draw(|| calls += 1);
+    assert_eq!(calls, 1);
+    assert!(broken.failed && !neighbor.failed);
+    broken.reset();
+    broken.draw(|| calls += 1);
+    assert_eq!(calls, 2);
+    assert_eq!(broken.generation, 1);
+    assert_eq!(neighbor.generation, 0);
+}
+
+#[test]
+fn quarantined_panel_fits_the_narrow_column() {
+    let ctx = crate::theme::ui_context();
+    let mut app = App::headless();
+    let tab = DockerTab::Properties;
+    let id = egui::Id::new(("docker_health", tab.key()));
+    ctx.data_mut(|data| data.insert_temp(id, PageHealth { failed: true, generation: 0 }));
+    let _ = ctx.run_ui(Default::default(), |ui| {
+        ui.set_max_width(180.);
+        docker_page(&mut app, ui, tab);
+        assert!(ui.min_rect().width() <= 181.);
+        assert!(ui.min_rect().height() > 20.);
+    });
+}
+
+fn docker_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
+    let id = egui::Id::new(("docker_health", tab.key()));
+    let mut health = ui.data(|data| data.get_temp::<PageHealth>(id)).unwrap_or_default();
+    if !health.failed {
+        let generation = health.generation;
+        health.draw(|| {
+            if generation == 0 {
+                draw_page(app, ui, tab);
+            } else {
+                ui.push_id((tab.key(), generation), |ui| draw_page(app, ui, tab));
+            }
+        });
+        if health.failed {
+            crate::ui::docker_form::end_page(ui);
+            ui.data_mut(|data| data.insert_temp(id, health));
+            ui.ctx().request_repaint();
+        }
+        return;
+    }
+    // Keep the failure summary local and never display panic payloads.
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.add(egui::Label::new(egui::RichText::new(tr("docker.page_failed"))
+            .color(Tokens::error())).wrap());
+        let label = tr("docker.page_reset");
+        if ui.add(egui::Button::new(format!("↻ {label}")).wrap()).on_hover_text(label).clicked() {
+            health.reset();
+            app.settings.panel_widths.remove(tab.key());
+            ui.data_mut(|data| {
+                data.insert_temp(id, health);
+            });
+            ui.ctx().request_repaint();
+        }
     });
 }
 
