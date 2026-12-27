@@ -6472,6 +6472,18 @@ mod history_popup_tests {
     }
 }
 
+fn history_step_symbol(label: Option<&str>) -> &'static str {
+    match label {
+        None => "○",
+        Some("Insert Page" | "Delete Page" | "Move Page" | "Resize Page") => "▤",
+        Some("Create Object" | "New Layer" | "New Master Layer") => "+",
+        Some("Delete" | "Delete Layer") => "−",
+        Some("Transform" | "Align" | "Distribute") => "↔",
+        Some("Fill" | "Outline" | "Layer Color") => "◆",
+        Some(_) => "•",
+    }
+}
+
 fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
     use egui::Key;
     let (undo, redo) = app.engine.history_labels();
@@ -6575,16 +6587,19 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
             .clone()
             .zip(std::iter::once(None).chain(labels).skip(rows.start))
         {
+            let symbol = history_step_symbol(label);
             let label = label
                 .map(crate::i18n::history_label)
                 .unwrap_or_else(|| tr("history.first"));
-            let mut text = egui::RichText::new(format!("{step}   {label}"));
+            let mut text = egui::RichText::new(format!("{step}   {symbol}   {label}"));
             if step > current {
                 text = text.color(Tokens::text_dim());
+            } else if step == current {
+                text = text.strong();
             }
             let row = ui.add(
                 egui::Button::selectable(step == current, text)
-                    .min_size(egui::vec2(ui.available_width(), height))
+                    .min_size(egui::vec2((ui.available_width() - 10.0).max(0.0), height))
                     .sense(egui::Sense::CLICK)
                     .truncate(),
             );
@@ -6608,12 +6623,30 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
             } else {
                 "history.forward"
             };
+            let x = row.rect.right() + 5.0;
+            let ink = if step <= current {
+                Tokens::text()
+            } else {
+                Tokens::border()
+            };
+            let from = if step == 0 { row.rect.center().y } else { row.rect.top() };
+            let to = if step == total {
+                row.rect.center().y
+            } else {
+                row.rect.bottom() + ui.spacing().item_spacing.y
+            };
+            ui.painter().vline(x, from..=to, egui::Stroke::new(1.0, ink));
+            ui.painter().circle_filled(
+                egui::pos2(x, row.rect.center().y),
+                if step == current { 3.0 } else { 1.5 },
+                ink,
+            );
             if row
                 .rich_tip_with(|| {
                     if step == 0 && current == 0 {
                         label
                     } else {
-                        format!("{label}\n{}", tr(desc))
+                        format!("{step} · {label}\n{}", tr(desc))
                     }
                 })
                 .clicked()
@@ -6640,6 +6673,12 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn timeline_symbols_distinguish_document_operations() {
+        use super::history_step_symbol;
+        assert_ne!(history_step_symbol(Some("Fill")), history_step_symbol(Some("Transform")));
+        assert_ne!(history_step_symbol(None), history_step_symbol(Some("Create Object")));
+    }
     use super::*;
 
     fn add_history_shape(app: &mut App, x: f64) -> tracedraw_core::ShapeId {
