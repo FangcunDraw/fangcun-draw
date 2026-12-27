@@ -37,7 +37,8 @@ pub(super) fn name(response: &Response, label: &str, on: bool) {
     response.ctx.data_mut(|d| {
         d.insert_temp(
             egui::Id::new(("text-control", label)),
-            (response.id, response.rect, on),
+            // A read_response after run_ui can still find the previous pass.
+            (response.id, response.rect, on, response.enabled()),
         )
     });
 }
@@ -349,7 +350,7 @@ mod tests {
                 out.platform_output.accesskit_update.unwrap()
             };
             let control = |label: &str| {
-                ctx.data(|d| d.get_temp::<(Id, Rect, bool)>(Id::new(("text-control", label))))
+                ctx.data(|d| d.get_temp::<(Id, Rect, bool, bool)>(Id::new(("text-control", label))))
                     .unwrap()
             };
             frame(&mut app, vec![]);
@@ -369,26 +370,30 @@ mod tests {
                 );
                 assert!(ctx.content_rect().contains_rect(control(label).1));
             }
+            assert!(control(&title).3, "preset enabled for selected text");
             let pos = control(&title).1.center();
             let caption = format!("{} 9 pt", tr(NAMES[2]));
             if width == 180. {
                 assert!(control(&caption).1.top() > pos.y);
             }
+            let click = |app: &mut App, pos| {
+                for pressed in [true, false] {
+                    frame(
+                        app,
+                        vec![
+                            Event::PointerMoved(pos),
+                            Event::PointerButton {
+                                pos,
+                                pressed,
+                                button: egui::PointerButton::Primary,
+                                modifiers: Modifiers::NONE,
+                            },
+                        ],
+                    );
+                }
+            };
             let before = app.engine.undo_len();
-            for pressed in [true, false] {
-                frame(
-                    &mut app,
-                    vec![
-                        Event::PointerMoved(pos),
-                        Event::PointerButton {
-                            pos,
-                            pressed,
-                            button: egui::PointerButton::Primary,
-                            modifiers: Modifiers::NONE,
-                        },
-                    ],
-                );
-            }
+            click(&mut app, pos);
             frame(&mut app, vec![]);
             assert!(control(&title).2);
             assert_eq!(app.engine.undo_len(), before + 1);
@@ -399,7 +404,7 @@ mod tests {
                 TYPE_PRESETS[0]
             );
             assert!(applied.italic);
-            let (button, _, _) = control(&caption);
+            let (button, ..) = control(&caption);
             ctx.memory_mut(|m| m.request_focus(button));
             for pressed in [true, false] {
                 frame(
@@ -421,8 +426,14 @@ mod tests {
                 TYPE_PRESETS[2]
             );
             app.select(vec![]);
+            assert!(first_text(&app).is_none());
             frame(&mut app, vec![]);
-            assert!(!ctx.read_response(control(&title).0).unwrap().enabled());
+            assert!(!control(&title).3, "preset disabled without selected text");
+            let before = app.engine.undo_len();
+            click(&mut app, control(&title).1.center());
+            assert!(!control(&title).3);
+            assert_eq!(app.engine.undo_len(), before);
+            assert_eq!(span(&app, id), applied);
         }
     }
 
