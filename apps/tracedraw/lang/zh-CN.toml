@@ -9678,6 +9678,7 @@ docker.go_to_page = "转到页面" # mt
 docker.move_to_layer = "移动到图层" # mt
 docker.copy_to_layer = "复制到图层" # mt
 docker.batch_delete_desc = "只删除所选对象或图层，撤销一次可全部恢复。"
+docker.batch_delete_unlisted = "请先显示所有选中行再删除。可清除筛选或展开列表。"
 docker.select_layer_objects = "选择图层中的对象" # mt
 docker.layer_to_master = "移动到主页面（所有页面）" # mt
 docker.master_to_page = "移动到当前页面" # mt

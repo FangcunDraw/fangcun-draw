@@ -810,7 +810,7 @@ pub fn objects_docker(app: &mut App, ui: &mut Ui) {
     }
     let out = scroll.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        objects(app, ui);
+        objects(app, ui)
     });
     ui.ctx().data_mut(|d| {
         d.insert_temp(
@@ -834,7 +834,7 @@ pub fn objects_docker(app: &mut App, ui: &mut Ui) {
         zoom_thumbs(app, steps);
     }
     if batch_h > 0. {
-        batch::show(app, ui);
+        batch::show(app, ui, out.inner);
     }
     bottom_bar(app, ui);
 }
@@ -950,8 +950,8 @@ pub(crate) fn note_new_layers(app: &mut App) {
 }
 
 /// The tree: the pages and their layers (all of them, or the current
-/// one), then the Master Page.
-pub fn objects(app: &mut App, ui: &mut Ui) {
+/// one), then the Master Page. Return the selection this tree lists in full.
+pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
     note_new_layers(app);
     let scroll_to = scroll_target(app, ui);
     if scroll_to.is_some() {
@@ -969,7 +969,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
     {
         let doc = app.doc();
         if doc.page(app.page).is_err() {
-            return;
+            return None;
         }
         let index = doc.pages.iter().position(|p| p.id == app.page).unwrap_or(0);
         let active = app.active_layer();
@@ -1173,7 +1173,9 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
         ui.ctx().request_repaint();
     }
     app.object_thumbs = thumbs;
+    let listed = batch::listed_selection(app, &mut act);
     apply(app, ui, act);
+    listed
 }
 
 /// The page or Master Page node: an arrow, the page icon and the title in
@@ -7286,7 +7288,7 @@ pub(crate) mod tests {
                     .vertical_scroll_offset(offset)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        objects(app, ui);
+                        let _ = objects(app, ui);
                     });
                 height = out.content_size.y;
             });

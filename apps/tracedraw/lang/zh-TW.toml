@@ -9678,6 +9678,7 @@ docker.go_to_page = "前往頁面" # mt
 docker.move_to_layer = "移動到圖層" # mt
 docker.copy_to_layer = "複製到圖層" # mt
 docker.batch_delete_desc = "只刪除所選物件或圖層，復原一次可全部還原。"
+docker.batch_delete_unlisted = "請先顯示所有選取列再刪除。可清除篩選或展開清單。"
 docker.select_layer_objects = "選取圖層中的物件" # mt
 docker.layer_to_master = "移動到主頁面（所有頁面）" # mt
 docker.master_to_page = "移動到目前頁面" # mt

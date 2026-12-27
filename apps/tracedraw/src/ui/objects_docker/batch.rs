@@ -152,7 +152,35 @@ fn actions(app: &App, ui: &Ui, id: egui::Id) -> Vec<BatchAction> {
     actions
 }
 
-pub(super) fn show(app: &mut App, ui: &mut Ui) {
+fn selection_id(app: &App) -> egui::Id {
+    let context = (app.engine.instance(), app.page, app.engine.revision());
+    egui::Id::new((context, &app.selection, &app.selected_layers))
+}
+
+/// The full row order includes scrolled-off rows but excludes filtered and
+/// collapsed rows. Reuse the tree's selection set after drawing, so large
+/// picks need neither a second object set nor a search per selected object.
+pub(super) fn listed_selection(app: &App, tree: &mut super::Actions) -> Option<egui::Id> {
+    if !app.selected_layers.is_empty() {
+        let mut missing: HashSet<_> = app.selected_layers.iter().copied().collect();
+        for id in &tree.layer_order {
+            missing.remove(id);
+            if missing.is_empty() {
+                return Some(selection_id(app));
+            }
+        }
+    } else if !tree.selected.is_empty() {
+        for id in &tree.row_order {
+            tree.selected.remove(id);
+            if tree.selected.is_empty() {
+                return Some(selection_id(app));
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn show(app: &mut App, ui: &mut Ui, listed: Option<egui::Id>) {
     use Op::*;
     let mut marks = Marks::load(app, ui);
     if !marks.ids.is_empty() && (!app.selection.is_empty() || !app.selected_layers.is_empty()) {
@@ -169,7 +197,8 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     if count == 0 {
         return;
     }
-    let id = egui::Id::new((marks.context, &app.selection, &app.selected_layers));
+    // A row action may have changed the selection after the tree was drawn.
+    let id = selection_id(app);
     let allowed = if layers || !marks.ids.is_empty() {
         Vec::new()
     } else {
@@ -191,7 +220,10 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     title.rich_tip_with(|| format!("{label}\n{}", tr("docker.batch_scope")));
     let mut clicked = None;
     for (i, op) in OPS.into_iter().enumerate() {
-        let enabled = if layers {
+        let unlisted = op == Delete && marks.ids.is_empty() && listed != Some(id);
+        let enabled = if unlisted {
+            false
+        } else if layers {
             !matches!(op, Group | Ungroup) && app.selection.is_empty()
         } else if !marks.ids.is_empty() {
             op == Unlock
@@ -239,7 +271,12 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
             let v = egui::vec2(7., -7.);
             paint.line_segment([p - v, p + v], (1.5, color));
         }
-        let tip = crate::ui::tips::pair(op.key(), op.description());
+        let description = if unlisted {
+            "docker.batch_delete_unlisted"
+        } else {
+            op.description()
+        };
+        let tip = crate::ui::tips::pair(op.key(), description);
         if response.rich_tip_always(tip).clicked() && enabled {
             clicked = Some(op);
         }
@@ -611,6 +648,86 @@ mod tests {
     }
 
     #[test]
+    fn batch_delete_requires_every_picked_row_in_the_current_tree() {
+        let mut app = App::headless();
+        let ids = draw(&mut app, 2);
+        app.run(Command::SetShapeName {
+            shape: ids[0],
+            name: Some("Sample badge".into()),
+        });
+        app.select(ids.clone());
+        let ctx = crate::theme::ui_context();
+        let frame = |app: &mut App, query: &str, events| {
+            let id = selection_id(app).with(Delete.key());
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(240., 430.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.data_mut(|d| {
+                        d.insert_temp(egui::Id::new(super::super::LAYER_FILTER), query.to_owned())
+                    });
+                    super::super::objects_docker(app, ui);
+                },
+            );
+            out.textures_delta.clear();
+            ctx.read_response(id).expect("batch delete")
+        };
+        let steps = app.engine.undo_len();
+        assert!(frame(&mut app, "", vec![]).sense.senses_click());
+        for query in ["badge", "nothing matches this"] {
+            let delete = frame(&mut app, query, vec![]);
+            assert!(!delete.sense.senses_click());
+            let pos = delete.rect.center();
+            for pressed in [true, false] {
+                frame(
+                    &mut app,
+                    query,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            assert_eq!(stack(&app), ids);
+            assert_eq!(app.selection, ids);
+            assert_eq!(app.engine.undo_len(), steps);
+        }
+        let layer = layers(&app)[0];
+        app.objects_collapsed.insert(layer);
+        assert!(!frame(&mut app, "", vec![]).sense.senses_click());
+        app.objects_collapsed.remove(&layer);
+        assert!(frame(&mut app, "", vec![]).sense.senses_click());
+        app.select(vec![ids[0]]);
+        assert!(frame(&mut app, "badge", vec![]).sense.senses_click());
+
+        app.select(Vec::new());
+        for name in ["Sign background", "Sign lettering"] {
+            app.run(Command::AddLayer {
+                page: app.page,
+                name: name.into(),
+            });
+        }
+        app.selected_layers = layers(&app)[1..].to_vec();
+        let picked = app.selected_layers.clone();
+        assert!(frame(&mut app, "", vec![]).sense.senses_click());
+        assert!(!frame(&mut app, "background", vec![]).sense.senses_click());
+        app.objects_closed_pages.insert(app.page);
+        assert!(!frame(&mut app, "", vec![]).sense.senses_click());
+        assert_eq!(app.selected_layers, picked);
+    }
+
+    #[test]
     fn batch_delete_never_falls_back_to_the_active_or_last_layer() {
         let mut app = App::headless();
         let ids = draw(&mut app, 1);
@@ -840,7 +957,7 @@ mod tests {
             }
             assert!(app.selection.is_empty());
             crate::ui::tips::start_recording();
-            show(&mut app, ui);
+            show(&mut app, ui, None);
             let tips = crate::ui::tips::recorded();
             for op in [Lock, Unlock, Hide, Show, Up, Down, Group, Ungroup] {
                 assert!(tips.contains(&crate::ui::tips::pair(op.key(), op.description())));
