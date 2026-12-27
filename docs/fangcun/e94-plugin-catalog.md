@@ -1,30 +1,18 @@
 # E94 离线插件目录卡片网格（Issue #311）
 
-- 日期：2026-12-27
-- 基线：`origin/main` `ef251aa`
-- 分支：`feat/e94-plugin-catalog`
-- 实现：`apps/tracedraw/src/plugin_catalog.rs`（纯逻辑，不依赖界面、网络、时钟、线程或文件系统）
-- 规格来源：Issue #311「离线插件目录卡片网格」与任务书
+## 使用方式
 
-## 范围与边界
+从「工具」进入「插件」中的插件管理器，切换到「离线目录」。这里列出四个内置示例，卡片显示图标、名称、版本、分类、简介、所需权限和安装状态。可按绘图、图层或画布筛选，并同时搜索名称、版本、本地化分类、简介或权限。没有匹配项时会提示更换条件。
 
-为插件目录的卡片网格提供离线、有界的纯逻辑数据模型：每张卡片有图标键、
-短描述、分类标签和安装按钮状态；顶部有一个分类筛选，与搜索文本组合
-（AND）；提供无结果空状态标志、窄屏单列阈值，以及按分类统计的计数。
+目录沿用 `apps/tracedraw/src/plugins/catalog.json` 的实际分类、翻译和排列顺序。可用宽度不足 480 个界面点时排成单列，达到阈值后排成双列。结果区域可以独立滚动。「已安装」页保留原有宽度和管理入口。
 
-模块只做校验、筛选、排序、计数、按钮状态和布局判定，**不做界面渲染**、
-**不联网**、**不读写文件**、**不读时钟、不起线程**，因此可在
-`wasm32-unknown-unknown` 上编译运行。真正的安装不在本模块发生：用户点击
-安装按钮后，由宿主走既有的插件安装流程（`assistant::plugin_install`），
-本模块只报告按钮状态。插件标识用
-`assistant::plugin_manifest::valid_name` 校验，保证卡片与已安装插件的命名
-规则一致。
+浏览目录不会联网、执行脚本或写入偏好。点击「安装」后，管理器再次确认没有同名插件，随后将内置源码和预期名称传给 `App::install_plugin_source`。现有安装流程负责在空白文档中检查插件，成功后保存并更新状态。已安装的同名插件即使停用，也不能从卡片覆盖。可在「已安装」页管理它。
 
-本次不改 `ui/` 面板，不新增 24 个语言包键，也不产出截图：卡片网格界面、
-语言键与截图放到后续 PR。只允许改动三个文件：本模块、`lib.rs` 增加一行
-`mod plugin_catalog;`、本说明文档。
+安装来源只包括新建插件模板和 `docs/behavior/plugins.md` 中的三个已知示例。目录仅提供展示信息。名称及版本匹配内置示例才能安装，未知条目不提供安装动作，损坏或重复的元数据会提示跳过。示例与清单式插件包分开处理，内置示例不提供自动更新。
 
-## 接口
+## 模型接口
+
+以下为 `apps/tracedraw/src/plugin_catalog.rs` 的通用清单模型。内置示例使用其布局、安装状态和输入上限。清单插件的标识、通用分类及排序规则独立于上面的脚本示例。
 
 | 项 | 说明 |
 |---|---|
@@ -35,7 +23,7 @@
 | `MAX_TAG_CHARS` | 单个标签字符上限，`24` |
 | `MAX_ICON_CHARS` | 图标键字符上限，`32` |
 | `MAX_QUERY_CHARS` | 搜索词字符上限，`64` |
-| `SINGLE_COLUMN_BELOW_PX` | 低于该宽度（像素）用单列，`480` |
+| `SINGLE_COLUMN_BELOW_PX` | 低于该宽度（界面点）用单列，`480` |
 | `CatalogCategory` | 分类：`Layout`、`Export`、`Qr`、`Text`、`Imaging`、`Utilities`；`ALL`、`id()`、`parse(&str)`、`label()`、`i18n_key()`、`order()` |
 | `InstallState` | 安装状态：`NotInstalled`、`Installed`、`UpdateAvailable`；`ALL`、`code()`、`parse(&str)` |
 | `InstallButton` | 按钮：`Installable`、`Installed`、`Update`；`from_state()`、`code()`、`label()`、`i18n_key()` |
@@ -174,52 +162,9 @@ let layout = PluginCatalog::layout(360);
 | `error_codes_are_unique_and_display` | 10 个短码唯一非空、`Display` 正确、实现 `std::error::Error` |
 | `extreme_input_does_not_panic` | 超长/超量/控制输入只返回错误不 panic，布局极值确定 |
 
-## 接入方式
+## 界面验证与回退
 
-`apps/tracedraw/src/lib.rs` 在模块列表中按字母顺序新增一行：
-
-```rust
-mod plugin_catalog;
-```
-
-后续 PR 的卡片网格界面按以下方式使用本模块：
-
-- 用 `PluginCatalog::build` 装载离线目录数据（来自内置清单，有界
-  `MAX_ENTRIES`），用 `search_and_filter` 结合顶部分类筛选与搜索框得到
-  `CatalogView`。
-- `CatalogView::is_empty` 为真时显示空状态文案。
-- 用 `button_state(id)` 决定每张卡片安装/已安装/更新按钮，点击安装时调用
-  既有 `assistant::plugin_install` 流程。
-- 用 `PluginCatalog::layout(width)` 在窄宽度切换单列。
-- `counts_by_category()` 用于分类标签上的计数。
-- 文案通过 i18n 表（`docs/i18n.md`），本模块已给出 `i18n_key()`（分类与按钮），
-  24 个语言键在后续 PR 补齐并附截图；本 PR 不新增语言包键、不出截图、不改
-  `ui/` 面板。
-
-## 本地验证结果与未验证项
-
-本地环境没有 Rust 工具链（无 `cargo`、`rustfmt`、`clippy`、`rustc`），因此：
-
-- 已完成：对照 `apps/tracedraw/src/assistant/plugin_manifest.rs` 复核
-  `valid_name` 与 `MAX_NAME_LEN`（首字符小写字母、其后小写字母/数字/`-`/`_`、
-  1 到 64 字节）；逐段按编译器视角检查所有权、借用（如 `build` 用块作用域
-  结束对 `entries` 的借用后再移动）、类型与测试断言；确认非测试代码没有
-  `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，没有对用户/文件数据
-  的裸索引，没有 `std::fs`、`std::env`、`std::process`、`SystemTime::now`、
-  `Instant`、网络或线程调用，没有新增依赖，没有 em dash，未改动 `ui/` 与其他
-  模块。
-- 未验证：真实编译与 `cargo test` 运行、`cargo clippy --tests` 告警、
-  `rustfmt`、wasm32 构建；以云端 CI 为准运行以下命令确认：
-
-```sh
-cargo test -p tracedraw --lib plugin_catalog
-cargo clippy --workspace --tests
-cargo build -p tracedraw
-```
-
-## 可回退方法
-
-删除 `apps/tracedraw/src/plugin_catalog.rs`、`docs/fangcun/e94-plugin-catalog.md`，
-并移除 `apps/tracedraw/src/lib.rs` 中的 `mod plugin_catalog;` 一行即可。该模块
-自包含，没有其他模块引用，也没有界面或语言包改动，回退不影响插件清单、安装、
-审计或其他功能。
+- `plugins::catalog::tests` 覆盖搜索、分类、多语言、元数据异常、悬浮提示、已安装状态和空结果。来源测试逐条对照模板或文档中的示例及版本，无需执行插件。
+- `ui_pr355_shots` 用离线样例检查 180、260、340 和 620 个界面点下的列数与边界，模拟点击安装及已安装按钮，检查发出的请求。测试在宿主保存之前结束，不写入真实插件。
+- 用 `cargo test -p tracedraw --lib -- plugin_catalog::tests plugins::catalog::tests` 运行对应测试。设置 `FANGCUN_SHOTS` 为输出目录后运行 `ui_pr355_shots` 可生成 100% 和 150% 两档界面图。模拟点击不能替代真实安装和重启后的持久化验收。
+- 回退此次目录接入提交即可恢复旧目录。不会删除插件管理器中已经安装的插件。

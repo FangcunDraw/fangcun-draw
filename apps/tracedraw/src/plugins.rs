@@ -422,9 +422,11 @@ pub fn manager(app: &mut App, ctx: &egui::Context, close: &mut bool) {
     let mut remove: Option<String> = None;
     let mut install = false;
     let mut new = false;
+    let mut example = None;
     crate::ui::dialogs::window(ctx, tr("dialog.plugins")).show(ctx, |ui| {
-        ui.set_width((ctx.content_rect().width() - 72.0).clamp(242.0, 440.0));
-        if catalog::show(ui) {
+        let (browsing, requested) = catalog::show(ui, &app.settings.plugins);
+        example = requested;
+        if browsing {
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
@@ -524,6 +526,11 @@ pub fn manager(app: &mut App, ctx: &egui::Context, close: &mut bool) {
             });
         });
     });
+    if let Some(example) = example {
+        if example.button(&app.settings.plugins) == crate::plugin_catalog::InstallButton::Installable {
+            app.install_plugin_source(example.source, None, Some(example.name));
+        }
+    }
     if let Some((name, on)) = toggle {
         app.set_plugin_enabled(&name, on);
     }

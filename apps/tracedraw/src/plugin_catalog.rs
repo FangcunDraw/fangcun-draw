@@ -12,15 +12,15 @@
 //! The catalog data is offline and bounded: it never reaches the network
 //! and never grows past [`MAX_ENTRIES`]. Installing a plugin is not done
 //! here; when the user presses an install button the host runs the
-//! existing plugin install flow (`assistant::plugin_install`), and this
+//! existing plugin install flow (`App::install_plugin_source`), and this
 //! module only reports the button state ([`InstallButton`]).
 //!
 //! Plugin identifiers are validated with
 //! [`crate::assistant::plugin_manifest::valid_name`] so that a catalog
 //! card and an installed plugin always agree on what a name may be.
 
-// Wired to the card grid UI in a later PR (this PR adds the pure logic and
-// its tests only), so the public surface is not used by the crate yet.
+// The built-in examples use layout and installation state. The generic
+// manifest catalog also supports versioned packages and their categories.
 #![allow(dead_code)]
 
 use std::fmt;
