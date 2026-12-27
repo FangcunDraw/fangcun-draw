@@ -319,16 +319,6 @@ fn model_row(app: &mut App, ui: &mut Ui, svg: bool) {
         };
         let current = prefs.model();
         let list = app.ai_image_model_choices();
-        if ui
-            .add_enabled(
-                !app.ai_image.busy(),
-                crate::ui::btn_icons::Ib::new("ai.refresh_models"),
-            )
-            .rich_tip(tr("ai.refresh_models"))
-            .clicked()
-        {
-            app.ai_image_fetch_models();
-        }
         // From the right: the ? button, then the list in the room left.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.small_button("?").rich_tip(model_note(&current));
@@ -365,12 +355,21 @@ fn model_row(app: &mut App, ui: &mut Ui, svg: bool) {
                 });
         });
     });
+    if !svg && !app.settings.ai.mock && app.ai_image_prefs().is_some() {
+        if ui
+            .add_enabled(!app.ai_image.busy(), egui::Button::new("↻"))
+            .rich_tip(tr("ai.refresh_models"))
+            .clicked()
+        {
+            app.ai_image_fetch_models();
+        }
+    }
     if !svg && app.ai_image.models_fallback {
-        ui.label(
+        ui.add(egui::Label::new(
             RichText::new(tr("aigen.models_fallback"))
                 .color(Tokens::text_dim())
                 .size(11.0),
-        );
+        ).wrap());
     }
 }
 
@@ -525,11 +524,11 @@ fn provider_row(app: &mut App, ui: &mut Ui) {
             .rich_tip(tr("aigen.provider_switch_tip"));
     });
     if !app.ai.key.trim().is_empty() || !app.settings.ai.key.trim().is_empty() {
-        ui.label(
+        ui.add(egui::Label::new(
             RichText::new(tr("aigen.provider_switch_tip"))
                 .color(Tokens::text_dim())
                 .size(11.0),
-        );
+        ).wrap());
     }
 }
 
