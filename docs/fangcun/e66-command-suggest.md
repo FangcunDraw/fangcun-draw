@@ -8,15 +8,9 @@
 
 ## 范围与边界
 
-本模块只提供助手输入框建议浮层背后的纯逻辑：光标处的触发识别（`/`、`@`
-与普通关键字）、建议的过滤与排序（分为命令 / 对象 / 图层三组）、以及一套
-带输入法（IME）组词守卫的键盘选择状态机。模块不渲染界面，不内置 24 个语言
-包键，不改动任何既有面板；候选条目一律由宿主提供，模块不自行编造目录条目。
-
-本次为 Draft，只新增逻辑模块与本文档，并仅在 `mod.rs` 注册一行；不改
-`docs/features.md`、`DesignTasks-v1.1.csv`，也没有截图与语言包键（这些留到
-后续 PR）。模块不使用 `std::fs`、`std::env`、`std::process`、`SystemTime::now`、
-`Instant`、网络或线程。
+助手指令框已接入本地建议浮层。规则模块负责识别光标处的触发词、过滤与排序、键盘选择与输入法守卫。
+界面位于 `ui/assistant_docker/suggestions.rs`，使用应用里的快捷指令、当前页对象和图层名称，不调用网络服务。
+接受建议只填充文本，不主动提交、选择对象、执行命令或改动文档。
 
 ## 触发规则
 
@@ -165,7 +159,7 @@
 pub mod command_suggest;
 ```
 
-宿主流程建议：
+输入框中的处理顺序：
 
 1. 每次输入框文本或光标变化时，若非 IME 组词，调用
    `detect_trigger(&text, cursor)`；
@@ -178,32 +172,15 @@ pub mod command_suggest;
 6. 确认某条后，用 `Suggestion.replacement` 替换 `SuggestQuery.range` 覆盖的
    文本。
 
-后续 PR 再做浮层定位与渲染、无障碍名称（读屏标签）、24 个语言包键与截图，
-本 PR 只交付上述纯逻辑。
+按 `/` 搜索内置和已保存的快捷指令，按 `@` 搜索当前页对象和图层。普通关键词也会搜索对象和图层，首词还匹配指令。每次查询至多扫描 1024 个快捷指令、1024 个图层和 1024 个顶层对象，最多展示 8 条。对象或图层引用只作为文字插入。上下键切换，Enter 或单击填入；Esc 收起并保持焦点，Shift+Enter 仍换行。输入法组词和候选确认帧不处理建议快捷键。下方高度不足时浮层改到上方，限制在窗口内，长列表可滚动。
 
-## 本地验证结果与未验证项
+## 验证与回退
 
-本地环境没有 Rust 工具链（无 `cargo`、`rustfmt`、`clippy`、`rustc`），因此：
-
-- 已完成：对照真实源码（`mod.rs` 模块列表风格、`command_search.rs` 的宿主
-  提供候选与排序写法、`variables.rs` 的错误 `Display` / `Error` 写法）逐项复核
-  签名与风格；逐段按编译器视角检查了所有权、借用、类型、`Option` 传播与测试
-  断言；确认非测试代码无 `unwrap`、`expect`、`panic!`、`todo!`、
-  `unimplemented!`，无对外部数据的裸索引，无 `std::fs`、时钟、网络或线程，
-  未新增依赖，无 em dash，未改动其他模块。
-- 未验证：真实编译与 `cargo test` 结果、`cargo clippy` 告警、`rustfmt` 格式、
-  wasm32 构建；需云端 CI 运行以下命令确认（CI 为权威，本地不跑 cargo）：
+`ui_pr333_shots` 使用 180 界面点窄窗口验证浮层位置、键盘选择与确认、Esc 和焦点保留。`references_include_page_objects_and_layers_and_never_submit_during_ime` 验证真实文档候选和组词回车。设置 `FANGCUN_SHOTS` 时可生成普通和 150% 截图。
 
 ```sh
 cargo test -p tracedraw --lib assistant::command_suggest
-cargo clippy --workspace --tests
-cargo build -p tracedraw
+cargo test -p tracedraw --lib ui::assistant_docker
 ```
 
-## 可回退方法
-
-删除 `apps/tracedraw/src/assistant/command_suggest.rs`、
-`docs/fangcun/e66-command-suggest.md`，并移除
-`apps/tracedraw/src/assistant/mod.rs` 中的 `pub mod command_suggest;` 一行即可。
-模块自包含，没有其他模块引用，也没有界面或语言包改动，回退不影响命令搜索、
-快速预设或其他功能。
+撤销本 PR 的合并提交即可回退。未新增持久化字段或对外请求。
