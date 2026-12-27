@@ -5698,6 +5698,14 @@ pub(crate) fn page_size_page(app: &mut App, ui: &mut Ui) {
                 "options.show_page_shadow",
                 "options.show_page_shadow_tip",
             ));
+        ui.checkbox(
+            &mut app.settings.transparent_page_preview,
+            tr("options.transparent_page_preview"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.transparent_page_preview",
+            "options.transparent_page_preview_tip",
+        ));
         page_look_editor(ui, &mut app.settings.page_look);
         ui.add_space(6.0);
         if ui
