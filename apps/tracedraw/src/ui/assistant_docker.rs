@@ -9,6 +9,7 @@
 //! exactly as it was.
 
 use crate::app::{App, DockerTab};
+use crate::assistant::sections::{self, Badge, BadgeState, BadgeTone, SectionId};
 use crate::i18n::tr;
 use crate::theme::Tokens;
 use crate::ui::tips::RichTip;
@@ -33,30 +34,129 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         );
         return;
     }
+    // The badges read the live state once, so every section shows the
+    // same numbers and the badges can never disagree with each other.
+    let badges = badge_state(app);
     ui.add_space(4.0);
     hero_card(app, ui);
     ui.add_space(10.0);
     crate::assistant::reminder::show(app, ui);
     panel_card(app, ui);
     ui.add_space(10.0);
-    instruction_section(app, ui);
+    section(
+        app,
+        ui,
+        SectionId::Instruction,
+        &badges,
+        true,
+        |app, ui| instruction_section(app, ui),
+    );
     ui.add_space(10.0);
-    card(ui, |ui| preset_section(app, ui));
+    section(
+        app,
+        ui,
+        SectionId::Presets,
+        &badges,
+        true,
+        |app, ui| preset_section(app, ui),
+    );
     ui.add_space(10.0);
-    selection_card(app, ui);
+    section(
+        app,
+        ui,
+        SectionId::Selection,
+        &badges,
+        true,
+        |app, ui| selection_card(app, ui),
+    );
     ui.add_space(10.0);
-    guard_section(app, ui);
+    section(app, ui, SectionId::Guard, &badges, true, |app, ui| {
+        guard_section(app, ui)
+    });
     ui.add_space(10.0);
-    move_form(app, ui);
+    section(app, ui, SectionId::Move, &badges, true, |app, ui| {
+        move_form(app, ui)
+    });
     ui.add_space(10.0);
-    sequence_section(app, ui);
-    preview_section(app, ui);
+    section(
+        app,
+        ui,
+        SectionId::Sequence,
+        &badges,
+        app.assistant_sequence.is_some(),
+        |app, ui| sequence_section(app, ui),
+    );
+    section(app, ui, SectionId::Preview, &badges, true, |app, ui| {
+        preview_section(app, ui)
+    });
     ui.add_space(10.0);
-    history::show(app, ui);
+    section(app, ui, SectionId::History, &badges, true, |app, ui| {
+        history::show(app, ui);
+    });
     ui.add_space(10.0);
-    proof_section(app, ui);
+    section(app, ui, SectionId::Proof, &badges, true, |app, ui| {
+        proof_section(app, ui)
+    });
     ui.add_space(10.0);
-    connections_card(app, ui);
+    section_in(
+        app,
+        ui,
+        SectionId::Connections,
+        &badges,
+        true,
+        false,
+        |app, ui| connections_card(app, ui),
+    );
+}
+
+/// The state every badge of the panel is computed from.
+///
+/// Every number is read from the live application state: the selection,
+/// the edit check, the pending preview, the saved presets, the recent
+/// actions and the connection manager. Nothing is remembered here.
+fn badge_state(app: &App) -> BadgeState {
+    use crate::assistant::guard::{check_app, GuardPolicy};
+    use crate::connections::Channel;
+
+    let report = check_app(app, &GuardPolicy::default());
+    let (preview_ready, preview_count, preview_stale) = match app.assistant_sequence.as_ref() {
+        Some(preview) => (
+            preview.is_valid(app),
+            preview.snapshot.len(),
+            !preview.is_valid(app),
+        ),
+        None => match app.assistant_preview.as_ref() {
+            Some(preview) => (
+                preview.is_valid(app),
+                preview.len(),
+                !preview.is_valid(app),
+            ),
+            None => (false, 0, false),
+        },
+    };
+    let mut connections_ready = 0usize;
+    let connections_total = Channel::ALL.len();
+    for channel in Channel::ALL {
+        let conn = app.settings.connections.channel(channel);
+        if crate::connections::key_ref_supported(&conn.key_ref) && conn.validate().is_ok() {
+            connections_ready += 1;
+        }
+    }
+    BadgeState {
+        selected: app.selection.len(),
+        blocked: report.blocked_count(),
+        ready: report.can_apply(),
+        preview_count,
+        preview_ready,
+        preview_stale,
+        needs_clarification: app.assistant_panel.clarification.is_some(),
+        presets: crate::assistant::presets::BUILTINS.len() + app.settings.assistant_presets.len(),
+        history: crate::assistant::history::recent(app).count(),
+        can_save_proof: app.drawing_shown() && !app.doc().pages.is_empty(),
+        connections_ready,
+        connections_total,
+        connections_busy: app.assistant_capabilities.busy(),
+    }
 }
 
 // ---- Fangcun Assistant look: rounded cards, chips, badges and banners ----
@@ -82,20 +182,231 @@ fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-/// A section heading: a short accent bar and the title in bold.
-fn section_header(ui: &mut Ui, title: &str) {
+/// The body of a section: the block itself, drawn inside the section's
+/// card, below the heading.
+///
+/// A section is one card: the heading and the block share it, so a
+/// folded section keeps the panel's card look.
+fn body<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.set_width(ui.available_width());
+    add(ui)
+}
+
+/// The ink a badge uses: the accent when all is well, the warning
+/// colour when something needs attention and the dim text colour when
+/// the badge has nothing to report.
+fn badge_ink(ui: &Ui, tone: BadgeTone) -> egui::Color32 {
+    match tone {
+        BadgeTone::Good => Tokens::ACCENT,
+        BadgeTone::Warn => ui.visuals().warn_fg_color,
+        BadgeTone::Idle => Tokens::text_dim(),
+    }
+}
+
+/// The width the badge's frame adds around its text: the dot, the
+/// spacing between it and the text and the frame's own margins.
+const BADGE_CHROME: f32 = 9.0 + 5.0 + 7.0 * 2.0;
+
+/// The width of the heading's fixed parts: the accent bar, the chevron
+/// and the spacing between them.
+const HEADER_CHROME: f32 = 4.0 + 14.0 + 7.0 * 3.0;
+
+/// The badge of a section: a coloured dot and the short value.
+///
+/// The text is measured first and cut short when the panel is narrow,
+/// so the badge never pushes the section's controls out of the panel.
+fn badge_chip(ui: &mut Ui, badge: &Badge, room: f32) {
+    let ink = badge_ink(ui, badge.tone);
+    let font = egui::FontId::proportional(11.5);
+    let measured = ui
+        .painter()
+        .layout_no_wrap(badge.text.clone(), font.clone(), ink)
+        .size()
+        .x;
+    let room = (room - BADGE_CHROME).max(12.0);
+    let shown = if measured > room {
+        shorten(&badge.text, room, &font, ui)
+    } else {
+        badge.text.clone()
+    };
+    let description = badge.description.clone();
+    let tone_name = tr(badge.tone.key());
+    egui::Frame::new()
+        .fill(with_alpha(ink, 24))
+        .stroke(egui::Stroke::new(1.0, with_alpha(ink, 90)))
+        .corner_radius(9.0)
+        .inner_margin(egui::Margin::symmetric(7, 2))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            dot(ui, ink);
+            ui.add(
+                egui::Label::new(egui::RichText::new(shown).color(ink).size(11.5).strong())
+                    .truncate(),
+            );
+        })
+        .response
+        .on_hover_text(format!("{tone_name}: {description}"));
+}
+
+/// The text of a badge or a title, cut short to fit the room it has.
+///
+/// The cut keeps an ellipsis, so the reader knows the text continues.
+fn shorten(text: &str, room: f32, font: &egui::FontId, ui: &Ui) -> String {
+    let mark = "\u{2026}";
+    let mark_width = ui
+        .painter()
+        .layout_no_wrap(mark.to_string(), font.clone(), Tokens::text())
+        .size()
+        .x;
+    if mark_width > room {
+        return String::new();
+    }
+    let mut cut = text.chars().collect::<Vec<_>>();
+    while !cut.is_empty() {
+        cut.pop();
+        let candidate: String = cut.iter().collect::<String>() + mark;
+        let width = ui
+            .painter()
+            .layout_no_wrap(candidate.clone(), font.clone(), Tokens::text())
+            .size()
+            .x;
+        if width <= room {
+            return candidate;
+        }
+    }
+    String::new()
+}
+
+/// The heading of a collapsible section: the accent bar, the title, the
+/// badge and the chevron that folds the section away.
+///
+/// The width of every part is known before it is drawn: the badge gets
+/// what is left after the title and the chevron, and the title gives
+/// way first, so a narrow panel shortens the badge and never cuts off
+/// the chevron.
+fn collapsible_header(ui: &mut Ui, title: &str, badge: &Badge, open: bool) {
+    let ink = badge_ink(ui, badge.tone);
+    let title_font = crate::theme::bold(13.5);
+    let badge_font = egui::FontId::proportional(11.5);
+    let width = ui.available_width();
+    let title_width = ui
+        .painter()
+        .layout_no_wrap(title.to_string(), title_font.clone(), Tokens::text())
+        .size()
+        .x;
+    let badge_width = ui
+        .painter()
+        .layout_no_wrap(badge.text.clone(), badge_font, ink)
+        .size()
+        .x
+        + BADGE_CHROME;
+    // The room the badge may use: the panel's width less the bar, the
+    // chevron and the title, with the title taking what it needs when
+    // there is room for both.
+    let free = width - HEADER_CHROME;
+    let title_share = title_width.min(free * 0.55);
+    let badge_room = (free - title_share).min(badge_width);
+    // The title is given its own width, so it cannot push the badge
+    // and the chevron out of the panel.
+    let title_room = (free - badge_room).max(24.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 7.0;
         let (bar, _) = ui.allocate_exact_size(egui::vec2(4.0, 15.0), egui::Sense::hover());
         ui.painter()
             .rect_filled(bar, egui::CornerRadius::same(2), Tokens::ACCENT);
-        ui.label(
-            egui::RichText::new(title)
-                .font(crate::theme::bold(13.5))
-                .color(Tokens::text()),
+        // The title is drawn into a box of its own width and cut to
+        // fit, so the badge and the chevron keep their room.
+        let title_text = if title_width > title_room {
+            shorten(title, title_room, &title_font, ui)
+        } else {
+            title.to_string()
+        };
+        ui.add(
+            egui::Label::new(egui::RichText::new(title_text).font(title_font).color(Tokens::text()))
+                .truncate(),
         );
+        badge_chip(ui, badge, badge_room);
+        let (chevron, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+        paint_chevron(ui.painter(), chevron, open, ink);
     });
-    ui.add_space(6.0);
+}
+
+/// The chevron of a collapsible section: down when it is open, right
+/// when it is folded.
+fn paint_chevron(painter: &egui::Painter, rect: egui::Rect, open: bool, ink: egui::Color32) {
+    let c = rect.center();
+    let stroke = egui::Stroke::new(1.6, ink);
+    if open {
+        painter.line_segment([c + egui::vec2(-4.0, -2.0), c + egui::vec2(0.0, 2.5)], stroke);
+        painter.line_segment([c + egui::vec2(0.0, 2.5), c + egui::vec2(4.0, -2.0)], stroke);
+    } else {
+        painter.line_segment([c + egui::vec2(-2.0, -4.0), c + egui::vec2(2.5, 0.0)], stroke);
+        painter.line_segment([c + egui::vec2(2.5, 0.0), c + egui::vec2(-2.0, 4.0)], stroke);
+    }
+}
+
+/// One collapsible section of the panel: a heading card that carries
+/// the section's badge, and the block itself below it.
+///
+/// The fold state lives in the panel's own state, so a folded section
+/// stays folded while the panel is closed and reopened.
+fn section(
+    app: &mut App,
+    ui: &mut Ui,
+    id: SectionId,
+    badges: &BadgeState,
+    visible: bool,
+    mut add: impl FnMut(&mut App, &mut Ui),
+) {
+    section_in(app, ui, id, badges, visible, true, add)
+}
+
+/// One collapsible section of the panel, with the block either inside
+/// the section's card or below it.
+///
+/// The connection manager draws cards of its own, so its block goes
+/// below the section's card rather than inside it.
+fn section_in(
+    app: &mut App,
+    ui: &mut Ui,
+    id: SectionId,
+    badges: &BadgeState,
+    visible: bool,
+    in_card: bool,
+    mut add: impl FnMut(&mut App, &mut Ui),
+) {
+    if !visible {
+        return;
+    }
+    let badge = sections::badge_for(id, badges);
+    let open = !app.assistant_panel.is_folded(id);
+    let title = id.title();
+    let mut toggled = false;
+    card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let response = ui
+            .horizontal(|ui| {
+                collapsible_header(ui, &title, &badge, open);
+            })
+            .response;
+        if response.clicked() {
+            toggled = true;
+        }
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if open && in_card {
+            ui.add_space(8.0);
+            add(app, ui);
+        }
+    });
+    if toggled {
+        app.assistant_panel.toggle_section(id);
+        return;
+    }
+    if open && !in_card {
+        add(app, ui);
+    }
 }
 
 /// A small coloured status dot inside a banner or chip.
@@ -370,7 +681,7 @@ fn panel_card(app: &mut App, ui: &mut Ui) {
 
 /// The connections manager in a card.
 fn connections_card(app: &mut App, ui: &mut Ui) {
-    card(ui, |ui| crate::ui::connections::section(app, ui));
+    crate::ui::connections::section(app, ui);
 }
 
 /// The instruction box (B08): Enter submits, Shift+Enter adds a line, an
@@ -411,9 +722,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
         BoxAction::None
     };
 
-    let title = tr("assistant.input_section");
-    card(ui, |ui| {
-        section_header(ui, &title);
+    body(ui, |ui| {
         let edit_frame = egui::Frame::new()
             .fill(Tokens::field())
             .stroke(egui::Stroke::new(
@@ -577,11 +886,6 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     use crate::assistant::presets::{self, Builtin, Preset, PresetNotice, BUILTINS};
     use crate::ui::btn_icons::Ib;
 
-    ui.label(
-        egui::RichText::new(tr("preset.section"))
-            .color(Tokens::text_dim())
-            .size(11.0),
-    );
     let box_id = egui::Id::new("assistant_instruction_box");
 
     // The name and optional category for saving what the instruction box
@@ -1041,9 +1345,7 @@ fn sequence_section(app: &mut App, ui: &mut Ui) {
     let Some(preview) = app.assistant_sequence.clone() else {
         return;
     };
-    let title = tr("assistant.sequence_section");
-    card(ui, |ui| {
-        section_header(ui, &title);
+    body(ui, |ui| {
         let steps = preview.len().to_string();
         let objects = preview.snapshot.len().to_string();
         note(
@@ -1185,7 +1487,6 @@ fn sequence_section(app: &mut App, ui: &mut Ui) {
             }
         }
     });
-    ui.add_space(10.0);
 }
 
 /// The list of the selected objects, each with its kind and its size,
@@ -1194,10 +1495,9 @@ fn sequence_section(app: &mut App, ui: &mut Ui) {
 /// card of its own.
 fn selection_card(app: &mut App, ui: &mut Ui) {
     let snapshot = crate::assistant::snapshot::SelectionSnapshot::take(app);
-    let title = tr("assistant.objects");
     let empty_text = tr("assistant.nothing_selected");
     let locate_key = "assistant.locate_selection";
-    card(ui, |ui| {
+    body(ui, |ui| {
         if snapshot.is_empty() {
             note(
                 ui,
@@ -1206,7 +1506,6 @@ fn selection_card(app: &mut App, ui: &mut Ui) {
                     .size(12.0),
             );
         } else {
-            section_header(ui, &title);
             egui::Frame::new()
                 .fill(Tokens::control_fill())
                 .stroke(egui::Stroke::new(1.0, Tokens::border()))
@@ -1250,7 +1549,6 @@ fn selection_card(app: &mut App, ui: &mut Ui) {
             app.zoom_to_selection();
         }
     });
-    ui.add_space(10.0);
 }
 
 /// The target guard (A06): why the selection cannot be edited yet, or
@@ -1261,9 +1559,7 @@ fn guard_section(app: &App, ui: &mut Ui) {
 
     let report = check_app(app, &GuardPolicy::default());
     let ready = report.can_apply();
-    let title = tr("assistant.guard_section");
-    card(ui, |ui| {
-        section_header(ui, &title);
+    body(ui, |ui| {
         let warn = ui.visuals().warn_fg_color;
         if ready {
             banner(
@@ -1324,7 +1620,6 @@ fn guard_section(app: &App, ui: &mut Ui) {
             );
         }
     });
-    ui.add_space(10.0);
 }
 
 /// The exact move form (A07): a local form that moves the selected
@@ -1335,9 +1630,7 @@ fn move_form(app: &mut App, ui: &mut Ui) {
     use crate::assistant::guard::{check_app, GuardPolicy};
     use crate::assistant::movement::{apply, displacement, parse_distance, MoveDirection};
 
-    let title = tr("assistant.move_section");
-    card(ui, |ui| {
-        section_header(ui, &title);
+    body(ui, |ui| {
         let mut input_changed = false;
         egui::Frame::new()
             .fill(Tokens::control_fill())
@@ -1470,7 +1763,6 @@ fn move_form(app: &mut App, ui: &mut Ui) {
             }
         }
     });
-    ui.add_space(10.0);
 }
 
 fn preview_actions(ui: &mut Ui, count: &str) -> [bool; 2] {
@@ -1490,9 +1782,8 @@ fn preview_actions(ui: &mut Ui, count: &str) -> [bool; 2] {
 fn preview_section(app: &mut App, ui: &mut Ui) {
     use crate::assistant::preview::{apply, cancel};
 
-    let title = tr("assistant.preview_section");
     let empty_text = tr("assistant.preview_hint");
-    card(ui, |ui| {
+    body(ui, |ui| {
         let Some(preview) = app.assistant_preview.as_ref() else {
             note(
                 ui,
@@ -1502,7 +1793,6 @@ fn preview_section(app: &mut App, ui: &mut Ui) {
             );
             return;
         };
-        section_header(ui, &title);
         let direction = preview.direction;
         let distance = preview.distance_mm;
         let count = preview.len();
@@ -1614,7 +1904,6 @@ fn preview_section(app: &mut App, ui: &mut Ui) {
             }
         }
     });
-    ui.add_space(10.0);
 }
 
 /// The proof copy section (B09): save the current page as a PDF at a new
@@ -1623,10 +1912,8 @@ fn preview_section(app: &mut App, ui: &mut Ui) {
 fn proof_section(app: &mut App, ui: &mut Ui) {
     use crate::assistant::proof;
 
-    let title = tr("assistant.proof_section");
     let hint_text = tr("assistant.proof_hint");
-    card(ui, |ui| {
-        section_header(ui, &title);
+    body(ui, |ui| {
         hint(ui, &hint_text);
         ui.add_space(8.0);
         let ready = app.drawing_shown() && !app.doc().pages.is_empty();
@@ -1706,7 +1993,6 @@ fn proof_section(app: &mut App, ui: &mut Ui) {
             }
         }
     });
-    ui.add_space(10.0);
 }
 
 /// A box in mm, as the interface writes it: two decimals.
@@ -2077,6 +2363,10 @@ mod render_tests {
     #[test]
     fn the_guard_section_explains_an_empty_selection() {
         let mut app = App::headless();
+        // The edit check starts folded: unfold it so the block is drawn.
+        app.assistant_panel
+            .folded_sections
+            .unfold(SectionId::Guard);
         let drawn = texts(&mut app, 320.0);
         assert!(
             drawn
@@ -2090,6 +2380,10 @@ mod render_tests {
     #[test]
     fn the_guard_section_confirms_a_clean_selection() {
         let mut app = App::headless();
+        // The edit check starts folded: unfold it so the block is drawn.
+        app.assistant_panel
+            .folded_sections
+            .unfold(SectionId::Guard);
         let id = app
             .new_shape(ShapeKind::Rect {
                 rect: Rect::new(10.0, 10.0, 40.0, 30.0),
@@ -2108,6 +2402,10 @@ mod render_tests {
     #[test]
     fn the_guard_section_gives_the_lock_reason_for_a_locked_object() {
         let mut app = App::headless();
+        // The edit check starts folded: unfold it so the block is drawn.
+        app.assistant_panel
+            .folded_sections
+            .unfold(SectionId::Guard);
         let id = app
             .new_shape(ShapeKind::Rect {
                 rect: Rect::new(10.0, 10.0, 40.0, 30.0),
@@ -2277,6 +2575,10 @@ mod render_tests {
         use std::path::PathBuf;
 
         let mut app = App::headless();
+        // The proof copy starts folded: unfold it so the block is drawn.
+        app.assistant_panel
+            .folded_sections
+            .unfold(SectionId::Proof);
         let drawn = texts(&mut app, 320.0);
         assert!(
             drawn.iter().any(|t| *t == tr("assistant.proof_section")),
@@ -2329,6 +2631,10 @@ mod render_tests {
         use crate::assistant::proof::{ProofError, ProofOutcome};
 
         let mut app = App::headless();
+        // The proof copy starts folded: unfold it so the block is drawn.
+        app.assistant_panel
+            .folded_sections
+            .unfold(SectionId::Proof);
         let error = ProofError::Exists(std::path::PathBuf::from("C:/out/taken.pdf"));
         let message = error.message();
         app.assistant_proof = Some(ProofOutcome::Failed(error));
@@ -2882,7 +3188,190 @@ mod render_tests {
         );
     }
 
-    /// The buttons of the panel with their text and their rectangle.
+    /// The heading of one section, with its badge: only that section
+    /// is drawn, so the texts belong to it alone.
+    fn heading_texts(
+        app: &mut App,
+        width: f32,
+        id: SectionId,
+    ) -> Vec<String> {
+        let badges = badge_state(app);
+        let ctx = crate::theme::ui_context();
+        let mut found = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 2000.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let badge = sections::badge_for(id, &badges);
+                let title = id.title();
+                collapsible_header(ui, &title, &badge, true);
+            });
+            out.textures_delta.clear();
+            found.clear();
+            fn walk(s: &egui::Shape, texts: &mut Vec<String>) {
+                match s {
+                    egui::Shape::Text(t) => texts.push(t.galley.text().to_string()),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, texts)),
+                    _ => {}
+                }
+            }
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut found));
+        }
+        found
+    }
+
+    /// E15: a folded section hides its block, and the fold state is
+    /// kept on the panel, so it survives the panel being reopened.
+    #[test]
+    fn a_folded_section_hides_its_block_and_keeps_the_fold() {
+        let mut app = App::headless();
+        // The edit check starts folded, so its headline is not drawn.
+        let folded = texts(&mut app, 320.0);
+        assert!(
+            !folded.iter().any(|t| *t == tr("assistant.guard_empty_selection")),
+            "{folded:?}"
+        );
+        // Opening it shows the block below the heading.
+        app.assistant_panel.toggle_section(SectionId::Guard);
+        let opened = texts(&mut app, 320.0);
+        assert!(
+            opened.iter().any(|t| *t == tr("assistant.guard_empty_selection")),
+            "{opened:?}"
+        );
+        // The heading stays in both cases, so the section can always be
+        // folded again.
+        assert!(
+            opened.iter().any(|t| *t == tr("assistant.guard_section")),
+            "{opened:?}"
+        );
+        // The fold state is kept on the panel, not in a global.
+        app.assistant_panel.toggle_section(SectionId::Guard);
+        assert!(app.assistant_panel.is_folded(SectionId::Guard));
+        assert!(!app.assistant_panel.is_folded(SectionId::Instruction));
+    }
+
+    /// E15: every section keeps its heading when it is folded, so the
+    /// panel can always be unfolded again.
+    #[test]
+    fn every_section_keeps_its_heading_when_it_is_folded() {
+        let mut app = App::headless();
+        for section in SectionId::ALL {
+            app.assistant_panel.folded_sections.fold(section);
+        }
+        let drawn = texts(&mut app, 320.0);
+        for section in SectionId::ALL {
+            // The instruction preview only appears while a preview is
+            // pending, folded or not; it is not drawn here.
+            if section == SectionId::Sequence && app.assistant_sequence.is_none() {
+                continue;
+            }
+            let title = section.title();
+            assert!(
+                drawn.iter().any(|t| *t == title),
+                "missing {title} in {drawn:?}"
+            );
+        }
+    }
+
+    /// E15: the badge of the selected objects block follows the
+    /// selection.
+    #[test]
+    fn the_selection_badge_follows_the_selection() {
+        let mut app = App::headless();
+        // Nothing is selected, so the selection badge says zero.
+        let empty = heading_texts(&mut app, 320.0, SectionId::Selection);
+        assert!(empty.iter().any(|t| *t == "0"), "{empty:?}");
+        // One rectangle is selected, so the badge says one.
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(10.0, 10.0, 40.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("a shape");
+        app.select(vec![id]);
+        let drawn = heading_texts(&mut app, 320.0, SectionId::Selection);
+        assert!(drawn.iter().any(|t| *t == "1"), "{drawn:?}");
+        // The heading and the badge are drawn together.
+        assert!(
+            drawn.iter().any(|t| *t == tr("assistant.objects")),
+            "{drawn:?}"
+        );
+    }
+
+    /// E15: the badge of the edit check counts the objects that block
+    /// the edit.
+    #[test]
+    fn the_guard_badge_counts_the_blocked_objects() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(10.0, 10.0, 40.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("a shape");
+        app.select(vec![id]);
+        let ready = heading_texts(&mut app, 320.0, SectionId::Guard);
+        assert!(
+            ready.iter().any(|t| *t == tr("assistant.badge_ok")),
+            "{ready:?}"
+        );
+        // A locked object blocks the edit, so the badge counts it.
+        app.run(tracedraw_core::Command::SetLocked {
+            shapes: vec![id],
+            locked: true,
+        });
+        let blocked = heading_texts(&mut app, 320.0, SectionId::Guard);
+        assert!(blocked.iter().any(|t| *t == "1"), "{blocked:?}");
+    }
+
+    /// E15: the badge of the instruction preview says how many objects
+    /// it would move.
+    #[test]
+    fn the_preview_badge_counts_the_objects_it_would_move() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(10.0, 10.0, 40.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("a shape");
+        app.select(vec![id]);
+        app.assistant_panel.input = "\u{4e0a}\u{79fb} 3 \u{6beb}\u{7c73}".to_string();
+        assert!(matches!(
+            crate::assistant::panel_input::submit(&mut app),
+            crate::assistant::panel_input::SubmitOutcome::Previewed { .. }
+        ));
+        let preview = heading_texts(&mut app, 320.0, SectionId::Sequence);
+        assert!(preview.iter().any(|t| *t == "1"), "{preview:?}");
+    }
+
+    /// E15: a narrow panel shortens the badge instead of pushing the
+    /// section's buttons out of the panel.
+    #[test]
+    fn a_narrow_panel_does_not_push_the_buttons_out() {
+        let mut app = App::headless();
+        let narrow = texts(&mut app, 200.0);
+        // The submit button of the instruction box is still there.
+        assert!(
+            narrow.iter().any(|t| *t == tr("assistant.input_submit")),
+            "{narrow:?}"
+        );
+        // The heading of the section is still there too.
+        assert!(
+            narrow.iter().any(|t| *t == tr("assistant.input_section")),
+            "{narrow:?}"
+        );
+    }
+
+// (merged: E11 preset tests below, kept from main)
     fn buttons(
         ctx: &egui::Context,
         app: &mut App,

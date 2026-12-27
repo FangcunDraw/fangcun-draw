@@ -956,6 +956,10 @@ pub struct PanelState {
     pub preset_filter: Option<String>,
     /// The latest preset notice shown under the preset list.
     pub preset_notice: Option<crate::assistant::presets::PresetNotice>,
+    /// Which of the panel's sections are folded (E15). The state lives
+    /// here, so a folded section stays folded while the panel is
+    /// closed, reopened or moved to another page in the same session.
+    pub folded_sections: crate::assistant::sections::FoldState,
     /// The preset being renamed, while its new name is typed (E11).
     pub preset_renaming: Option<String>,
     next_plan_id: u64,
@@ -966,6 +970,16 @@ impl PanelState {
     pub fn next_plan_id(&mut self) -> u64 {
         self.next_plan_id += 1;
         self.next_plan_id
+    }
+
+    /// Whether the panel's section is folded.
+    pub fn is_folded(&self, section: crate::assistant::sections::SectionId) -> bool {
+        self.folded_sections.is_folded(section)
+    }
+
+    /// Fold the panel's section, or unfold it when it was folded.
+    pub fn toggle_section(&mut self, section: crate::assistant::sections::SectionId) {
+        self.folded_sections.toggle(section);
     }
 
     /// Forget everything bound to the previous drawing: a new document
