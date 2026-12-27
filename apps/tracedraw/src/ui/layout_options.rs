@@ -1700,13 +1700,13 @@ fn guide_row(
                 Tokens::text_dim(),
             );
         });
-        if eye.clicked() {
+        if eye {
             app.set_guide_hidden(i, !g.hidden);
         }
-        if lock.clicked() {
+        if lock {
             app.set_guides_locked(&[i], !g.locked);
         }
-        if delete.clicked() && !app.delete_guide(i) {
+        if delete && !app.delete_guide(i) {
             app.status = tr("status.guideline_locked");
         }
         if label.clicked() {
