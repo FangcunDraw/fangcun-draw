@@ -4561,7 +4561,11 @@ fn panel_density_control(ui: &mut Ui, density: &mut crate::panel_density::Densit
             (Density::Standard, "options.panel_density_standard"),
             (Density::Comfortable, "options.panel_density_comfortable"),
         ] {
-            if ui.radio_value(density, level, tr(key)).changed() {
+            if ui
+                .radio_value(density, level, tr(key))
+                .rich_tip(crate::ui::tips::pair("options.panel_density", key))
+                .changed()
+            {
                 ui.ctx().request_repaint();
             }
         }
