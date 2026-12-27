@@ -36,9 +36,7 @@
 //! (ASCII and Chinese) without ever splitting a character, limits the number of
 //! lines and marks a truncated tail with an ellipsis line.
 
-// The result table of the connections panel is wired to this module in a later
-// PR (E71 is a logic-only Draft), so the API here is not called by the app yet.
-// The repo allows dead code for such not-yet-wired code on every target.
+// The panel uses the row constructors directly and tests also cover the bulk adapters.
 #![allow(dead_code)]
 
 use crate::assistant::capability_check::{Capability, CapabilityChecks, Outcome};

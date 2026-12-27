@@ -12,9 +12,8 @@
 整理成结果表用的行模型：每行一项能力，带状态、耗时、受限的失败原因与可选的受限详情文本，
 支持按状态筛选、按状态计数、展开详情，以及重新检查后的刷新。
 
-- 只新增一个纯逻辑模块、`lib.rs` 中一行 `mod connection_result;`，以及本中文文档。
-- 不改 `ui/connections.rs`、`ui/theme.rs` 或任何既有模块，不做界面渲染，不加 24 个语言包键，不附截图。
-  这些留到后续 PR（见「接入方式」）。因此本次 PR 保持 Draft。
+- `ui/connections.rs` 调用 `ui/connection_rows.rs`，用原来的能力声明和检测入口生成结果卡片。过滤和展开仅保存在临时界面状态。
+- `assistant/capability_panel.rs` 在检测线程内记录耗时，只有收到对应配置的有效回复后才更新。未发出请求、正在检测或缺少耗时数据时不显示毫秒数。
 - 复用真实能力类型：直接用 `crate::assistant::capability_check` 里的
   `Capability`、`Outcome`、`CapabilityChecks`、`Failure`（其 `key()`），不复制枚举、不重复错误文本。
 - 纯逻辑：不使用 `std::fs`、`std::env`、`std::process`、`SystemTime::now`、`Instant`、网络或线程；
@@ -135,34 +134,20 @@
 | `from_outcomes_and_from_checks_map_real_outcomes` | 由真实 `Outcome` 切片构建：状态、`model=` 详情、失败键 `conn.cap_err_unauthorized`、缺失补 `NotDeclared` |
 | `extreme_input_never_panics` | 空刷新、超长原因、`u64::MAX` 耗时、极大/宽度 1、空切片、空原因均不 panic |
 
-## 接入方式（后续 PR）
+## 界面接入
 
-下一个 PR 在连接面板（`ui/connections.rs` 一侧）渲染结果表：调用
-`ConnectionResultView::from_checks(&panel.checks)` 或按筛选 `view.rows(filter)` 逐行绘制，
-`view.reason_lines(cap, 宽度)` 画展开后的失败原因，`view.counts()` 画状态计数徽标，
-`view.set_expanded`/`toggle_expanded` 绑定展开控件，重新检查后用 `view.refresh(rows)` 更新。
-同一后续 PR 补 24 个语言包键（状态名与错误文本走 i18n 表）和界面截图。本次逻辑模块自带英文固定文本与稳定短码，
-界面层据此映射，不改动本模块的纯逻辑边界。
+选择全部、通过、失败或未声明可查看各状态的数量和对应能力。每行显示状态图标和文本、有测量结果时显示耗时。失败原因按面板宽度换行，展开箭头可查看服务响应类型、HTTP 状态码或建议的重试间隔。界面不呈现原始响应、传输错误原文、模型标识或密钥。未声明的能力不可检测，关闭 AI 或已有请求时禁用检测按钮。重检期间隐藏旧原因及耗时，重检结束后更新筛选结果、保留展开偏好，不自动重试。
 
-## 本地验证结果与未验证项
+## 验证
 
-本地环境没有 Rust 工具链（无 `cargo`、`rustfmt`、`clippy`、`rustc`），因此：
-
-- 已完成：对照 `capability_check.rs` 逐项复核 `Capability`、`Capability::ALL`、`Outcome`、`CapabilityChecks`、
-  `Failure::key()` 的真实签名；按编译器视角检查了所有权、借用、类型、`E0716` 临时值与结构体字面量是否漏字段；
-  确认非测试代码无 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，无 `std::fs`、时钟、网络或线程，
-  无对用户或文件数据的裸索引，字符串换行只在字符边界切分；无 em dash；未改动其他模块。
-- 未验证：真实编译与 `cargo test` 结果、`cargo clippy --workspace` 告警、`rustfmt` 格式、wasm32 构建；
-  以云端 CI 为权威，可用以下命令确认：
+`ui_pr338_shots` 使用虚构离线状态验证 180、220、320 界面点的渲染与重检前后的筛选和详情。设置 `FANGCUN_SHOTS` 会附加保存常规和 150% 的示例卡片。计时测试使用本地消息通道，无服务请求。
 
 ```sh
 cargo test -p tracedraw --lib connection_result
-cargo clippy --workspace --tests
-cargo build -p tracedraw
+cargo test -p tracedraw --lib assistant::capability_panel
+cargo test -p tracedraw --lib ui::connections
 ```
 
-## 可回退方法
+## 回退
 
-删除 `apps/tracedraw/src/connection_result.rs` 与 `docs/fangcun/e71-connection-result.md`，
-并移除 `apps/tracedraw/src/lib.rs` 中的 `mod connection_result;` 一行即可。该模块自包含，
-没有其他模块引用，也没有界面或语言包改动，回退不影响连接管理、主题或其他功能。
+撤销本 PR 的合并提交。无需迁移配置、清除密钥或修改服务。

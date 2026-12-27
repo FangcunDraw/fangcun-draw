@@ -818,130 +818,16 @@ fn key_status(ui: &mut Ui, conn: &Connection, key_input: &str) {
     notice(ui, &text, ink);
 }
 
-/// R02: one row per capability, each with its own state and its own
-/// check button. A capability that fails is closed alone; the others
-/// keep their state. The check runs off the interface thread, so the
-/// panel stays usable while a service is slow.
+#[path = "connection_rows.rs"]
+mod connection_rows;
+
 fn capability_checks(app: &mut App, ui: &mut Ui, keys: &(String, String)) {
-    let mut panel = std::mem::take(&mut app.assistant_capabilities);
-    ui.add_space(8.0);
-    card().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(tr("conn.cap_title"))
-                    .strong()
-                    .size(13.0)
-                    .color(accent_ink()),
-            );
-            let passed = CheckCapability::ALL
-                .iter()
-                .filter(|capability| panel.outcome(**capability).available())
-                .count();
-            let ink = if passed == CheckCapability::ALL.len() {
-                ok_ink()
-            } else {
-                Tokens::text_dim()
-            };
-            pill(
-                ui,
-                &format!("{passed}/{}", CheckCapability::ALL.len()),
-                ink,
-            );
-        });
-        ui.label(
-            egui::RichText::new(tr("conn.cap_hint"))
-                .color(Tokens::text_dim())
-                .size(11.0),
-        );
-        ui.label(
-            egui::RichText::new(tr("conn.cap_note"))
-                .color(Tokens::text_dim())
-                .size(11.0),
-        );
-        ui.add_space(6.0);
-        let can_start = app.ai_features_on() && !panel.busy();
-        let mut start: Option<CheckCapability> = None;
-        for (index, capability) in CheckCapability::ALL.into_iter().enumerate() {
-            if index > 0 {
-                ui.add_space(5.0);
-            }
-            let outcome = panel.outcome(capability).clone();
-            let running = panel.running() == Some(capability);
-            let (state_key, ink) = if running {
-                ("conn.cap_checking", accent_ink())
-            } else {
-                let ink = match &outcome {
-                    Outcome::Passed { .. } => ok_ink(),
-                    Outcome::Failed(_) | Outcome::Unsupported(_) => error_ink(),
-                    Outcome::Unchecked => Tokens::text_dim(),
-                };
-                (outcome.key(), ink)
-            };
-            let declared = capability_declared(app, capability);
-            let button_key = if outcome.unchecked() {
-                "conn.cap_run"
-            } else {
-                "conn.cap_again"
-            };
-            let mut pressed = false;
-            tile().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.scope(|ui| {
-                    ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(10);
-                    ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(10);
-                    ui.label(
-                        egui::RichText::new(tr(capability.key()))
-                            .strong()
-                            .size(12.0)
-                            .color(Tokens::text()),
-                    );
-                    ui.horizontal(|ui| {
-                        pill(ui, &tr(state_key), ink);
-                        // A capability the connection does not declare needs no
-                        // request: the row stays, with the reason instead of a button.
-                        if declared {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                pressed = ui
-                                    .add_enabled(
-                                        can_start,
-                                        crate::ui::btn_icons::Ib::with_text(
-                                            button_key,
-                                            tr(button_key),
-                                        )
-                                        .small(),
-                                    )
-                                    .clicked();
-                            });
-                        }
-                    });
-                });
-                let mut shown: Option<&'static str> = None;
-                if !declared {
-                    notice(
-                        ui,
-                        &tr("conn.cap_unsupported_not_declared"),
-                        Tokens::text_dim(),
-                    );
-                    shown = Some("conn.cap_unsupported_not_declared");
-                }
-                if let Some(key) = capability_reason(&outcome, running) {
-                    if Some(key) != shown {
-                        notice(ui, &tr(key), error_ink());
-                    }
-                }
-            });
-            if can_start && pressed && start.is_none() {
-                start = Some(capability);
-            }
-        }
-        if let Some(capability) = start {
-            let conn = connection_for(app, capability);
-            panel.start(capability, &conn, session_key_for(capability, keys));
-            ui.ctx().request_repaint();
-        }
-    });
-    app.assistant_capabilities = panel;
+    if let Some(capability) = connection_rows::show(app, ui) {
+        let conn = connection_for(app, capability);
+        app.assistant_capabilities
+            .start(capability, &conn, session_key_for(capability, keys));
+        ui.ctx().request_repaint();
+    }
 }
 
 /// The stored outcome belongs to the last completed check until the next answer arrives.

@@ -28,7 +28,8 @@ struct SeenConfiguration {
 pub struct CapabilityPanel {
     checks: CapabilityChecks,
     running: Option<Capability>,
-    answer: Option<Receiver<Outcome>>,
+    answer: Option<Receiver<(Outcome, u64)>>,
+    timings: std::collections::HashMap<Capability, u64>,
     discard_answer: bool,
     configuration_ids: std::collections::hash_map::RandomState,
     text: SeenConfiguration,
@@ -52,6 +53,11 @@ impl CapabilityPanel {
     /// The outcome of `capability`.
     pub fn outcome(&self, capability: Capability) -> &Outcome {
         self.checks.outcome(capability)
+    }
+
+    /// Worker time of the most recent check, excluding frame and polling delays.
+    pub(crate) fn elapsed_ms(&self, capability: Capability) -> Option<u64> {
+        self.timings.get(&capability).copied()
     }
 
     /// Whether a check is on its way.
@@ -126,6 +132,7 @@ impl CapabilityPanel {
             Channel::Image => [Capability::Image, Capability::Upscale],
         };
         for capability in affected {
+            self.timings.remove(&capability);
             self.checks.record(capability, Outcome::Unchecked);
             if self.running == Some(capability) {
                 self.discard_answer = true;
@@ -141,6 +148,7 @@ impl CapabilityPanel {
         if self.running.is_some() {
             return;
         }
+        self.timings.remove(&capability);
         let config = conn.config();
         if !Declarations::from_config(&config).get(capability) {
             self.checks
@@ -166,8 +174,10 @@ impl CapabilityPanel {
         let secret = Secret::new(key);
         let probe = move || {
             let client = ProviderClient::new(NetTransport);
+            let started = web_time::Instant::now();
             let outcome = check(&client, capability, true, &config, &secret);
-            let _ = tx.send(outcome);
+            let elapsed = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+            let _ = tx.send((outcome, elapsed));
         };
         #[cfg(not(target_arch = "wasm32"))]
         if std::thread::Builder::new().spawn(probe).is_err() {
@@ -201,7 +211,8 @@ impl CapabilityPanel {
             return true;
         }
         match result {
-            Ok(outcome) => {
+            Ok((outcome, elapsed)) => {
+                self.timings.insert(capability, elapsed);
                 self.checks.record(capability, outcome);
                 self.running = None;
                 true
@@ -257,21 +268,38 @@ mod tests {
             panel.start(Capability::Upscale, &connection(false), "");
             assert_eq!(panel.outcome(Capability::Upscale), &failed);
             if !disconnect {
-                send.send(Outcome::Passed {
+                send.send((Outcome::Passed {
                     text: true,
                     tools: false,
                     model: None,
-                })
+                }, 25))
                 .unwrap();
             }
             drop(send);
             assert!(panel.poll());
             assert!(!panel.busy());
+            assert_eq!(panel.elapsed_ms(Capability::Text), None);
             assert!(panel.outcome(Capability::Text).unchecked());
             assert!(panel.outcome(Capability::Vision).unchecked());
             assert_eq!(panel.outcome(Capability::Image), &failed);
             assert_eq!(panel.outcome(Capability::Upscale), &failed);
         }
+    }
+
+    #[test]
+    fn timing_tracks_the_latest_completed_attempt_only() {
+        let mut panel = CapabilityPanel::new();
+        let cap = Capability::Text;
+        let (send, receive) = mpsc::channel();
+        panel.running = Some(cap);
+        panel.answer = Some(receive);
+        send.send((Outcome::Failed(Failure::Timeout), 371)).unwrap();
+        assert!(panel.poll());
+        assert_eq!(panel.elapsed_ms(cap), Some(371));
+        panel.invalidate(Channel::Image);
+        assert_eq!(panel.elapsed_ms(cap), Some(371));
+        panel.invalidate(Channel::Text);
+        assert_eq!(panel.elapsed_ms(cap), None);
     }
 
     #[test]
