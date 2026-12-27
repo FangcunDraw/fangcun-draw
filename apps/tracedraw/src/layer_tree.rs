@@ -789,13 +789,19 @@ mod tests {
                 None,
             );
         }
-        add(&mut app, layer, nested);
+        // Move the fixture into a fresh document. AddShape recursively
+        // clones its argument and can exhaust the test thread's stack
+        // before the iterative tree walk even starts.
+        let mut doc = app.doc().clone();
+        doc.layer_mut(layer).expect("active layer").shapes.push(nested);
+        app.engine.replace(doc);
 
         let mut tree = LayerTree::new();
         let rows = tree.build(&app).expect("a tree without a stack overflow");
         assert!(rows.truncated);
         let deepest = rows.rows.iter().map(|row| row.depth).max().unwrap_or(0);
-        assert!(deepest <= MAX_DEPTH);
+        assert_eq!(deepest, MAX_DEPTH);
+        assert_eq!(rows.len(), MAX_DEPTH + 1);
     }
 
     #[test]
