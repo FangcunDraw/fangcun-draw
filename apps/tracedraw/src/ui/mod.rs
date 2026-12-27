@@ -119,6 +119,7 @@ pub mod palette_bars;
 pub mod palette_editor;
 pub mod palette_manager;
 mod panel_motion;
+mod panel_scroll;
 pub mod pattern_pick;
 pub mod pdf_import_dialog;
 pub mod pdf_pages;

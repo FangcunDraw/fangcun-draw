@@ -11,6 +11,7 @@
 //! Delete, Move Up, Move Down); a row dragged onto another of its
 //! section moves there.
 
+use crate::ui::panel_scroll::PanelScroll;
 use crate::ui::btn_icons::IconUi;
 use crate::app::App;
 use crate::i18n::{tr, trf};
@@ -204,7 +205,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     egui::ScrollArea::vertical()
         .id_salt("palette_manager_list")
         .auto_shrink([false, false])
-        .show(ui, |ui| {
+        .show_panel(ui, |ui| {
             let filter = app.palette_manager.filter.trim().to_lowercase();
             let fits = |app: &App, i: usize| {
                 filter.is_empty() || app.palette_name(i).to_lowercase().contains(&filter)

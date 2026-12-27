@@ -4,6 +4,7 @@
 //! Below, the folder the files go to and Export, which writes every
 //! ticked asset at once.
 
+use crate::ui::panel_scroll::PanelScroll;
 use crate::ui::btn_icons::IconUi;
 use crate::app::App;
 use crate::export_assets::AssetSource;
@@ -182,7 +183,7 @@ pub fn export_docker(app: &mut App, ui: &mut Ui) {
     egui::ScrollArea::vertical()
         .max_height((ui.available_height() - 70.0).max(80.0))
         .auto_shrink([false, true])
-        .show(ui, |ui| {
+        .show_panel(ui, |ui| {
             for (i, asset) in app.export_assets.assets.iter_mut().enumerate() {
                 ui.push_id(i, |ui| {
                     ui.horizontal(|ui| {

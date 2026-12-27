@@ -3,6 +3,7 @@
 //! an information page. The work is in `ai_image.rs`; see
 //! docs/behavior/ai-generate.md.
 
+use crate::ui::panel_scroll::PanelScroll;
 use crate::ui::btn_icons::IconUi;
 use crate::ai_image::{
     Aspect, ImageGenMode, ImageProvider, ImageResolution, ImageStatus, Mode, VectorEngine, IDEAS,
@@ -75,7 +76,7 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
         egui::ScrollArea::vertical()
             .id_salt("aigen_info")
             .auto_shrink([false, false])
-            .show(ui, |ui| {
+            .show_panel(ui, |ui| {
                 ui.set_max_width(ui.available_width() - 10.0);
                 info_page(app, ui)
             });
@@ -115,7 +116,7 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
     } else {
         scroll.max_height(room - footer_h)
     };
-    scroll.show(ui, |ui| {
+    scroll.show_panel(ui, |ui| {
         ui.set_width(ui.available_width() - 10.0);
         // Offline mock: outside the ready-gated body, so it can be turned on
         // before any service is set up.

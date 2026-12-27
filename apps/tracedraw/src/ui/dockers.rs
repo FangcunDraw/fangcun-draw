@@ -1,5 +1,6 @@
 //! Dockers: Properties, Objects (layer manager) and Hints.
 
+use crate::ui::panel_scroll::PanelScroll;
 use crate::ui::btn_icons::IconUi;
 use crate::app::{App, DockerDrag, DockerPlace, DockerTab};
 use crate::i18n::{tr, trf};
@@ -1728,7 +1729,7 @@ fn docker_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
 fn docker_scroll(ui: &mut Ui, salt: impl egui::AsIdSalt, page: impl FnOnce(&mut Ui)) {
     let scroll = ui.spacing().scroll;
     ui.spacing_mut().scroll.floating_allocated_width = docker_bar_room(&scroll);
-    egui::ScrollArea::vertical().id_salt(salt).show(ui, |ui| {
+    egui::ScrollArea::vertical().id_salt(salt).show_panel(ui, |ui| {
         // Scroll areas inside the page keep the usual style.
         ui.spacing_mut().scroll = scroll;
         page(ui);

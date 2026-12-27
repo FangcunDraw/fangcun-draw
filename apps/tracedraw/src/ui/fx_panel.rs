@@ -12,6 +12,7 @@
 //! panel is open cancels it, as the effect was meant for the pictures
 //! that were selected.
 
+use crate::ui::panel_scroll::PanelScroll;
 use crate::app::{App, DockerTab};
 use crate::i18n::tr;
 use crate::theme::Tokens;
@@ -85,7 +86,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         .default_width(280.0)
         .collapsible(true)
         .show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| panel(app, ui));
+            egui::ScrollArea::vertical().show_panel(ui, |ui| panel(app, ui));
         });
     if !open {
         app.fx_panel = None;
