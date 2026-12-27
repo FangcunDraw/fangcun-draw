@@ -15596,3 +15596,5 @@ ui.time_seconds_ago = "{n} 秒前"
 ui.time_minutes_ago = "{n} 分钟前"
 ui.time_hours_ago = "{n} 小时前"
 ui.time_duration = "耗时 {n}"
+
+status.panel_recovered = "已重置损坏的设置，请检查面板布局和筛选。"

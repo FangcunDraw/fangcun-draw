@@ -15594,3 +15594,5 @@ ui.time_seconds_ago = "{n}s ago"
 ui.time_minutes_ago = "{n}m ago"
 ui.time_hours_ago = "{n}h ago"
 ui.time_duration = "Took {n}"
+
+status.panel_recovered = "Damaged settings were reset. Check panel layout and filters."

@@ -4982,6 +4982,9 @@ impl App {
     /// Apply persisted settings (language, workspace, snapping, units).
     pub fn load_settings(&mut self) {
         self.apply_settings(crate::settings::Settings::load());
+        if std::mem::take(&mut self.settings.panel_recovered) {
+            self.status = crate::i18n::tr("status.panel_recovered");
+        }
         // Fonts installed for TraceDraw in the Font Manager, read off the
         // interface's thread: the window opens meanwhile (d#3200).
         if let Some(job) =
