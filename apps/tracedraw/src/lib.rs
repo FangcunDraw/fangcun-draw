@@ -262,6 +262,7 @@ mod object_thumbs;
 mod offset_shadow_handle;
 mod ops;
 mod ops2;
+mod onboarding;
 mod opening;
 mod saving;
 mod exporting;

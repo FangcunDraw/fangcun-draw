@@ -397,6 +397,7 @@ PNG/PDF/SVG and cached CDR output keep its appearance. See
 | Panel titles, accessible actions and pinned panels (#269) | works |
 | View > Interface level: switch property bar and ruler visibility on the same canvas | in review |
 | Quick Start: review Chinese order fields and resolve conflicting values before applying them to the draft; notes and data sources stay in memory | in review |
+| Replay the guided tour from Help and follow highlighted controls (#307) | works |
 | Welcome Screen with tabs; its document tab closes to a house that shows it again (see `behavior/documents.md`) | works |
 | Help > Benchmark (also in Options > General): scores from 1.0 to 9.9 for the processor (all cores and one), the memory and the graphics, the overall score the lowest; under 4.0 a warning that large drawings will be slow on this computer, and Light zoom turned on; the results with and without hardware acceleration kept side by side; Copy Results as text (see `behavior/benchmark.md`) | works |
 | About box with the banner, icon, facts (author, license, source code, co-author) and copyright; opens from the Welcome Screen too (see `behavior/about-and-startup.md`) | works |

@@ -7410,6 +7410,9 @@ fn help_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.help.welcome_screen", "", true) {
         app.show_welcome = true;
     }
+    if item_described(ui, "menu.help.replay_tour", "", true) {
+        super::tour::replay(ui.ctx());
+    }
     if item(ui, "menu.help.video_tutorials", "", true) {
         app.show_welcome = true;
         app.welcome_tab = crate::app::WelcomeTab::Learn;
