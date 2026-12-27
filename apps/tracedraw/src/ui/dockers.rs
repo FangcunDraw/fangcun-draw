@@ -2258,6 +2258,43 @@ pub(crate) fn selection_length_mm(s: &tracedraw_core::Shape) -> Option<(f64, boo
     len.is_finite().then_some((len, closed))
 }
 
+#[derive(Default)]
+struct Measurements {
+    area: Option<f64>,
+    length: Option<(f64, bool)>,
+}
+
+fn measurements(app: &App) -> std::rc::Rc<Measurements> {
+    // Store geometry in mm. Unit changes only need to reformat the labels.
+    app.from_selection("properties.measurements", |shapes| match shapes {
+        [s] => Measurements {
+            area: selection_area_mm2(s),
+            length: selection_length_mm(s),
+        },
+        _ => Measurements::default(),
+    })
+}
+
+#[test]
+fn measurements_are_shared_until_selection_or_revision_changes() {
+    let mut app = App::headless();
+    let id = app.new_shape(ShapeKind::Rect {
+        rect: tracedraw_core::geometry::Rect::new(0., 0., 20., 10.),
+        radius: 0.,
+        corners: None,
+    }).expect("rectangle");
+    app.select(vec![id]);
+    let first = measurements(&app);
+    for _ in 0..100 {
+        assert!(std::rc::Rc::ptr_eq(&first, &measurements(&app)));
+    }
+    app.apply_fill(tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(1, 2, 3)));
+    assert!(!std::rc::Rc::ptr_eq(&first, &measurements(&app)));
+    assert_eq!(measurements(&app).area, Some(200.));
+    app.select(Vec::new());
+    assert!(measurements(&app).length.is_none());
+}
+
 fn properties(app: &mut App, ui: &mut Ui) {
     let cc = app.current_colors;
     ui.data_mut(|d| d.insert_temp(current_colors_id(), cc));
@@ -2339,11 +2376,8 @@ fn properties(app: &mut App, ui: &mut Ui) {
     }
     // One closed object: the area it covers, in the document's unit
     // squared (#2599).
-    if let Some(area) = shapes
-        .first()
-        .filter(|_| shapes.len() == 1)
-        .and_then(selection_area_mm2)
-    {
+    let measured = measurements(app);
+    if let Some(area) = measured.area {
         let k = app.units.world_from_mm(1.0);
         crate::ui::form_grid::row(ui, |r| {
             r.label(4, "docker.area");
@@ -2357,11 +2391,7 @@ fn properties(app: &mut App, ui: &mut Ui) {
             });
         });
     }
-    if let Some((length, closed)) = shapes
-        .first()
-        .filter(|_| shapes.len() == 1)
-        .and_then(selection_length_mm)
-    {
+    if let Some((length, closed)) = measured.length {
         let key = if closed {
             "docker.perimeter"
         } else {

@@ -177,7 +177,9 @@ fn object_info_plain(app: &App) -> String {
                 if let ShapeKind::Path { path, .. } = &s.kind {
                     // The nodes the Shape tool shows (a closed curve's start
                     // and the end lying on it count once).
-                    let n = tracedraw_core::nodes::nodes(path).len();
+                    let n = app.from_selection("status.curve_nodes", |_| {
+                        tracedraw_core::nodes::nodes(path).len()
+                    });
                     return trf("status.curve_nodes", &[("n", &n.to_string())]);
                 }
                 // A rectangle, ellipse or polygon is still that object,
