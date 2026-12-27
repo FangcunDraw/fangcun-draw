@@ -1720,6 +1720,9 @@ impl App {
 
     /// The docker's Generate, for its mode.
     pub fn ai_generate(&mut self) {
+        // The gallery keeps the parameters of this order, so the
+        // pictures that come can be made again the same way (#179).
+        crate::ai_gallery::gallery_mut(|g| g.begin_order(crate::ai_gallery::panel_params(self)));
         match self.ai_image.mode {
             Mode::Create => self.ai_create(false),
             Mode::Vector => self.ai_create(true),

@@ -41,6 +41,8 @@ pub enum B {
     Magnet,
     ArrowUp,
     ArrowDown,
+    ArrowLeft,
+    ArrowRight,
     Star,
     StarOff,
     Flask,
@@ -314,6 +316,13 @@ fn exact(key: &str) -> Option<Src> {
         // The picture property bar.
         "toolbar.edit_bitmap" => Src::Pic(Pic::EditBitmap),
         "toolbar.replace_bitmap" | "aigen.place_again" | "aigen.cand_place" => Src::B(B::Picture),
+        // The gallery of the AI results (#179).
+        "aigen.gallery_enlarge" => Src::Pic(Pic::ZoomPage),
+        "aigen.gallery_compare" => Src::B(B::Parallel),
+        "aigen.gallery_previous" => Src::B(B::ArrowLeft),
+        "aigen.gallery_next" => Src::B(B::ArrowRight),
+        "aigen.make_again" => Src::B(B::Refresh),
+        "aigen.discard" => Src::B(B::Cross),
         "toolbar.crop_bitmap" => Src::Pic(Pic::CropBitmap),
         "toolbar.trace_bitmap" | "menu.bitmaps.quick_trace" => {
             Src::Pic(Pic::QuickTrace)
@@ -1377,6 +1386,8 @@ pub fn draw_b(painter: &Painter, r: Rect, b: B, color: Color32) {
         }
         ArrowUp => arrow((8.0, 14.0), (8.0, 2.0), bold),
         ArrowDown => arrow((8.0, 2.0), (8.0, 14.0), bold),
+        ArrowLeft => arrow((14.0, 8.0), (2.0, 8.0), bold),
+        ArrowRight => arrow((2.0, 8.0), (14.0, 8.0), bold),
         Star => star(8.0, 8.5, 6.5, accent(GOLD)),
         StarOff => {
             star(8.0, 8.5, 6.5, paper);
