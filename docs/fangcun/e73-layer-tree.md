@@ -120,25 +120,13 @@
 | `a_document_with_no_objects_has_only_layer_rows` | 空文档只有图层行，不截断 |
 | `a_headless_app_builds_through_the_real_api` | 用 `new_shape`/`SetShapeName`/`select` 走真实接口 |
 
-## 集成计划
+## 界面与验证
 
-后续由对象面板的水道（docker）接入：宿主持有一个 `LayerTree`，以文档实例、
-编辑版本与折叠表版本为键缓存 `TreeRows`，每帧仅在输入变化时重建；点击披露
-三角调用 `toggle`/`set_collapsed`，下一次 `build` 即隐藏或恢复子行；折叠记录
-跨重建保留。选中高亮读取 `TreeRow::selected` 并用主题强调色绘制。由于本模块
-只读文档且不写网络，接入不改变文档数据，也不影响帧内开销预算。
+对象面板用行模型区分对象类型及可展开节点，按可用宽度限制缩进和缩略图，
+为名称、特效、眼睛和锁定按钮留出空间。展开状态、选择、缓存和拖放仍由原面板维护。
+不在每帧构建整张树，也不会把可操作对象限制到 200 项。展开箭头表示容器，
+叶节点显示类型图形，选中行带左侧色条。操作按钮支持键盘焦点，拖入位置带圆点及插入线。
 
-## CI 说明
-
-- 以锁定的工具链 `1.97.0` 本地验证，保证与 `-D warnings` 的 lint 集一致。
-- 新增纯逻辑模块暂未接入界面，其公开项在 `cargo build` 下可能被判为未使用；
-  参照既有纯逻辑模块（如 `connection_result.rs`）在文件内使用
-  `#![allow(dead_code)]`，使库 crate 的 `-D warnings` 通过。
-- 提交前运行 `cargo test -p tracedraw --lib layer_tree` 与本 crate 常规测试。
-- 命名约定 `mod layer_tree;` 置于 `lib.rs` 中 `layer_filter` 与 `lens` 之间，
-  保持模块字母顺序。
-
-## 回退
-
-本改动仅新增三个文件：新模块、`lib.rs` 的一行 `mod layer_tree;`、本文档。若需
-回退，撤销对应合并提交即可，不要只删除规则模块，以避免 `lib.rs` 出现悬空声明。
+运行 `cargo test -p tracedraw --lib -- layer_tree:: ui::objects_docker:: --test-threads=1`。
+包含窄宽与深层缩进、键盘锁定和撤销、双击重命名和拖放。设置 `FANGCUN_SHOTS` 可重绘示例。
+未在多个平台的原生窗口手动验收。回退本 PR 的合并提交即可。

@@ -29,8 +29,6 @@
 //!   hidden layer, group or clip frame reads as locked or hidden too.
 //! - `selected` reports whether the object is in the app's selection.
 
-#![allow(dead_code)]
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::App;
@@ -373,7 +371,7 @@ fn record(rows: &mut Vec<TreeRow>, total: &mut usize, truncated: &mut bool, row:
 }
 
 /// The row kind of an object kind.
-fn row_kind(kind: &ShapeKind) -> RowKind {
+pub(crate) fn row_kind(kind: &ShapeKind) -> RowKind {
     match kind {
         ShapeKind::Group { .. } => RowKind::Group,
         ShapeKind::ClipFrame { .. } => RowKind::ClipFrame,
@@ -384,7 +382,7 @@ fn row_kind(kind: &ShapeKind) -> RowKind {
 }
 
 /// Whether an object kind holds children a disclosure triangle can show.
-fn is_container(kind: &ShapeKind) -> bool {
+pub(crate) fn is_container(kind: &ShapeKind) -> bool {
     matches!(
         kind,
         ShapeKind::Group { .. } | ShapeKind::ClipFrame { .. }
