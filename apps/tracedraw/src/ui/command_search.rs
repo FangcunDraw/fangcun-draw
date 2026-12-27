@@ -262,6 +262,8 @@ pub struct CommandSearch {
     /// The menu commands, then the settings, then the tools, gathered
     /// when the box opens.
     pub entries: Vec<Found>,
+    /// Names, menu paths and search terms are translated when gathered.
+    entries_language: Option<String>,
     /// The text box takes the keyboard on the next frame.
     focus: bool,
     /// Wait for the newly opened panel to take its share of the canvas.
@@ -269,12 +271,25 @@ pub struct CommandSearch {
 }
 
 impl CommandSearch {
+    /// Result positions can change when translated names start matching.
+    fn highlighted_id(&self, favorites: &[String], recent: &[String]) -> Option<String> {
+        rows(&self.entries, &self.query, favorites, recent)
+            .into_iter()
+            .filter_map(|row| match row {
+                Row::Item(i) => self.entries.get(i),
+                Row::Title(_) => None,
+            })
+            .nth(self.selected)
+            .map(Found::id)
+    }
+
     /// Open the box empty; the commands are gathered when it is drawn.
     pub fn open(&mut self) {
         self.open = true;
         self.query.clear();
         self.selected = 0;
         self.entries.clear();
+        self.entries_language = None;
         self.focus = true;
     }
 
@@ -715,15 +730,30 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if !app.command_search.open {
         return;
     }
-    if app.command_search.entries.is_empty() {
+    let language = crate::i18n::shown_language();
+    // A press may outlive a translation. Rows, stars and suggestions at
+    // the same position must not inherit an old pointer-down on release.
+    let results_id = egui::Id::new(("search_results", &language));
+    let translated = app
+        .command_search
+        .entries_language
+        .as_ref()
+        .is_some_and(|old| *old != language);
+    let favorites = app.settings.search_favorites.clone();
+    let recent = app.settings.search_recent.clone();
+    let previous = if translated {
+        app.command_search.highlighted_id(&favorites, &recent)
+    } else {
+        None
+    };
+    if app.command_search.entries.is_empty() || translated {
         app.command_search.entries = gather(app, ctx);
+        app.command_search.entries_language = Some(language);
     }
     let has_bitmap = super::menus::bitmap_selected(app);
     let blocked = |f: &Found| f.key == LOCAL_CUTOUT && !has_bitmap;
     let mut run: Option<Found> = None;
     let mut star_of: Option<String> = None;
-    let favorites = app.settings.search_favorites.clone();
-    let recent = app.settings.search_recent.clone();
     let size = box_size(app.settings.search_box_size, ctx.content_rect().size());
     let mut resized: Option<egui::Vec2> = None;
     let mut resize_done = false;
@@ -744,6 +774,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     i.consume_key(Modifiers::NONE, Key::Enter),
                 )
             });
+            // The key or click came from the old screen. Show the new
+            // order before accepting an activation, even if a match vanished.
+            let enter = enter && !translated;
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut st.query)
                     .hint_text(tr("command_search.hint"))
@@ -760,9 +793,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
             }
             let edit = edit.rich_tip(tr("command_search.keys"));
-            if edit.changed() {
-                st.selected = 0;
-            }
             let list = rows(&st.entries, &st.query, &favorites, &recent);
             // The rows that can be chosen, as places in the list.
             let items: Vec<usize> = list
@@ -771,6 +801,19 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 .filter(|(_, r)| matches!(r, Row::Item(_)))
                 .map(|(n, _)| n)
                 .collect();
+            if edit.changed() {
+                st.selected = 0;
+            } else if translated {
+                st.selected = previous
+                    .as_ref()
+                    .and_then(|id| {
+                        items.iter().position(|&n| match list.get(n) {
+                            Some(Row::Item(i)) => st.entries.get(*i).is_some_and(|f| f.id() == *id),
+                            _ => false,
+                        })
+                    })
+                    .unwrap_or(0);
+            }
             let suggestions = if items.is_empty() {
                 nearby_names(&st.entries, &st.query)
             } else {
@@ -801,14 +844,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 );
                 for (i, name) in suggestions.into_iter().enumerate() {
                     let chosen = i == st.selected;
-                    let response = ui.scope(|ui| {
+                    let response = ui.push_id((results_id, i), |ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                         ui.add(crate::ui::btn_icons::Ib::selectable_text(
                             chosen, "dialog.find_all", name.clone(),
                         )).rich_tip(&name)
                     }).inner;
                     // Only fill the query. The next Enter can run a match.
-                    if response.clicked() || (chosen && enter) {
+                    if (response.clicked() && !translated) || (chosen && enter) {
                         st.query = name;
                         st.selected = 0;
                         edit.request_focus();
@@ -822,10 +865,17 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             // frame's size as its room, so a list that shrank to the one
             // or two rows of a narrow search stayed that small after.
             ui.set_min_height(size.y);
-            egui::ScrollArea::vertical()
+            let mut scroll = egui::ScrollArea::vertical()
                 .max_height(size.y)
-                .auto_shrink([false, false])
-                .show_rows(ui, row_h, list.len(), |ui, lines| {
+                .auto_shrink([false, false]);
+            // show_rows only builds visible rows. Bring the retained
+            // selection into the new viewport even if it moved far away.
+            if let Some(n) = chosen_line.filter(|_| translated) {
+                let top = n as f32 * (row_h + ui.spacing().item_spacing.y);
+                scroll = scroll.vertical_scroll_offset((top - size.y * 0.5).max(0.));
+            }
+            ui.push_id(results_id, |ui| {
+                scroll.show_rows(ui, row_h, list.len(), |ui, lines| {
                     for n in lines {
                         let (rect, resp) = ui.allocate_exact_size(
                             egui::vec2(ui.available_width(), row_h),
@@ -859,7 +909,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         if chosen || resp.hovered() {
                             ui.painter().rect_filled(rect, 3.0, Tokens::tool_hover());
                         }
-                        if chosen && (up || down) {
+                        if chosen && (up || down || translated) {
                             resp.scroll_to_me(None);
                         }
                         let reason = blocked(f).then(|| tr("aiimg.need_bitmap"));
@@ -934,13 +984,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                             };
                             star(ui.painter(), star_rect.center(), 7.0, starred, c);
                         }
-                        if star_resp.clicked() {
+                        if star_resp.clicked() && !translated {
                             star_of = Some(id);
-                        } else if resp.clicked() {
+                        } else if resp.clicked() && !translated {
                             run = Some(f.clone());
                         }
                     }
                 });
+            });
             // The browser version: the keys a browser keeps are shown with
             // their alternatives here too, so say where the list's keys come
             // from.
@@ -1055,6 +1106,102 @@ mod tests {
 
     fn entry(key: &str, name: &str, place: &str, shortcut: &str) -> Found {
         Found::new(key, name.into(), place.into(), shortcut.into())
+    }
+
+    #[test]
+    fn translated_results_do_not_run_the_old_row_number() {
+        // In French, Close ("Fermer") also matches "f" before Find.
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.command_search.open();
+        app.command_search.query = "f".into();
+        let frame = |app: &mut App, enter: bool| {
+            let mut input = egui::RawInput::default();
+            if enter {
+                for pressed in [true, false] {
+                    input.events.push(egui::Event::Key {
+                        key: Key::Enter,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+            }
+            let mut out = ctx.run_ui(input, |ui| show(app, ui.ctx()));
+            out.textures_delta.clear();
+        };
+        let find = "menu.edit.find_and_replace";
+        crate::i18n::with_thread_language("en", || {
+            frame(&mut app, false);
+            let st = &mut app.command_search;
+            st.selected = rows(&st.entries, &st.query, &[], &[])
+                .into_iter()
+                .filter_map(|row| match row {
+                    Row::Item(i) => st.entries.get(i),
+                    Row::Title(_) => None,
+                })
+                .position(|f| f.key == find)
+                .expect("Find and Replace");
+        });
+        let old = app.command_search.selected;
+        crate::i18n::with_thread_language("fr", || {
+            frame(&mut app, true);
+            let st = &app.command_search;
+            assert!(st.open);
+            assert_eq!(st.query, "f");
+            assert!(app.pending_command.is_none());
+            assert_ne!(st.selected, old);
+            assert_eq!(st.highlighted_id(&[], &[]).as_deref(), Some(find));
+            frame(&mut app, true);
+            assert_eq!(app.pending_command.as_deref(), Some(find));
+        });
+    }
+
+    #[test]
+    fn translated_results_cancel_a_held_pointer() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.command_search.open();
+        app.command_search.query = "Find and Replace".into();
+        let frame = |app: &mut App, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO, egui::vec2(760., 620.),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| show(app, ui.ctx()));
+            out.textures_delta.clear();
+            let label = tr("menu.edit.find_and_replace");
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + egui::vec2(4., 6.)),
+                _ => None,
+            })
+        };
+        let pointer = |pos, pressed| vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+            },
+        ];
+        let pos = crate::i18n::with_thread_language("en", || {
+            frame(&mut app, vec![]);
+            frame(&mut app, vec![]);
+            let pos = frame(&mut app, vec![]).expect("English result");
+            frame(&mut app, pointer(pos, true));
+            pos
+        });
+        crate::i18n::with_thread_language("fr", || {
+            frame(&mut app, vec![]);
+            let new = frame(&mut app, pointer(pos, false)).expect("French result");
+            assert!(app.command_search.open && app.pending_command.is_none());
+            // A fresh click on the translated result still activates it.
+            frame(&mut app, pointer(new, true));
+            frame(&mut app, pointer(new, false));
+            assert_eq!(app.pending_command.as_deref(), Some("menu.edit.find_and_replace"));
+        });
     }
 
     fn keys(entries: &[Found], q: &str) -> Vec<String> {
