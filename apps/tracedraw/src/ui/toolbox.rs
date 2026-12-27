@@ -778,10 +778,29 @@ fn tool_button(
     let active = group.tools.contains(&tool_now);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let has_flyout = listed.len() > 1;
+    let keyboard_group = egui::Id::new("toolbox_keyboard_flyout");
+    let keyboard_start = has_flyout && resp.has_focus() && ui.input_mut(|input| {
+        input.modifiers.matches_exact(egui::Modifiers::ALT)
+            && input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown)
+    });
+    if keyboard_start {
+        app.flyout_open = Some(gi);
+        ui.data_mut(|d| d.insert_temp(keyboard_group, gi));
+    }
+    let keyboard_open = ui.data(|d| d.get_temp::<usize>(keyboard_group)) == Some(gi);
+    let name = shown.name();
+    let keys = tool_keys(app, shown);
+    let accessible_name = if keys.is_empty() { name } else { format!("{name} ({keys})") };
+    resp.widget_info(|| egui::WidgetInfo::selected(
+        egui::WidgetType::SelectableLabel, true, active, &accessible_name,
+    ));
     let arrow_zone = Rect::from_min_max(rect.right_bottom() - Vec2::splat(10.0), rect.max);
     // The active tool's button stands out with an accent frame;
     // hovering tints a button blue.
     crate::theme::paint_icon_button(ui.painter(), rect, resp.hovered(), active);
+    if resp.has_focus() {
+        ui.painter().rect_stroke(rect.shrink(1.0), 3.0, Stroke::new(1.0, Tokens::text()), egui::StrokeKind::Inside);
+    }
     // The icon's box grows with the button size (16 to 40 px), shrunk
     // with a button squeezed to fit a short column.
     let icon_side = crate::theme::icon_in(side, Tokens::tool_button(), Tokens::tool_icon());
@@ -856,7 +875,9 @@ fn tool_button(
         // crosses other buttons, which swapped the list each time, so its
         // tools were hard to reach (#4081).
         let rest_id = resp.id.with("flyout_rest");
-        let passing = resp.hovered() && app.flyout_open.is_some_and(|o| o != gi);
+        let passing = resp.hovered()
+            && app.flyout_open.is_some_and(|o| o != gi)
+            && ui.data(|d| d.get_temp::<usize>(keyboard_group)).is_none();
         let switch = if passing {
             let now = ui.input(|i| i.time);
             // Heading for the open list (the pointer inside the wedge from
@@ -931,7 +952,10 @@ fn tool_button(
         }
     }
     if app.flyout_open == Some(gi) {
-        flyout(app, ui, gi, rect, dock);
+        flyout(app, ui, gi, &resp, dock, keyboard_start, keyboard_open);
+    }
+    if keyboard_open && app.flyout_open != Some(gi) {
+        ui.data_mut(|d| d.remove::<usize>(keyboard_group));
     }
     if primary_released {
         ui.ctx().data_mut(|d| d.remove::<bool>(flyout_press_id));
@@ -941,8 +965,17 @@ fn tool_button(
 /// The flyout of group `gi`, opened beside its button: to the right of a
 /// toolbox on the left or floating, to the left of one on the right,
 /// below one along the top and above one along the bottom.
-fn flyout(app: &mut App, ui: &mut Ui, gi: usize, button: Rect, dock: crate::ui::bars::Dock) {
+fn flyout(
+    app: &mut App,
+    ui: &mut Ui,
+    gi: usize,
+    trigger: &egui::Response,
+    dock: crate::ui::bars::Dock,
+    keyboard_start: bool,
+    keyboard_open: bool,
+) {
     use crate::ui::bars::Dock;
+    let button = trigger.rect;
     let Some(group) = GROUPS.get(gi) else {
         return;
     };
@@ -1014,7 +1047,13 @@ fn flyout(app: &mut App, ui: &mut Ui, gi: usize, button: Rect, dock: crate::ui::
                         let tool_now = app.toolbox_tool();
                         let current =
                             *t == tool_now || (*t == shown && !group.tools.contains(&tool_now));
-                        if rr.hovered() {
+                        rr.widget_info(|| egui::WidgetInfo::selected(
+                            egui::WidgetType::SelectableLabel, true, current, t.name(),
+                        ));
+                        if keyboard_start && *t == shown {
+                            rr.request_focus();
+                        }
+                        if rr.hovered() || rr.has_focus() {
                             ui.painter().rect_filled(r, 0.0, Tokens::tool_hover());
                         }
                         // A check mark beside the tool the button shows.
@@ -1098,7 +1137,12 @@ fn flyout(app: &mut App, ui: &mut Ui, gi: usize, button: Rect, dock: crate::ui::
             p.x <= button.max.x + 2.0 && p.x >= button.min.x - 4.0
         }
     });
-    if close || clicked_elsewhere || (away && !over_toolbox) {
+    let escape = keyboard_open
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    if escape || (close && keyboard_open) {
+        trigger.request_focus();
+    }
+    if close || escape || clicked_elsewhere || (!keyboard_open && away && !over_toolbox) {
         app.flyout_open = None;
     }
     // Where the pointer last was on this list's button, and where the list
