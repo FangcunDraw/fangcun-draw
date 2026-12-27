@@ -4231,7 +4231,7 @@ fn pages(app: &mut App, ui: &mut Ui) {
         });
     }
     if let Some((page, to)) = reorder {
-        if app.doc().page(page).is_some() && to < app.doc().pages.len() {
+        if app.doc().page(page).is_ok() && to < app.doc().pages.len() {
             app.run(Command::MovePage { page, to });
         }
     }
