@@ -1,20 +1,49 @@
 //! Shared, keyboard-safe modal chrome for destructive confirmations and names.
 use crate::dialog_model::{
-    DialogButton as Button, DialogModel, TextInputSpec, MAX_INPUT_CHARS, MAX_VISIBLE_BODY_LINES,
+    DialogButton as Button, DialogModel, MAX_INPUT_CHARS, MAX_VISIBLE_BODY_LINES, TextInputSpec,
 };
 use crate::i18n::tr;
 use crate::theme::Tokens;
-use crate::ui::btn_icons::{draw_b, Ib, B};
+use crate::ui::btn_icons::{B, Ib, draw_b};
 use crate::ui::tips::{self, RichTip};
 use egui::{Context, Id, Key, Modifiers, RichText, Ui};
 
 const RETURN_FOCUS: &str = "modal_template_return_focus";
+const RESUME_FOCUS: &str = "modal_template_resume_focus";
+
+/// egui restricts interaction using the previous pass's modal layer.
+/// Registering the invoker in the first pass after dismissal therefore
+/// clears its focus. Restore it once after registration, including when a
+/// new dialog opens immediately. Never override a different focus target.
+fn resume_invoker(ctx: &Context) {
+    let Some(id) = ctx.data_mut(|data| {
+        data.remove_temp::<Option<Id>>(Id::new(RESUME_FOCUS))
+            .flatten()
+    }) else {
+        return;
+    };
+    let Some(widget) = ctx.viewport(|v| v.this_pass.widgets.get(id).copied()) else {
+        return;
+    };
+    if !widget.enabled || !widget.sense.is_focusable() || ctx.input(|i| i.pointer.any_pressed()) {
+        return;
+    }
+    ctx.memory_mut(|memory| {
+        if memory.focused().is_none()
+            && memory.had_focus_last_frame(id)
+            && !memory.allows_interaction(widget.layer_id)
+        {
+            memory.request_focus(id);
+        }
+    });
+}
 
 /// The global Escape handler also comes here, even when the popup has
 /// already been removed from App. Keep only the invoker ID, never input.
 pub(super) fn restore_focus(ctx: &Context) {
     let Some(previous) = ctx.data_mut(|data| data.remove_temp::<Option<Id>>(Id::new(RETURN_FOCUS)))
     else {
+        resume_invoker(ctx);
         return;
     };
     ctx.memory_mut(|memory| {
@@ -192,6 +221,7 @@ fn contents(ui: &mut Ui, model: &DialogModel, input: Option<&mut String>) -> Con
 }
 
 fn show(ctx: &Context, model: &DialogModel, input: Option<&mut String>) -> Option<Button> {
+    resume_invoker(ctx);
     let focused = ctx.memory(|memory| memory.focused());
     let opening = ctx.data_mut(|data| {
         let id = Id::new(RETURN_FOCUS);
@@ -243,6 +273,10 @@ fn show(ctx: &Context, model: &DialogModel, input: Option<&mut String>) -> Optio
     };
     if action.is_some() {
         restore_focus(ctx);
+        if let Some(id) = ctx.memory(|memory| memory.focused()) {
+            ctx.data_mut(|data| data.insert_temp(Id::new(RESUME_FOCUS), Some(id)));
+            ctx.request_repaint();
+        }
     } else {
         let target = if opening || modal.backdrop_response.clicked() {
             Some(controls.secondary)
@@ -271,7 +305,7 @@ mod tests {
     use crate::app::App;
     use crate::ui::dialogs::{self, Dialog};
     use egui::{Event, Pos2};
-    use tracedraw_core::{document::Guide, Color, Command};
+    use tracedraw_core::{Color, Command, document::Guide};
 
     fn frame(ctx: &Context, app: &mut App, events: Vec<Event>) {
         let input = egui::RawInput {
@@ -372,6 +406,9 @@ mod tests {
         frame(&ctx, &mut app, vec![Event::Text("Draft".into())]);
         frame(&ctx, &mut app, key(Key::Escape));
         assert!(matches!(app.dialog, Dialog::None));
+        assert!(ctx.memory(|memory| memory.has_focus(Id::new("invoker"))));
+        // Focus must survive the first normal frame after the modal goes away.
+        frame(&ctx, &mut app, vec![]);
         assert!(ctx.memory(|memory| memory.has_focus(Id::new("invoker"))));
         assert_eq!(app.page_guides()[0].name, None);
 
