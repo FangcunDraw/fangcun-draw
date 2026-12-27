@@ -14,7 +14,8 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     notice_frame(crate::theme::link_color()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if let Some(run) = &app.ai_image.progress {
-            let stage = if run.state() == ProgressState::Queued {
+            let round = app.ai_image.current_round();
+            let stage = if run.state() == ProgressState::Queued || round.is_some_and(|(_, _, queued)| queued) {
                 tr("aigen.progress_preparing")
             } else if app.ai_image.downloading() {
                 tr("aigen.progress_receiving")
@@ -36,6 +37,12 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
                     ui.strong(stage);
                     ui.label(count);
                 });
+            }
+            if let Some((current, rounds, _)) = round.filter(|(_, total, _)| *total > 1) {
+                ui.add(egui::Label::new(trf("aigen.round_current", &[
+                    ("current", &current.to_string()),
+                    ("rounds", &rounds.to_string()),
+                ])).wrap());
             }
             pictures(ui, run);
         } else {

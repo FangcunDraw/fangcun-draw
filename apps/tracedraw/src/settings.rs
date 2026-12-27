@@ -377,6 +377,13 @@ pub struct Settings {
     /// kept on this computer only. Built-in presets are not stored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assistant_presets: Vec<crate::assistant::presets::Preset>,
+    /// Local image prompts. Never include these in assistant commands.
+    #[serde(
+        default,
+        with = "crate::preset_manager::images",
+        skip_serializing_if = "crate::preset_manager::PresetManager::is_empty"
+    )]
+    pub(crate) image_prompt_presets: crate::preset_manager::PresetManager,
     /// Local assistant session summaries, with no prompts or document data.
     #[serde(default, skip_serializing_if = "crate::assistant::sessions::Store::is_default")]
     pub(crate) assistant_sessions: crate::assistant::sessions::Store,
@@ -3808,6 +3815,7 @@ impl Default for Settings {
             interface_terms: Vec::new(),
             saved_palettes: Vec::new(),
             assistant_presets: Vec::new(),
+            image_prompt_presets: Default::default(),
             assistant_sessions: Default::default(),
             recent_files: Vec::new(),
             recent_documents: default_recent_documents(),
@@ -4298,6 +4306,7 @@ impl Settings {
         Settings {
             saved_palettes: self.saved_palettes.clone(),
             assistant_presets: self.assistant_presets.clone(),
+            image_prompt_presets: self.image_prompt_presets.clone(),
             assistant_sessions: self.assistant_sessions.clone(),
             recent_files: self.recent_files.clone(),
             last_dir: self.last_dir.clone(),

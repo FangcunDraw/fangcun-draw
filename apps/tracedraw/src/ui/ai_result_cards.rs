@@ -1,0 +1,515 @@
+//! Thumbnail tools share the gallery's existing command dispatch.
+use super::texture;
+use crate::ai_result_actions::{ResultAction, ResultActions, ResultStatus};
+use crate::app::App;
+use crate::i18n::tr;
+use crate::theme::Tokens;
+use crate::ui::{btn_icons, tips::RichTip};
+use egui::{vec2, Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Select,
+    Enlarge,
+    Again,
+    Download,
+    Insert,
+    Discard,
+}
+
+const TOOLS: [(Action, &str); 4] = [
+    (Action::Enlarge, "aigen.gallery_enlarge"),
+    (Action::Again, "aigen.make_again"),
+    (Action::Download, "options.download"),
+    (Action::Insert, "aigen.place_again"),
+];
+const DISCARD: &str = "aigen.discard";
+
+fn card_id(index: usize) -> Id {
+    Id::new(("aigen_result_card", index))
+}
+
+fn enabled(model: &ResultActions, tool: Action) -> bool {
+    match tool {
+        Action::Again => model.available(ResultAction::Reroll),
+        Action::Download => model.available(ResultAction::SaveAs),
+        Action::Insert => !model.busy() && model.available(ResultAction::Insert),
+        Action::Discard => model.available(ResultAction::Discard),
+        Action::Select | Action::Enlarge => true,
+    }
+}
+
+fn button(ui: &Ui, rect: Rect, id: Id, key: &str, enabled: bool) -> bool {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let button = ui.interact(rect, id.with(key), sense).rich_tip_with(|| {
+        let note = match key {
+            "aigen.gallery_enlarge" => "aigen.gallery_enlarge_note",
+            "aigen.make_again" => "aigen.make_again_note",
+            DISCARD => "aigen.discard_note",
+            _ => return tr(key),
+        };
+        crate::ui::tips::pair(key, note)
+    });
+    button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, tr(key)));
+    if button.gained_focus() {
+        button.scroll_to_me(None);
+    }
+    let hot = enabled && (button.hovered() || button.has_focus());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 6.0, Tokens::field());
+    let border = if hot {
+        crate::theme::link_color()
+    } else {
+        Tokens::border()
+    };
+    painter.rect_stroke(
+        rect,
+        6.0,
+        Stroke::new(if hot { 2.0 } else { 1.0 }, border),
+        StrokeKind::Inside,
+    );
+    let icon = Rect::from_center_size(rect.center(), Vec2::splat((rect.width() - 6.0).min(17.0)));
+    btn_icons::draw(
+        painter,
+        icon,
+        key,
+        if enabled {
+            Tokens::text()
+        } else {
+            Tokens::icon_off()
+        },
+    );
+    // The first click already acted. Do not also insert a copy on release
+    // of the second click or repeat the action while Enter is held down.
+    enabled
+        && button.clicked()
+        && !button.double_clicked()
+        && !button.triple_clicked()
+        && !ui.input(|input| {
+            input.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::Enter | egui::Key::Space,
+                        repeat: true,
+                        pressed: true,
+                        ..
+                    }
+                )
+            })
+        })
+}
+
+fn shade(ui: &Ui, area: Rect) {
+    let bottom = Tokens::panel().gamma_multiply(0.95);
+    let mut fade = egui::Mesh::default();
+    fade.colored_vertex(area.left_top(), Color32::TRANSPARENT);
+    fade.colored_vertex(area.right_top(), Color32::TRANSPARENT);
+    fade.colored_vertex(area.right_bottom(), bottom);
+    fade.colored_vertex(area.left_bottom(), bottom);
+    fade.add_triangle(0, 1, 2);
+    fade.add_triangle(0, 2, 3);
+    ui.painter().add(egui::Shape::mesh(fade));
+}
+
+/// Reserve all rows before hover so exposing the tools never moves the grid.
+fn card(
+    ui: &mut Ui,
+    id: Id,
+    tex: &egui::TextureHandle,
+    width: f32,
+    model: ResultActions,
+    compared: bool,
+) -> Option<Action> {
+    const PAD: f32 = 5.0;
+    const GAP: f32 = 2.0;
+    let side = (width - 2.0 * PAD).clamp(1.0, 28.0);
+    let pitch = side + GAP;
+    let columns = if width >= 4.0 * pitch - GAP + 2.0 * PAD {
+        4
+    } else if width >= 2.0 * pitch - GAP + 2.0 * PAD {
+        2
+    } else {
+        1
+    };
+    let bar_h = (TOOLS.len() / columns) as f32 * pitch - GAP;
+    let height = width.max(bar_h + 36.0);
+    let (_, rect) = ui.allocate_space(vec2(width, height));
+    // Capture the card before egui advances focus on Tab. Otherwise the
+    // controls would vanish on the frame in which the first takes focus.
+    let focus = ui.memory(|m| m.focused());
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .rich_tip_with(|| tr("aigen.candidate_note"));
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::SelectableLabel,
+            true,
+            model.selected(),
+            tr("aigen.candidate_note"),
+        )
+    });
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+    let reveal = ui.rect_contains_pointer(rect)
+        || response.has_focus()
+        || focus == Some(id)
+        || focus == Some(id.with(DISCARD))
+        || TOOLS.iter().any(|(_, key)| focus == Some(id.with(*key)));
+    let painter = ui.painter();
+    painter.rect_filled(rect, 8.0, Tokens::panel());
+    let size = tex.size_vec2();
+    let scale = ((width - 4.0) / size.x).min((height - 4.0) / size.y);
+    let image = Rect::from_center_size(rect.center(), size * scale);
+    egui::Image::new((tex.id(), image.size()))
+        .corner_radius(6)
+        .paint_at(ui, image);
+    let mut hit = response.clicked().then_some(Action::Select);
+    if reveal {
+        let top = rect.bottom() - PAD - bar_h;
+        let left = rect.center().x - (columns as f32 * pitch - GAP) / 2.0;
+        let mut area = rect.shrink(3.0);
+        area.min.y = (top - 16.0).max(area.top());
+        shade(ui, area);
+        for (n, (tool, key)) in TOOLS.iter().copied().enumerate() {
+            let pos = egui::pos2(
+                left + (n % columns) as f32 * pitch,
+                top + (n / columns) as f32 * pitch,
+            );
+            let target = Rect::from_min_size(pos, Vec2::splat(side));
+            let available = enabled(&model, tool);
+            if button(ui, target, id, key, available) {
+                hit = Some(tool);
+            } else if !available
+                && response
+                    .interact_pointer_pos()
+                    .is_some_and(|pos| target.contains(pos))
+            {
+                // A disabled tool senses hover only. Its parent must not
+                // turn a click on the tool into a change of selection.
+                hit = None;
+            }
+        }
+    }
+    let cross = Rect::from_min_size(rect.right_top() + vec2(-27.0, PAD), Vec2::splat(22.0));
+    if button(ui, cross, id, DISCARD, enabled(&model, Action::Discard)) {
+        hit = Some(Action::Discard);
+    }
+    let stroke = if model.selected() {
+        Stroke::new(2.5, crate::theme::link_color())
+    } else if compared {
+        Stroke::new(1.0, crate::theme::link_color())
+    } else {
+        Stroke::new(1.0, Tokens::border())
+    };
+    painter.rect_stroke(rect, 8.0, stroke, StrokeKind::Inside);
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect.shrink(3.0),
+            5.0,
+            Stroke::new(1.5, Tokens::text()),
+            StrokeKind::Inside,
+        );
+    }
+    hit
+}
+
+pub(super) fn grid(
+    app: &App,
+    ui: &mut Ui,
+    shown: usize,
+    compare: Option<usize>,
+) -> Option<(usize, Action)> {
+    let available = ui.available_width();
+    let count = app.ai_image.results.len();
+    let width = if count == 1 {
+        available.min(240.0)
+    } else if available >= 166.0 {
+        ((available - 6.0) / 2.0).floor().min(136.0)
+    } else {
+        available.min(136.0)
+    };
+    if width < 34.0 {
+        return None;
+    }
+    let busy = app.ai_image.busy();
+    let mut selected = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+        for (index, result) in app.ai_image.results.iter().enumerate() {
+            let Some(tex) = texture(ui.ctx(), &result.png) else {
+                continue;
+            };
+            let model =
+                ResultActions::new(ResultStatus::Ready, shown == index, count > 1, true, busy);
+            if let Some(action) = card(
+                ui,
+                card_id(index),
+                &tex,
+                width,
+                model,
+                compare == Some(index),
+            ) {
+                selected = Some((index, action));
+            }
+        }
+    });
+    selected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai_image::GenImage;
+    use egui::{Event, Key, Modifiers, Pos2};
+
+    fn sample() -> App {
+        crate::ai_gallery::reset();
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = true;
+        app.ai_image.prompt = "Mountain postcard".into();
+        for warm in [true, false] {
+            let image = image::RgbaImage::from_fn(120, 120, |x, y| {
+                let x = x as i32;
+                let y = y as i32;
+                let sky = if warm {
+                    [254, 221, 181]
+                } else {
+                    [188, 221, 247]
+                };
+                let peak = if warm { [205, 108, 78] } else { [60, 107, 143] };
+                let [r, g, b] = if y > 68 + (x - 36).abs() / 2 {
+                    [30, 77, 92]
+                } else if y > 34 + (x - 82).abs() * 2 / 3 {
+                    peak
+                } else if (x - 37).pow(2) + (y - 38).pow(2) < 17 * 17 {
+                    [255, 163, 71]
+                } else {
+                    sky
+                };
+                image::Rgba([r, g, b, 255])
+            });
+            app.ai_image.results.push(GenImage {
+                png: crate::bitmap_fx::encode(&image).expect("encode sample"),
+                width: 120,
+                height: 120,
+            });
+        }
+        app
+    }
+
+    fn key(key: Key) -> Vec<Event> {
+        [true, false]
+            .into_iter()
+            .map(|pressed| Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            })
+            .collect()
+    }
+
+    fn draw(
+        ctx: &egui::Context,
+        width: f32,
+        events: Vec<Event>,
+        mut show: impl FnMut(&mut Ui),
+    ) -> egui::FullOutput {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 1000.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                show(ui);
+                assert!(ui.min_rect().right() <= width + 0.5, "{:?}", ui.min_rect());
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    #[test]
+    fn tab_reaches_and_activates_each_tool_on_the_target_card() {
+        let app = sample();
+        let ctx = crate::theme::ui_context();
+        let id = card_id(1);
+        let frame = |events| {
+            let mut result = None;
+            draw(&ctx, 180., events, |ui| result = grid(&app, ui, 0, None));
+            result
+        };
+        frame(vec![]);
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame(vec![]);
+        for (action, label) in TOOLS {
+            assert_eq!(frame(key(Key::Tab)), None);
+            assert_eq!(ctx.memory(|m| m.focused()), Some(id.with(label)));
+            assert_eq!(frame(key(Key::Enter)), Some((1, action)));
+        }
+        let busy = ResultActions::new(ResultStatus::Ready, true, true, true, true);
+        assert!(!enabled(&busy, Action::Again));
+        assert!(!enabled(&busy, Action::Insert));
+        assert!(enabled(&busy, Action::Download));
+    }
+
+    #[test]
+    fn card_actions_reuse_the_batch_and_insert_only_one_picture() {
+        let mut app = sample();
+        let ctx = crate::theme::ui_context();
+        let frame = |app: &mut App, events| {
+            draw(&ctx, 340., events, |ui| super::super::results(app, ui));
+        };
+        frame(&mut app, vec![]);
+        let undo = app.engine.undo_len();
+        app.ai_image.prompt = "edited".into();
+        let press = |app: &mut App, name: &str| {
+            ctx.memory_mut(|m| m.request_focus(card_id(1).with(name)));
+            frame(app, key(Key::Enter));
+        };
+        press(&mut app, "aigen.make_again");
+        assert_eq!(app.ai_image.prompt, "Mountain postcard");
+        assert_eq!(app.ai_image.result_index, 1);
+        assert!(!app.ai_image.busy() && app.ai_image.sent.is_empty());
+        assert_eq!(app.engine.undo_len(), undo);
+        app.ai_image.result_index = 0;
+        // Click the actual overlay on the other card twice in quick
+        // succession. The second release must not insert another image.
+        let target = ctx
+            .read_response(card_id(1).with("aigen.place_again"))
+            .expect("insert tool")
+            .rect
+            .center();
+        frame(&mut app, vec![Event::PointerMoved(target)]);
+        for _ in 0..2 {
+            for pressed in [true, false] {
+                frame(
+                    &mut app,
+                    vec![Event::PointerButton {
+                        pos: target,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    }],
+                );
+            }
+        }
+        assert_eq!(app.engine.undo_len(), undo + 1);
+        assert_eq!(app.ai_image.result_index, 1);
+        app.engine.undo().expect("undo insertion");
+        assert_eq!(app.engine.undo_len(), undo);
+        crate::ai_gallery::reset();
+    }
+
+    #[test]
+    fn disabled_tools_do_not_select_the_compared_picture_while_busy() {
+        let mut app = sample();
+        let pictures = std::mem::take(&mut app.ai_image.results);
+        app.generate_from_panel();
+        assert!(app.ai_image.busy());
+        app.ai_image.results = pictures;
+        let ctx = crate::theme::ui_context();
+        let frame = |app: &mut App, events| {
+            draw(&ctx, 340., events, |ui| super::super::results(app, ui));
+        };
+        frame(&mut app, vec![]);
+        crate::ai_gallery::gallery_mut(|g| g.set_compare(1, 0, 2));
+        let id = card_id(1);
+        let center = ctx.read_response(id).expect("second card").rect.center();
+        frame(&mut app, vec![Event::PointerMoved(center)]);
+        let undo = app.engine.undo_len();
+        app.ai_image.prompt = "edited".into();
+        for name in ["aigen.place_again", "aigen.make_again"] {
+            let pos = ctx
+                .read_response(id.with(name))
+                .expect("disabled tool")
+                .rect
+                .center();
+            frame(&mut app, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(
+                    &mut app,
+                    vec![Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    }],
+                );
+            }
+            assert_eq!(app.ai_image.result_index, 0);
+            assert_eq!(crate::ai_gallery::gallery(|g| g.compare), Some(1));
+            assert_eq!(app.ai_image.prompt, "edited");
+            assert_eq!(app.engine.undo_len(), undo);
+            assert!(app.ai_image.sent.is_empty() && app.ai_image.busy());
+        }
+        app.ai_image_cancel();
+        crate::ai_gallery::reset();
+    }
+
+    #[test]
+    fn ui_pr413_shots() {
+        crate::i18n::with_thread_language("en", || {
+            let app = sample();
+            for width in [140., 180., 240., 340., 560.] {
+                let ctx = crate::theme::ui_context();
+                ctx.enable_accesskit();
+                let render = |events| {
+                    let mut bounds = Rect::NOTHING;
+                    let out = draw(&ctx, width, events, |ui| {
+                        grid(&app, ui, 0, Some(1));
+                        bounds = ui.min_rect();
+                    });
+                    (
+                        bounds,
+                        out.platform_output
+                            .accesskit_update
+                            .expect("accessible grid"),
+                    )
+                };
+                let (original, _) = render(vec![]);
+                let (hover, tree) = render(vec![Event::PointerMoved(egui::pos2(20., 20.))]);
+                assert_eq!(original, hover);
+                let mut rows = Vec::new();
+                for (_, key) in TOOLS {
+                    assert!(btn_icons::has(key));
+                    let label = tr(key);
+                    let b = tree
+                        .nodes
+                        .iter()
+                        .find_map(|(_, node)| {
+                            (node.role() == egui::accesskit::Role::Button
+                                && node.label() == Some(label.as_str()))
+                            .then(|| node.bounds())
+                            .flatten()
+                        })
+                        .expect("labeled action");
+                    assert!(b.x0 >= 0.0 && b.x1 <= f64::from(width));
+                    rows.push(b.y0);
+                }
+                rows.dedup();
+                assert_eq!(
+                    rows.len(),
+                    if width == 180. || width == 240. { 2 } else { 1 }
+                );
+            }
+        });
+        if std::env::var_os("FANGCUN_SHOTS").is_some() {
+            let mut app = sample();
+            crate::batch_shot::render("413", 322., 542., |ui| {
+                ui.memory_mut(|m| m.request_focus(card_id(0).with("aigen.gallery_enlarge")));
+                super::super::results(&mut app, ui);
+            });
+        }
+        crate::ai_gallery::reset();
+    }
+}

@@ -18,12 +18,15 @@
 mod action_lines;
 mod ai;
 mod ai_candidates;
+mod ai_empty_state;
 mod ai_gallery;
 mod ai_image;
 pub mod ai_image_result;
+mod ai_panel_chrome;
 mod ai_photo;
 mod ai_progress;
 mod ai_reference_order;
+mod ai_result_actions;
 mod ai_retry;
 mod arrowhead_library;
 mod ai_vectorize;
@@ -172,6 +175,7 @@ mod frame_gen;
 mod frame_type;
 mod fx;
 mod gather_pages;
+mod generation_controls;
 mod github;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu;
@@ -316,12 +320,14 @@ mod plugins;
 mod pmd_open;
 mod preflight;
 mod prefs;
+mod preset_manager;
 mod print_layout;
 mod print_merge;
 #[cfg(all(unix, not(any(target_arch = "wasm32", target_os = "android"))))]
 mod printer_query;
 mod printers;
 mod properties_sections;
+mod provider_card;
 #[cfg(target_os = "windows")]
 mod win_print;
 mod qr;

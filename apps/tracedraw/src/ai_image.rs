@@ -22,6 +22,7 @@ use tracedraw_core::document::{Shape, ShapeKind};
 use tracedraw_core::{Command, Rect, ShapeId};
 
 mod generation;
+pub(crate) mod rounds;
 pub(crate) mod sizing;
 
 /// The kinds of image service.
@@ -1307,6 +1308,8 @@ pub struct ImageSession {
     /// Picture count is independent of the number of HTTP requests.
     pub(crate) progress: Option<crate::ai_progress::Progress>,
     samples: Option<generation::Samples>,
+    order: Option<rounds::Order>,
+    pub(crate) outcome: Option<rounds::Outcome>,
     /// The picture links being downloaded, each on its own thread.
     pending_links: Vec<PendingLink>,
     total: usize,
@@ -1355,6 +1358,8 @@ impl Default for ImageSession {
             pending: Vec::new(),
             progress: None,
             samples: None,
+            order: None,
+            outcome: None,
             pending_links: Vec::new(),
             total: 0,
             made: 0,
@@ -1367,10 +1372,25 @@ impl Default for ImageSession {
 }
 
 impl ImageSession {
+    pub(crate) fn forget_model_list(&mut self) {
+        self.models.clear();
+        self.models_scope = None;
+        self.models_fallback = false;
+        let count = self.pending.len();
+        self.pending.retain(|p| !matches!(p.job, Job::Models));
+        if !self.busy()
+            && (self.pending.len() != count
+                || matches!(self.status, ImageStatus::Listed(_) | ImageStatus::Failed(_)))
+        {
+            self.status = ImageStatus::Idle;
+        }
+    }
+
     pub fn busy(&self) -> bool {
         !self.pending.is_empty()
             || !self.pending_links.is_empty()
             || self.samples.as_ref().is_some_and(|s| !s.jobs.is_empty())
+            || self.round_queued()
     }
 
     /// The note to show while a request waits to be sent again because
@@ -1454,7 +1474,8 @@ impl App {
             let link = self.ai_image.pending_links.remove(index);
             came = true;
             match result {
-                Ok(files) => {
+                Ok(mut files) => {
+                    self.ai_image.limit_pictures(&mut files);
                     // The pictures go into the candidate pool (E10) and
                     // into the results, and are placed as they come.
                     let pictures = crate::ai_candidates::pictures_into_pool(
@@ -1740,6 +1761,7 @@ impl App {
 
     pub(crate) fn ai_image_begin(&mut self, total: usize) {
         self.ai_image.progress = None;
+        self.ai_image.outcome = None;
         self.ai_image.result_index = 0;
         self.ai_image.total = total;
         self.ai_image.made = 0;
@@ -1749,11 +1771,19 @@ impl App {
 
     /// The docker's Generate, for its mode.
     pub fn ai_generate(&mut self) {
+        self.ai_generate_order(false);
+    }
+
+    fn ai_generate_order(&mut self, panel: bool) {
+        if self.ai_image.mode != Mode::Draw && self.ai_image.busy() {
+            return;
+        }
+        self.ai_image.outcome = None;
         // The gallery keeps the parameters of this order, so the
         // pictures that come can be made again the same way (#179).
         crate::ai_gallery::gallery_mut(|g| g.begin_order(crate::ai_gallery::panel_params(self)));
         match self.ai_image.mode {
-            Mode::Create => self.ai_create(false),
+            Mode::Create => self.ai_create_order(false, panel),
             Mode::Vector => self.ai_create(true),
             Mode::Remix => self.ai_remix(),
             Mode::Draw => self.ai_draw(),
@@ -1866,13 +1896,7 @@ impl App {
             .get(provider.settings_key())
             .cloned()
             .unwrap_or_else(|| provider.default_model().to_string());
-        // A key for the previous endpoint must never be sent to the new one.
-        self.ai.key.clear();
-        self.settings.ai.key.clear();
-        self.ai.models.clear();
-        self.ai_image.models.clear();
-        self.ai_image.models_scope = None;
-        self.ai_image.models_fallback = false;
+        self.ai_forget_service();
     }
 
     /// Add the selected picture (or the selection drawn as one) to the
@@ -1987,6 +2011,10 @@ impl App {
     /// Create image (or vectors): pictures from the prompt, with the
     /// reference picture when there is one, placed on the page.
     pub fn ai_create(&mut self, vector: bool) {
+        self.ai_create_order(vector, false);
+    }
+
+    fn ai_create_order(&mut self, vector: bool, panel: bool) {
         if self.ai_image.busy() {
             return;
         }
@@ -2017,23 +2045,13 @@ impl App {
         if s.source.is_some() {
             prompt = format!("Use the attached picture as the reference.\n\n{prompt}");
         }
-        let count = s.count.clamp(1, MAX_COUNT);
         if self.settings.ai.mock {
-            // Offline mock: sample pictures need no service, key or model.
-            let requests = count as usize;
-            self.begin_pictures(requests, count);
-            self.ai_image.results.clear();
-            // Each Generate replaces the candidates as well (E10).
-            self.ai_candidates.clear();
-            for _ in 0..requests {
-                self.ai_image_send(Self::mock_request(), Job::Generate { vector });
-            }
+            self.start_create(None, vector, panel);
             return;
         }
         let Some(prefs) = self.ai_image_prefs() else {
             return;
         };
-        let key = self.ai.key.clone();
         let aspect = self.ai_aspect();
         let size = match sizing::plan(prefs.provider, &prefs.model(), aspect, self.ai_image.resolution) {
             Ok(size) => size,
@@ -2043,21 +2061,8 @@ impl App {
             }
         };
         let reference = self.ai_image.source.as_ref().map(|s| s.png.clone());
-        // Gemini and OpenRouter answer one picture a request, and so do
-        // edits.
-        let requests = picture_requests(prefs.provider, reference.is_some(), count);
-        self.begin_pictures(requests, count);
-        self.ai_image.results.clear();
-        // Each Generate replaces the candidates as well (E10).
-        self.ai_candidates.clear();
-        for _ in 0..requests {
-            let http = match &reference {
-                Some(png) => build_reference_sized(&prefs, &key, &prompt, png, aspect, Some(&size)),
-                None => build_generate_sized(&prefs, &key, &prompt, aspect, count, Some(&size)),
-            };
-            self.ai_image_send(http, Job::Generate { vector });
-        }
-        self.poll_ai_image();
+        let request = rounds::PictureRequest { prefs, prompt, reference, aspect, size };
+        self.start_create(Some(request), vector, panel);
     }
 
     /// Create vectors with the drawing service: an SVG drawing imported
@@ -2260,6 +2265,7 @@ impl App {
     /// Stop waiting (answers are dropped when they come).
     pub fn ai_image_cancel(&mut self) {
         if self.ai_image.busy() {
+            self.ai_image.end_order(true);
             self.ai_image.pending.clear();
             self.ai_image.pending_links.clear();
             self.ai_image.samples = None;
@@ -2275,6 +2281,9 @@ impl App {
     pub fn poll_ai_image(&mut self) -> bool {
         if !self.ai_features_on() {
             self.ai_image_cancel();
+            return false;
+        }
+        if !self.advance_create_order() {
             return false;
         }
         if self.ai_image.samples.is_some() {
@@ -2311,6 +2320,7 @@ impl App {
                         self.ai_image.status = ImageStatus::Idle;
                         continue;
                     }
+                    self.ai_image.note_response(&result);
                     self.ai_image_receive(result, p.job);
                 }
                 None => i += 1,
@@ -2366,10 +2376,7 @@ impl App {
         // The answer, kept for the candidate pool: it says where the
         // pictures came from (base64 in the answer, a `data:` address, or
         // a link).
-        let answer_body = result
-            .as_ref()
-            .map(|r| r.body.clone())
-            .unwrap_or_default();
+        let answer_body = rounds::success_body(&result);
         // An answer that carries its pictures as base64 or as a link
         // comes through the candidate pool (E10): a link is downloaded
         // there, with every hop of it checked before it is asked for, and
@@ -2385,7 +2392,8 @@ impl App {
                 Some(e) => Err(e),
                 None => parse_images(provider, &r),
             })
-            .and_then(|files| {
+            .and_then(|mut files| {
+                self.ai_image.limit_pictures(&mut files);
                 let pngs: Vec<GenImage> = files
                     .iter()
                     .filter_map(|f| to_png(f))
@@ -2479,6 +2487,7 @@ impl App {
     }
 
     fn ai_image_finish(&mut self, done: usize) {
+        let done = self.ai_image.finish_round(done);
         self.ai_image.update_progress();
         self.ai_image.status = if self.ai_image.busy() {
             ImageStatus::Waiting {

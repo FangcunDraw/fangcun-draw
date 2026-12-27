@@ -1019,6 +1019,23 @@ impl App {
         }
     }
 
+    /// An endpoint change invalidates both model lists, including unfinished
+    /// lookups. Never consume another service's key, consent or test result.
+    /// A drawing request is not a model lookup and stays in flight.
+    pub(crate) fn ai_forget_service(&mut self) {
+        self.ai.key.clear();
+        self.settings.ai.key.clear();
+        self.settings.ai.remember_key = false;
+        self.ai.models.clear();
+        if self.ai.pending.as_ref().is_some_and(|p| matches!(p.job, Job::Models)) {
+            self.ai_cancel();
+        }
+        if matches!(self.ai.status, AiStatus::Listed(_) | AiStatus::Failed(_)) {
+            self.ai.status = AiStatus::Idle;
+        }
+        self.ai_image.forget_model_list();
+    }
+
     /// Fetch the service's list of models for the model lists.
     pub fn ai_fetch_models(&mut self) {
         if !self.ai_features_on() {

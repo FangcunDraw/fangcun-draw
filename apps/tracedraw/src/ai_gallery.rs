@@ -327,18 +327,21 @@ pub fn fill_panel(app: &mut App, params: &GenParams) {
     app.ai_image.style = params.style;
     app.ai_image.palette = params.palette;
     app.ai_image.source = params.source.clone();
-    // The picture service and the model, as they were when the picture
-    // was made. A known service follows the picture; an address of the
-    // user's stays as the user has it.
+    // A custom address and the built-in OpenAI service use the same
+    // image adapter, but they must never share credentials.
     if params.custom {
         if !params.endpoint.trim().is_empty() {
-            app.settings.ai.endpoint = params.endpoint.clone();
+            let prefs = &mut app.settings.ai;
+            let before = (prefs.provider, prefs.endpoint());
+            prefs.provider = crate::ai::Provider::OpenAiCompatible;
+            prefs.endpoint.clone_from(&params.endpoint);
+            if before != (prefs.provider, prefs.endpoint()) {
+                app.ai_forget_service();
+            }
         }
     } else {
-        let current = app.ai_image_prefs().map(|p| p.provider);
-        if current != Some(params.provider) {
-            app.ai_image_set_provider(params.provider);
-        }
+        // This checks the actual service, not just the adapter enum.
+        app.ai_image_set_provider(params.provider);
     }
     if !params.model.trim().is_empty() {
         app.settings.ai.image_model = params.model.clone();
@@ -650,6 +653,43 @@ mod tests {
         // the user: the address stays, so the service it names stays.
         let prefs = app.ai_image_prefs();
         assert_eq!(prefs.map(|p| p.provider), Some(ImageProvider::OpenAi));
+    }
+
+    #[test]
+    fn restoring_a_custom_picture_never_carries_a_key_between_compatible_services() {
+        let mut app = App::headless();
+        app.settings.ai.provider = crate::ai::Provider::OpenAiCompatible;
+        app.settings.ai.endpoint = "https://example.org/v1/chat/completions".into();
+        app.settings.ai.image_model = "local-model".into();
+        let custom = panel_params(&app);
+        assert!(custom.custom);
+        app.ai_image_set_provider(ImageProvider::OpenAi);
+        let built_in = panel_params(&app);
+        assert!(!built_in.custom);
+        app.ai.key = "session-example".into();
+        app.settings.ai.key = "saved-example".into();
+        app.settings.ai.remember_key = true;
+        app.ai.models.push("text-from-built-in".into());
+        app.ai_image.models.push("image-from-built-in".into());
+        app.ai_image.models_scope = app.ai_image_prefs().map(|p| (p.provider, p.endpoint()));
+        app.ai_image.models_fallback = true;
+        fill_panel(&mut app, &custom);
+        assert_eq!(app.settings.ai.endpoint, custom.endpoint);
+        assert_eq!(app.settings.ai.image_model, "local-model");
+        assert!(app.ai.key.is_empty() && app.settings.ai.key.is_empty());
+        assert!(!app.settings.ai.remember_key);
+        assert!(app.ai.models.is_empty() && app.ai_image.models.is_empty());
+        assert!(app.ai_image.models_scope.is_none() && !app.ai_image.models_fallback);
+
+        // The same target keeps its key. The built-in target must not.
+        app.ai.key = "custom-example".into();
+        app.settings.ai.remember_key = true;
+        fill_panel(&mut app, &custom);
+        assert!(app.ai.key == "custom-example" && app.settings.ai.remember_key);
+        fill_panel(&mut app, &built_in);
+        assert_eq!(app.settings.ai.image_support(), crate::ai::ImageSupport::OpenAi);
+        assert!(app.ai.key.is_empty() && !app.settings.ai.remember_key);
+        assert!(app.ai.sent.is_empty() && app.ai_image.sent.is_empty());
     }
 
     /// A known service follows the picture it was made with.
