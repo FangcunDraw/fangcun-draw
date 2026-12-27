@@ -12,6 +12,7 @@ use crate::app::App;
 use crate::i18n::tr;
 use crate::theme::{self, Tokens};
 use crate::tools::Tool;
+use crate::ui::panel_style;
 use crate::ui::tips::RichTip;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -540,9 +541,7 @@ pub fn hints_docker(app: &mut App, ui: &mut Ui) {
 }
 
 fn title(ui: &mut Ui, text: &str) {
-    ui.add_space(6.0);
-    ui.label(egui::RichText::new(text).font(theme::bold(18.0)));
-    ui.add_space(6.0);
+    panel_style::section_title(ui, text);
 }
 
 /// The widest a step's picture grows, in points.
@@ -612,15 +611,24 @@ fn bullet_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 fn home(app: &mut App, ui: &mut Ui) -> Option<HintPage> {
     let mut go = None;
-    title(ui, &tr("hint.home"));
-    rich(ui, &tr("hint.home_intro"));
-    ui.add_space(4.0);
-    for t in Topic::ALL {
-        bullet_row(ui, |ui| {
-            if link(ui, &t.title()).clicked() {
-                go = Some(HintPage::Topic(t));
-            }
+    panel_style::panel_card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            panel_style::section_title(ui, &tr("hint.home"));
+            panel_style::badge(ui, Topic::ALL.len());
         });
+        panel_style::muted_hint(ui, &tr("hint.home_intro"));
+    });
+    for t in Topic::ALL {
+        let title = t.title();
+        let link = panel_style::chip(ui, &title).rich_tip(title);
+        #[cfg(test)]
+        if t == Topic::Lines {
+            ui.data_mut(|data| data.insert_temp(egui::Id::new("hint_lines_row"), link.rect));
+        }
+        if link.clicked() {
+            go = Some(HintPage::Topic(t));
+        }
     }
     learn_more(app, ui, &tr("hint.app_help"), crate::help::HOME);
     go
@@ -878,7 +886,7 @@ fn learn_more(app: &mut App, ui: &mut Ui, label: &str, topic: &str) {
     ui.add_space(10.0);
     ui.separator();
     ui.add_space(4.0);
-    ui.label(egui::RichText::new(tr("hint.learn_more")).font(theme::bold(18.0)));
+    panel_style::section_title(ui, &tr("hint.learn_more"));
     ui.add_space(8.0);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
@@ -932,7 +940,7 @@ fn nav_bar(app: &mut App, ui: &mut Ui) {
         }
     }
     house(p, home_r.center(), Tokens::icon());
-    let off = Color32::from_rgb(0xB0, 0xB0, 0xB0);
+    let off = Tokens::icon_off();
     arrow(
         p,
         back_r.center(),
@@ -1130,5 +1138,50 @@ mod tests {
         assert_eq!(emphasize_keys("Ctrl+drag"), "**Ctrl**+drag");
         assert_eq!(emphasize_keys("Hold Alt"), "Hold **Alt**");
         assert_eq!(emphasize_keys("Ctrlキーを押す"), "**Ctrl**キーを押す");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn ui_pr369_shots() {
+    let saved = theme::theme();
+    for mode in [theme::Theme::Light, theme::Theme::HighContrast] {
+        for width in [180., 340.] {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            App::setup_context(&ctx);
+            theme::set_theme(mode);
+            let mut frame = |events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 480.))),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    hints_docker(&mut app, ui);
+                    assert!(ui.min_rect().width() <= width + 1.);
+                });
+                out.textures_delta.clear();
+            };
+            frame(Vec::new());
+            frame(Vec::new());
+            let row = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new("hint_lines_row"))).unwrap();
+            assert!(ctx.content_rect().contains_rect(row));
+            let pos = row.center();
+            for pressed in [true, false] {
+                frame(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+                    },
+                ]);
+            }
+            assert_eq!(app.hints.current(), HintPage::Topic(Topic::Lines));
+        }
+    }
+    theme::set_theme(saved);
+    if std::env::var_os("FANGCUN_SHOTS").is_some() {
+        let mut app = App::headless();
+        crate::batch_shot::render("369", 320., 560., |ui| hints_docker(&mut app, ui));
     }
 }

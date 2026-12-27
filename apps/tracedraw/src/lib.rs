@@ -79,6 +79,7 @@ mod crop_tool;
 mod curve_join;
 mod defaults;
 mod describe;
+pub mod design_tokens;
 #[cfg(test)]
 mod devanagari_join_tests;
 mod dictionary_download;
