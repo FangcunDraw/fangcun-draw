@@ -50,6 +50,7 @@ pub mod cursors;
 pub mod curve_edit;
 pub mod defaults_dialog;
 pub mod detached;
+mod mini_map;
 pub mod dialogs;
 mod imposition_wizard;
 pub mod dimension_bar;
@@ -1859,6 +1860,8 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
     // Scrollbars, document navigator, page tabs, Navigator button.
     window_bars::window_bars(app, ui, full, canvas_rect, ruler);
     help_strip::draw(app, ui, canvas_rect);
+    // The mini map in the canvas's bottom right corner (E147).
+    mini_map::mini_map(app, ui, canvas_rect);
 
     if app.show_rulers {
         rulers::rulers(app, ui, full);
