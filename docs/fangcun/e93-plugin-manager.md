@@ -188,3 +188,5 @@ cargo build -p tracedraw
 删除 `apps/tracedraw/src/plugin_manager.rs` 与 `docs/fangcun/e93-plugin-manager.md`，并移除
 `apps/tracedraw/src/lib.rs` 中的 `mod plugin_manager;` 一行即可。该模块自包含，没有其他模块
 引用，也没有界面或语言包改动，回退不影响插件清单、工具契约、沙箱、审计或安装管理。
+
+本模块的测试只覆盖自身的纯逻辑，不涉及既有界面的字体选择器测试。
