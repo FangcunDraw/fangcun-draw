@@ -29,7 +29,6 @@ const BOX_EDGE: Color32 = Color32::from_rgb(0x2F, 0x6D, 0xB5);
 enum Icon {
     Align(Align),
     Distribute(Distribute),
-    To(AlignTo),
     Extent(DistributeTo),
     Outline,
     RowsColumns,
@@ -208,30 +207,6 @@ fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
             Distribute::Bottom => distribute_picture(&pen(true), 2),
             Distribute::SpacingV => distribute_picture(&pen(true), 3),
         },
-        Icon::To(to) => {
-            let pen = pen(false);
-            match to {
-                AlignTo::ActiveObject => {
-                    pen.frame(1.5, 6.0, 9.5, 14.0, 1.0);
-                    pen.block(6.5, 2.0, 14.5, 10.0);
-                }
-                AlignTo::PageEdge => {
-                    pen.frame(3.0, 1.5, 13.0, 14.5, 1.2);
-                    pen.block(3.0, 6.0, 7.5, 10.0);
-                }
-                AlignTo::PageCenter => {
-                    pen.frame(3.0, 1.5, 13.0, 14.5, 1.2);
-                    pen.block(5.75, 6.0, 10.25, 10.0);
-                }
-                AlignTo::Grid => {
-                    for i in 0..4 {
-                        let t = 2.0 + 4.0 * i as f32;
-                        pen.line(t, 2.0, t, 14.0, 0.9);
-                        pen.line(2.0, t, 14.0, t, 0.9);
-                    }
-                }
-            }
-        }
         Icon::Extent(to) => {
             let pen = pen(false);
             match to {
@@ -390,6 +365,10 @@ fn button(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool, pressed: bool) -> R
             Tokens::icon_off()
         },
     );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tip));
+    if enabled && resp.has_focus() {
+        ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, Tokens::text()), egui::StrokeKind::Inside);
+    }
     resp.rich_tip(tip)
 }
 
@@ -668,6 +647,24 @@ fn rows_columns_row(app: &mut App, ui: &mut Ui) {
 /// Draw the docker.
 pub fn align_distribute(app: &mut App, ui: &mut Ui) {
     let has = !app.selection.is_empty();
+    ui.label(tr("docker.align_to"));
+    crate::ui::keynav::ComboBox::from_id_salt("align_reference")
+        .width((ui.available_width() - 6.0).clamp(60.0, 220.0))
+        .selected_text(tr(align_to_key(app.align_to)))
+        .show_ui(ui, |ui| {
+            for to in [
+                AlignTo::ActiveObject,
+                AlignTo::PageEdge,
+                AlignTo::PageCenter,
+                AlignTo::Grid,
+            ] {
+                if ui.selectable_label(app.align_to == to, tr(align_to_key(to))).clicked() {
+                    app.align_to = to;
+                    ui.close();
+                }
+            }
+        });
+    ui.add_space(4.0);
     ui.label(egui::RichText::new(tr("docker.align")).font(crate::theme::bold(13.0)));
     ui.add_space(2.0);
     ui.horizontal_wrapped(|ui| {
@@ -693,41 +690,17 @@ pub fn align_distribute(app: &mut App, ui: &mut Ui) {
         }
     });
     ui.add_space(4.0);
-    ui.label(tr("docker.align_to"));
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        for to in [
-            AlignTo::ActiveObject,
-            AlignTo::PageEdge,
-            AlignTo::PageCenter,
-            AlignTo::Grid,
-        ] {
-            if button(
-                ui,
-                Icon::To(to),
-                &tr(align_to_key(to)),
-                true,
-                app.align_to == to,
-            )
-            .clicked()
-            {
-                app.align_to = to;
-            }
-        }
-        gap(ui);
-        if button(
-            ui,
-            Icon::Outline,
-            &tr("docker.align_use_outline"),
-            true,
-            app.align_use_outline,
-        )
-        .clicked()
-        {
-            app.align_use_outline = !app.align_use_outline;
-        }
-    });
-    dim(ui, tr(align_to_key(app.align_to)));
+    if button(
+        ui,
+        Icon::Outline,
+        &tr("docker.align_use_outline"),
+        true,
+        app.align_use_outline,
+    )
+    .clicked()
+    {
+        app.align_use_outline = !app.align_use_outline;
+    }
     ui.add_space(4.0);
     ui.separator();
     ui.label(egui::RichText::new(tr("docker.distribute")).font(crate::theme::bold(13.0)));
@@ -758,7 +731,7 @@ pub fn align_distribute(app: &mut App, ui: &mut Ui) {
     });
     ui.add_space(4.0);
     ui.label(tr("docker.distribute_to"));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         for (to, key) in [
             (DistributeTo::Selection, "docker.distribute_selection"),
