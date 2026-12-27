@@ -163,23 +163,30 @@ pub(super) fn show(
         }
         if resp.has_focus() {
             let key = ui.input_mut(|i| {
-                if i.consume_key(egui::Modifiers::NONE, Key::ArrowRight) {
-                    Some(TabKey::Right)
-                } else if i.consume_key(egui::Modifiers::NONE, Key::ArrowLeft) {
-                    Some(TabKey::Left)
-                } else {
-                    None
-                }
+                // Modified arrows can belong to a user-defined shortcut.
+                let key = i.events.iter().find_map(|event| match event {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() && matches!(key, Key::ArrowLeft | Key::ArrowRight) => {
+                        Some(*key)
+                    }
+                    _ => None,
+                })?;
+                i.consume_key(egui::Modifiers::NONE, key)
+                    .then_some(if key == Key::ArrowRight {
+                        TabKey::Right
+                    } else {
+                        TabKey::Left
+                    })
             });
             if let Some(tab) = key
                 .and_then(|key| step(k, tabs.len(), key))
                 .and_then(|i| tabs.get(i))
             {
                 next = Some(*tab);
-                ui.memory_mut(|m| {
-                    m.request_focus(tab_id(place, *tab));
-                    m.move_focus(egui::FocusDirection::None);
-                });
             }
         }
     }
@@ -226,6 +233,18 @@ pub(super) fn show(
     }
     if let Some(tab) = next.filter(|t| *t != front) {
         click_tab(app, place, tab);
+        // Pinned panels can move the target to another group with no
+        // tab strip of its own. Keep keyboard navigation in this group.
+        let target =
+            if app.docker_place(tab) == Some(place) && app.docker_in_lower(place, tab) == lower {
+                tab
+            } else {
+                front
+            };
+        ui.memory_mut(|m| {
+            m.request_focus(tab_id(place, target));
+            m.move_focus(egui::FocusDirection::None);
+        });
         ui.ctx().request_repaint();
     }
     room
@@ -248,6 +267,46 @@ mod tests {
         app.docker_tab = DockerTab::Objects;
         app
     }
+    #[test]
+    fn modified_arrows_and_a_pinned_front_keep_the_original_focus() {
+        let ctx = crate::theme::ui_context();
+        let mut app = example();
+        let place = DockerPlace::Right;
+        let id = tab_id(place, DockerTab::Objects);
+        app.set_docker_locked(DockerTab::Objects, true);
+        let mut frame = |modifiers: Option<egui::Modifiers>| {
+            let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(320., 180.));
+            let mut input = egui::RawInput {
+                screen_rect: Some(area),
+                ..Default::default()
+            };
+            if let Some(modifiers) = modifiers {
+                input.events.push(egui::Event::Key {
+                    key: Key::ArrowRight,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                });
+            }
+            let mut out = ctx.run_ui(input, |ui| {
+                let front = app.docker_tab;
+                show(&mut app, ui, place, front, area);
+            });
+            out.textures_delta.clear();
+            app.docker_below(place)
+        };
+        frame(None);
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame(None);
+        assert_eq!(frame(Some(egui::Modifiers::SHIFT)), None);
+        assert_eq!(
+            frame(Some(egui::Modifiers::NONE)),
+            Some(DockerTab::Properties)
+        );
+        assert_eq!(ctx.memory(|m| m.focused()), Some(id));
+    }
+
     #[test]
     fn ui_pr372_shots() {
         let ctx = crate::theme::ui_context();
