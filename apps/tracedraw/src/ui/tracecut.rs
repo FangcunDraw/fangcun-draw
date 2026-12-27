@@ -235,6 +235,7 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
         }
     }
     let before = st.settings.clone();
+    let mut backup = None;
     // A long list of settings scrolls; the preview keeps its room.
     let action = egui::ScrollArea::vertical()
         .id_salt(("tracecut_settings", st.tool.id()))
@@ -258,6 +259,13 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
                         crate::tracecut::Outcome::Report(r) => r.customer_text.as_deref(),
                         _ => None,
                     });
+                // The estimate's figures, to become the order's receivable.
+                let deal = st.worked.as_ref()
+                    .filter(|w| app.tracecut_current(w, st.tool, &st.settings))
+                    .and_then(|w| match &w.outcome {
+                        crate::tracecut::Outcome::Report(r) => r.deal.clone(),
+                        _ => None,
+                    });
                 let count = app.settings.fc_history.len();
                 let printable = super::fc_history::show(ui, &mut app.settings.fc_history, current);
                 if count != app.settings.fc_history.len() && !app.settings.try_save() {
@@ -271,7 +279,7 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
                     ui.collapsing(tr("fc_ticket.title"), |ui| {
                         if let Some(b) = app.tracecut_selection_box() {
                             let size = format!("{:.2} × {:.2} mm", b.width(), b.height());
-                            let print = super::fc_ticket::show(ui, st.settings.cost.copies, &size, app);
+                            let print = super::fc_ticket::show(ui, st.settings.cost.copies, app.doc().pages.len() as u32, &size, app, deal.as_ref());
                             if let Some(text) = print {
                                 super::fc_print::save(app, &text, true);
                             }
@@ -279,6 +287,18 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
                             ui.small(tr("tracecut.empty_hint"));
                         }
                     });
+                });
+                ui.horizontal_wrapped(|ui| {
+                    use crate::ui::btn_icons::Ib;
+                    if ui.add(Ib::with_text("menu.file.save", tr("fc_bak.export"))).clicked() {
+                        backup = Some(0);
+                    }
+                    if ui.add(Ib::with_text("menu.file.open", tr("fc_bak.import"))).clicked() {
+                        backup = Some(1);
+                    }
+                    if ui.add(Ib::with_text("menu.file.export", tr("fc_bak.jobs"))).clicked() {
+                        backup = Some(2);
+                    }
                 });
                 let has_selection = !app.selection.is_empty();
                 super::fc_diecut::show(ui, app, has_selection);
@@ -293,6 +313,12 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
         })
         .inner;
     let (action, take_size) = action;
+    match backup {
+        Some(0) => super::fc_backup::export(app),
+        Some(1) => super::fc_backup::import(app),
+        Some(2) => super::fc_backup::jobs_csv(app),
+        _ => {}
+    }
     if take_size {
         // Folded Tray's face takes the selection's size.
         if let Some(b) = app.tracecut_selection_box() {

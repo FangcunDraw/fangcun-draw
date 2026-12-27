@@ -930,6 +930,9 @@ pub struct Settings {
     pub(crate) fc_history: crate::ui::fc_history::History,
     #[serde(default)]
     pub(crate) fc_next_order: u64,
+    /// The day ("YYYY-MM-DD") `fc_next_order` counts: it starts over daily.
+    #[serde(default)]
+    pub(crate) fc_order_day: String,
     #[serde(default)]
     pub(crate) fc_jobs: crate::ui::fc_jobs::Register,
     #[serde(default)]
@@ -3907,6 +3910,7 @@ impl Default for Settings {
             fc_materials: Default::default(),
             fc_history: Default::default(),
             fc_next_order: 1,
+            fc_order_day: String::new(),
             fc_jobs: Default::default(),
             hide_bbox_curve_tools: false,
             node_tracking: false,
@@ -4325,6 +4329,7 @@ impl Settings {
             fc_materials: self.fc_materials.clone(),
             fc_history: self.fc_history.clone(),
             fc_next_order: self.fc_next_order,
+            fc_order_day: self.fc_order_day.clone(),
             fc_jobs: self.fc_jobs.clone(),
             saved_palettes: self.saved_palettes.clone(),
             assistant_presets: self.assistant_presets.clone(),
@@ -5668,9 +5673,11 @@ mod tests {
     fn shop_records_survive_a_reset_of_preferences() {
         let mut s = Settings::default();
         s.fc_next_order = 7;
+        s.fc_order_day = "2026-12-28".into();
         s.ui_size = 1.5;
         let r = s.reset_keeping_history();
         assert_eq!(r.fc_next_order, 7);
+        assert_eq!(r.fc_order_day, "2026-12-28");
         assert_eq!(r.ui_size, 0.0);
     }
 

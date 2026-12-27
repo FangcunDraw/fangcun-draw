@@ -369,6 +369,16 @@ impl Default for CostSettings {
     }
 }
 
+/// A customer estimate's figures for the order desk, in the currency's
+/// units: what the customer pays and what the shop spends to make it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Deal {
+    pub total: f64,
+    /// The engine's cost plus the order fee.
+    pub base: f64,
+    pub currency: String,
+}
+
 /// A result to read: lines for the window, the first one for the status
 /// line.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -377,6 +387,8 @@ pub struct Report {
     /// Only the customer-facing estimate may supply clipboard text.
     pub customer_text: Option<String>,
     pub internal: Option<String>,
+    /// Set by a customer estimate only.
+    pub deal: Option<Deal>,
 }
 
 /// An area in the document's units, squared.
@@ -973,6 +985,7 @@ impl App {
         Report {
             customer_text: None,
             internal: None,
+            deal: None,
             lines: vec![
                 trf("tracecut.measure_length", &[("v", &fmt_len(u, m.length))]),
                 trf("tracecut.measure_area", &[("v", &fmt_area(u, m.area))]),
@@ -1018,6 +1031,7 @@ impl App {
         let report = Report {
             customer_text: None,
             internal: None,
+            deal: None,
             lines: vec![
                 trf("tracecut.time_total", &[("t", &fmt_time(est.total_s))]),
                 trf(
@@ -1086,14 +1100,14 @@ impl App {
         let r = cost::cost(&q, Some(&material), &services, &spec);
         if s.customer_quote {
             if outlines.is_empty() || !r.total.is_finite() {
-                return Report { lines: vec![tr("tracecut.quote_empty")], customer_text: None, internal: None };
+                return Report { lines: vec![tr("tracecut.quote_empty")], customer_text: None, internal: None, deal: None, };
             }
             // The cost engine already accounts for copies. Charge the setup fee once.
             let copies = s.copies.clamp(1, cost::MAX_COPIES);
             let Some(quote) = crate::fc_pricing::quote(
                 r.total, s.order_fee, s.markup_percent, s.minimum_charge, copies, s.quote_tiers,
             ) else {
-                return Report { lines: vec![tr("fc_price.invalid")], customer_text: None, internal: None };
+                return Report { lines: vec![tr("fc_price.invalid")], customer_text: None, internal: None, deal: None, };
             };
             let currency = s.currency.split_whitespace().collect::<Vec<_>>().join(" ");
             let mut lines = vec![
@@ -1115,6 +1129,11 @@ impl App {
                 lines,
                 customer_text: Some(text),
                 internal: Some(internal),
+                deal: Some(Deal {
+                    total: quote.total,
+                    base: r.total + s.order_fee,
+                    currency,
+                }),
             };
         }
         let unit = |u: cost::QtyUnit| match u {
@@ -1137,7 +1156,7 @@ impl App {
                 fmt_money(l.amount, &s.currency)
             ));
         }
-        Report { lines, customer_text: None, internal: None }
+        Report { lines, customer_text: None, internal: None, deal: None, }
     }
 }
 
