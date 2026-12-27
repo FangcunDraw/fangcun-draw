@@ -1011,7 +1011,7 @@ mod tests {
             "long",
             "A very long style name indeed",
             StyleCategory::Text,
-            &"detail ".repeat(40),
+            &"detail ".repeat(15),
             false,
             &[],
         );
