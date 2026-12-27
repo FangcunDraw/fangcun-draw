@@ -3,6 +3,8 @@
 //! document tabs, rulers and canvas in the middle, navigator and colour
 //! palette under the canvas, status bar at the bottom.
 
+#[cfg(any(debug_assertions, test))]
+mod component_gallery;
 pub mod about;
 mod about_season;
 pub mod hover_open;
@@ -429,6 +431,8 @@ fn set_window_title(ctx: &egui::Context, title: String) {
 }
 
 pub fn root(app: &mut App, ui: &mut Ui) {
+    #[cfg(debug_assertions)]
+    component_gallery::window(ui.ctx());
     let tour = tour::begin(app, ui.ctx());
     // The thank-you for the stars on GitHub, replayed from Help > About,
     // takes this frame's keys and clicks while it plays.
