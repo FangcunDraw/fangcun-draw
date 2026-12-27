@@ -669,6 +669,9 @@ fn protocol_key(protocol: ProviderProtocol) -> &'static str {
     }
 }
 
+#[path = "connection_secret.rs"]
+mod secret_input;
+
 fn group(app: &mut App, ui: &mut Ui, channel: Channel, key_input: &mut String) -> bool {
     let mut key_changed = false;
     let conn = app.settings.connections.channel_mut(channel);
@@ -763,17 +766,7 @@ fn group(app: &mut App, ui: &mut Ui, channel: Channel, key_input: &mut String) -
                             .desired_width(f32::INFINITY),
                     );
                 });
-                // The key itself: session memory only, masked, never saved.
-                field(ui, "conn.key_session", |ui| {
-                    key_changed = ui
-                        .add(
-                            egui::TextEdit::singleline(key_input)
-                                .password(true)
-                                .hint_text(tr("conn.key_session_hint"))
-                                .desired_width(f32::INFINITY),
-                        )
-                        .changed();
-                });
+                key_changed = secret_input::show(ui, channel, key_input);
                 key_status(ui, conn, key_input);
             });
         });

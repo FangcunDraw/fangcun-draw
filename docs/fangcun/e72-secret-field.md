@@ -8,14 +8,13 @@
 
 ## 范围与边界
 
-连接管理器里的密钥输入框，本 PR 只做它的状态与规则，不画任何界面：
+连接管理器里的密钥输入框支持
 显示/隐藏切换、清空、粘贴校验、一个很弱的「这看起来像不像密钥」提示、
 「仅存本机」说明和无障碍标签。
 
 - 值用 `assistant::provider::Secret` 保存，其 `Debug` 与 `Display` 只打印
   `***`；只有 `revealed()` 在可见时返回明文。
-- 模块不做界面，不加图标按钮，不接面板，不加 24 语言包键（留给后续 PR），
-  因此没有截图，也没有改 `docs/features.md` 或其他模块行为。
+- `ui/connection_secret.rs` 接入连接管理器的两个会话密钥框。显示切换仅影响当前字段，关闭面板后恢复隐藏。密钥仍按既有流程只存于本机会话，不进设置。
 - 不使用 `std::fs`、`std::env`、`std::process`、`SystemTime::now`、
   `Instant`、网络与线程，wasm32 可编译。
 - 非测试代码没有 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`，
@@ -57,7 +56,7 @@
 ## 掩码规则
 
 `masked_text()` 永远返回 `MASK_CHARS = 12` 个圆点（`U+2022`），与值是否存在、
-长度多少无关，因此掩码本身不泄露真实长度，也不泄露是否有值。
+长度多少无关。未聚焦时使用定长掩码，聚焦编辑时使用每字符一个圆点，让光标位置与输入一致。
 是否存在值请用 `has_value()`；`Display` 也只打印同一个掩码。
 `Debug` 只输出 `visible`、`has_value` 和掩码，不输出值，也不输出长度。
 
@@ -169,38 +168,15 @@ field.clear();
 pub mod secret_field;
 ```
 
-后续 PR 再做：输入框旁的眼睛/清除图标按钮、把 `SecretField` 接到连接管理器
-面板、`local_only_notice` 与无障碍标签的 24 语言包键，以及窄面板截图。
-本 PR 保持 Draft，不改界面。
+输入框始终按密码控件处理复制和辅助技术事件。眼睛按钮仅切换画面显示，粘贴和清空会清理旧的撤销记录。浏览器无法直接读取剪贴板时自动聚焦并提示使用粘贴快捷键。键盘粘贴与按钮粘贴都会拒绝换行，不改变原值。仅在值真正变化时通知原有能力检测逻辑。
 
-云端可运行以下命令验证：
+图标、提示和辅助标签复用主题和语言包。测试 `ui_pr329_shots` 覆盖 128、180、320 界面点的输入、无效粘贴、切换、清除和重新粘贴。设置 `FANGCUN_SHOTS` 可另存常规和 150% 渲染图。测试使用虚构密钥，不读取真实剪贴板。
 
 ```sh
 cargo test -p tracedraw --lib assistant::secret_field
-cargo clippy --workspace --tests
-cargo build -p tracedraw
-cargo build --target wasm32-unknown-unknown --profile web -p tracedraw
+cargo test -p tracedraw --lib ui::connections
 ```
 
-## 本地验证结果与未验证项
+## 回退
 
-本地环境没有 Rust 工具链（无 `cargo`、`rustfmt`、`clippy`、`rustc`），CI 才是权威：
-
-- 已完成：逐项对照真实源码核对了 `provider::Secret` 的
-  `new(impl Into<String>)`、`expose() -> &str`、`is_empty()` 与掩码式
-  `Debug`/`Display`，以及 `provider_profiles` 中公开的 `MAX_SECRET_LEN`
-  与 `SECRET_RUN_LEN`；确认没有调用该模块的私有函数；按编译器视角检查了
-  结构体字面量字段齐全、无遮蔽辅助函数名的局部变量、无悬垂临时值；
-  确认非测试代码没有 `unwrap`、`expect`、`panic!`、`todo!`、
-  `unimplemented!` 和裸索引，没有文件、时钟、环境、进程、网络、线程调用，
-  没有新增依赖，没有 em dash，未改动其他模块。
-- 未验证：真实编译与 `cargo test` 运行结果、clippy 告警、`rustfmt` 格式检查、
-  wasm32 构建；需要云端 CI 运行上面的命令确认。
-
-## 可回退方法
-
-删除 `apps/tracedraw/src/assistant/secret_field.rs`、
-`docs/fangcun/e72-secret-field.md`，并移除
-`apps/tracedraw/src/assistant/mod.rs` 中的 `pub mod secret_field;` 一行即可。
-该模块自包含，没有其他模块引用，也没有界面或语言包改动，回退不影响
-密钥引用、连接配置或其他功能。
+撤销本 PR 的合并提交。没有新增持久化字段，不需要迁移或删除本地连接数据。

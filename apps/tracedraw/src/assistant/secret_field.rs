@@ -27,8 +27,8 @@
 //!   echoes the input.
 //!
 //! The module does no file, network, clock, environment, process or
-//! thread access and is safe for the browser build. The icon buttons,
-//! the panel wiring and the 24 language packs come in a later change.
+//! thread access and is safe for the browser build. The connection manager
+//! draws the controls in ui/connection_secret.rs.
 
 use crate::assistant::provider::Secret;
 use crate::assistant::provider_profiles::SECRET_RUN_LEN;
