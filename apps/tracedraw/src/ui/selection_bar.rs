@@ -4,10 +4,10 @@
 //! drawing: how many objects are selected and the common actions (group,
 //! align, delete). The actions only open the existing commands
 //! (`App::group_selection`, `App::align_with` with the align docker's own
-//! reference setting, `App::delete_selection`); delete follows the object
-//! menu's behaviour and comes back with one undo. With nothing selected
-//! the bar is not drawn at all, and on a narrow drawing only the count
-//! stays.
+//! reference setting, `App::delete_command`, the toolbar's Delete);
+//! delete follows the object menu's behaviour and comes back with one
+//! undo. With nothing selected the bar is not drawn at all, and on a
+//! narrow drawing only the count stays.
 
 use crate::app::App;
 use crate::i18n::{tr, trf};
