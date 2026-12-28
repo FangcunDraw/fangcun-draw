@@ -341,11 +341,12 @@ impl Reader {
             if attempt > 0 {
                 std::thread::sleep(RETRY_PAUSE);
             }
-            let offered = self.offered();
-            if offered.is_empty() {
-                // No answer yet: the owner may be busy.
-                continue;
-            }
+            let offered = match self.offer() {
+                // Only an existing owner can answer a retry.
+                Offer::Empty => return None,
+                Offer::Silent => continue,
+                Offer::Types(types) => types,
+            };
             let types = image_types(&offered);
             if types.is_empty() {
                 // Text or files, not a picture.
