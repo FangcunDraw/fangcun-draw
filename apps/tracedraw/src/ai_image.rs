@@ -1408,6 +1408,8 @@ pub struct ImageSession {
     pub status: ImageStatus,
     /// Newest first.
     pub results: Vec<GenImage>,
+    pub(crate) generation_started: Option<web_time::Instant>,
+    pub(crate) queue_summary: String,
     /// The candidate previewed in Results. Previewing never changes the drawing.
     pub result_index: usize,
     /// Which results the gallery shows (E105): every attempt, only the
@@ -1507,6 +1509,8 @@ impl Default for ImageSession {
             info: false,
             status: ImageStatus::default(),
             results: Vec::new(),
+            generation_started: None,
+            queue_summary: String::new(),
             result_index: 0,
             result_filter: ResultFilter::default(),
             result_sort: ResultSort::default(),
@@ -1972,6 +1976,9 @@ impl App {
     }
 
     pub(crate) fn ai_image_begin(&mut self, total: usize) {
+        self.ai_image.generation_started = Some(web_time::Instant::now());
+        let prompt = if self.ai_image.mode == Mode::Remix { &self.ai_image.remix_prompt } else { &self.ai_image.prompt };
+        self.ai_image.queue_summary = prompt.trim().chars().take(48).collect();
         self.ai_image.progress = None;
         self.ai_image.outcome = None;
         self.ai_image.result_index = 0;

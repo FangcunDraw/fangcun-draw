@@ -80,6 +80,7 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
     }
     if app.ai_image.info {
         progress::show(app, ui);
+        progress::queue(app, ui);
         egui::ScrollArea::vertical()
             .id_salt("aigen_info")
             .auto_shrink([false, false])
@@ -92,6 +93,7 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
     let mode = app.ai_image.mode;
     if mode == Mode::Draw {
         progress::show(app, ui);
+        progress::queue(app, ui);
         mode_strip::drawing_page(app, ui);
         return;
     }
@@ -1719,6 +1721,7 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
     }
     if app.ai_image.busy() {
         progress::show(app, ui);
+        progress::queue(app, ui);
         // The service was busy: the request is about to go again.
         if let Some(note) = app.ai_image.retry_note() {
             notice_frame(Tokens::text_dim()).show(ui, |ui| {
