@@ -214,6 +214,16 @@ The layout puts the prompt first:
   reference images. A cancelled or incomplete round stops later rounds
   and keeps completed pictures. A request already sent may still be
   billed by the provider.
+- Random seed: the value the last generation asked with, a dice button
+  drawing a new one and a Lock seed checkbox (#419). Unlocked, a new
+  seed is drawn for every generation and the shown value is the one the
+  pictures asked with; locked, the same seed goes into every request,
+  so the same prompt gives the same picture on services that repeat it.
+  The seed rides along to Gemini (generationConfig) and OpenRouter
+  compatible services; the direct OpenAI image service takes no seed
+  parameter, and the panel says so while the value is still recorded.
+  The offline demo mock turns the seed into its sample picture, so a
+  locked seed repeats exactly.
 - Style and Color palette tiles, each section with Reset; a second
   click on a tile turns it off. A chevron folds both away to make room
   for the results.

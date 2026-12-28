@@ -4183,7 +4183,7 @@ fn fonts(app: &mut App, ui: &mut Ui) {
                 }
                 if missing {
                     let label = ui
-                        .colored_label(egui::Color32::from_rgb(200, 100, 0), tr("docker.missing"));
+                        .colored_label(Tokens::warning(), tr("docker.missing"));
                     if let Some(s) = tracedraw_text::fonts().substitute(f) {
                         label.rich_tip(trf("docker.missing_hint", &[("f", &s)]));
                     }

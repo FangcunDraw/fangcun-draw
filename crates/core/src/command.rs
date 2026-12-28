@@ -188,6 +188,12 @@ pub enum Command {
     SetSavedView {
         view: Option<crate::document::SavedView>,
     },
+    /// Keep the groups the Objects docker shows open, saved with the
+    /// drawing (E156). Like [`Command::SetSavedView`] it never becomes an
+    /// undo step and does not mark the drawing changed.
+    SetObjectsOpenGroups {
+        groups: std::collections::HashSet<crate::ShapeId>,
+    },
     /// Replace the review comments. Comments on pages that are gone are
     /// dropped; ids are kept, and repeated or missing (0) ones get a free
     /// number.
@@ -735,6 +741,7 @@ impl Command {
             self,
             Command::SetTimeTracker { .. }
                 | Command::SetSavedView { .. }
+                | Command::SetObjectsOpenGroups { .. }
                 | Command::SelectSame { .. }
         )
     }
@@ -763,6 +770,7 @@ impl Command {
                 | Command::SetSelectionGroup { .. }
                 | Command::SetTimeTracker { .. }
                 | Command::SetSavedView { .. }
+                | Command::SetObjectsOpenGroups { .. }
                 | Command::SetComments { .. }
                 | Command::SetObjectStyles { .. }
                 | Command::LinkObjectStyle { .. }
@@ -830,6 +838,7 @@ impl Command {
             Command::SetCmykProfile { .. } => "Color Management",
             Command::SetTimeTracker { .. } => "Time Tracker",
             Command::SetSavedView { .. } => "Saved View",
+            Command::SetObjectsOpenGroups { .. } => "Objects Panel",
             Command::SetComments { .. } => "Comments",
             Command::SetSelectionGroup { .. } => "Selection Group",
             Command::SetNodeTypes { .. } => "Node Type",
@@ -1288,6 +1297,9 @@ impl Command {
             }
             Command::SetSavedView { view } => {
                 doc.saved_view = *view;
+            }
+            Command::SetObjectsOpenGroups { groups } => {
+                doc.objects_open_groups = groups.clone();
             }
             Command::SetCmykProfile { profile } => {
                 doc.cmyk_profile = profile.clone();

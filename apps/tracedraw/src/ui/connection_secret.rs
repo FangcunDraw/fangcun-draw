@@ -1,5 +1,5 @@
 //! E72. Session keys are never copied into the saved connection settings.
-use super::{accent_ink, error_ink, notice, tr, Channel, Id, Tokens, Ui};
+use super::{notice, tr, BannerVariant, Channel, Id, Tokens, Ui};
 use crate::assistant::secret_field::{KeyShape, SecretField};
 use egui::{Event, TextEdit};
 
@@ -153,14 +153,14 @@ pub(super) fn show(ui: &mut Ui, channel: Channel, value: &mut String) -> bool {
             .color(Tokens::text_dim()),
     );
     if let Some(key) = view.warning {
-        notice(ui, &tr(key), error_ink());
+        notice(ui, &tr(key), BannerVariant::Error);
     } else if field.has_value() {
-        let key = match field.shape_hint() {
-            KeyShape::LooksLikeKey => "conn.key_likely",
-            KeyShape::TooShort => "conn.key_short",
-            _ => "conn.key_unknown",
+        let (key, ink) = match field.shape_hint() {
+            KeyShape::LooksLikeKey => ("conn.key_likely", Tokens::info()),
+            KeyShape::TooShort => ("conn.key_short", Tokens::warning()),
+            _ => ("conn.key_unknown", Tokens::warning()),
         };
-        ui.label(egui::RichText::new(tr(key)).size(11.0).color(accent_ink()));
+        ui.label(egui::RichText::new(tr(key)).size(11.0).color(ink));
     }
     ui.add_space(5.0);
     changed

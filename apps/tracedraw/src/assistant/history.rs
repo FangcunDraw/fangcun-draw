@@ -17,7 +17,8 @@ pub(crate) struct Entry {
     version: u64,
     pub name: &'static str,
     pub count: usize,
-    pub time: String,
+    /// Unix seconds when the step committed, for the relative time text.
+    pub at: i64,
 }
 
 /// A button press may span frames, document switches or even an undo/redo.
@@ -61,10 +62,7 @@ pub(super) fn track<E>(
                 version,
                 name,
                 count,
-                time: jiff::Timestamp::now()
-                    .to_zoned(crate::time_tracker::local_zone())
-                    .strftime("%H:%M:%S")
-                    .to_string(),
+                at: jiff::Timestamp::now().as_second(),
             };
             let history = &mut app.assistant_history;
             history.entries.push_front(entry);

@@ -49,9 +49,9 @@ impl ClockState {
 
     fn color(self) -> Color32 {
         match self {
-            ClockState::Recording => Color32::from_rgb(0xD8, 0x2C, 0x2C),
-            ClockState::Idle => Color32::from_rgb(0xE0, 0x9A, 0x1A),
-            ClockState::Paused | ClockState::NoTask => Color32::from_gray(0xA8),
+            ClockState::Recording => Tokens::info(),
+            ClockState::Idle => Tokens::warning(),
+            ClockState::Paused | ClockState::NoTask => Tokens::text_dim(),
         }
     }
 }

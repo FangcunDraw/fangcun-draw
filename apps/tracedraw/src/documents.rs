@@ -66,6 +66,9 @@ pub struct DocSlot {
     pub pivots: crate::app::Pivots,
     /// The layer made active in the Objects docker.
     pub picked_layer: Option<tracedraw_core::LayerId>,
+    /// The groups the Objects docker shows open in this window (E156),
+    /// kept with the window as the fold is.
+    pub objects_open_groups: std::collections::HashSet<ShapeId>,
     /// The layers picked with Ctrl or Shift in the Objects docker
     /// (#3966), kept with the window as the pick is.
     pub selected_layers: Vec<tracedraw_core::LayerId>,
@@ -111,6 +114,7 @@ impl Default for DocSlot {
             units: Default::default(),
             pivots: Default::default(),
             picked_layer: None,
+            objects_open_groups: Default::default(),
             selected_layers: Vec::new(),
             raster: Default::default(),
             page_rasters: Default::default(),
@@ -140,6 +144,7 @@ impl App {
         std::mem::swap(&mut self.page_views, &mut slot.page_views);
         std::mem::swap(&mut self.open_view_pending, &mut slot.open_view_pending);
         std::mem::swap(&mut self.picked_layer, &mut slot.picked_layer);
+        std::mem::swap(&mut self.objects_open_groups, &mut slot.objects_open_groups);
         std::mem::swap(&mut self.selected_layers, &mut slot.selected_layers);
         std::mem::swap(self.raster.get_mut(), &mut slot.raster);
         std::mem::swap(self.page_rasters.get_mut(), &mut slot.page_rasters);
@@ -349,6 +354,9 @@ impl App {
             self.park_active();
         }
         self.page = doc.pages.first().map(|p| p.id).unwrap_or(self.page);
+        // The Objects docker's open groups come with the drawing (E156):
+        // opening it again shows the groups as they were.
+        self.objects_open_groups = std::mem::take(&mut doc.objects_open_groups);
         self.add_carried_fonts(&doc.fonts);
         self.engine = Engine::new(doc);
         self.assistant_history = Default::default();

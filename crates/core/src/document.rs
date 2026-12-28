@@ -8387,6 +8387,12 @@ pub struct Document {
     /// Tracker it stays out of the undo history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_view: Option<SavedView>,
+    /// The groups the Objects docker shows open, saved with the drawing
+    /// (E156): opening the drawing again shows them as they were. Like
+    /// the Time Tracker and the saved view it stays out of the undo
+    /// history.
+    #[serde(default, skip_serializing_if = "std::collections::HashSet::is_empty")]
+    pub objects_open_groups: std::collections::HashSet<crate::ShapeId>,
     /// Selection groups 0 to 9: objects stored under a number to be
     /// selected again with it, saved with the drawing.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -8821,6 +8827,7 @@ impl Document {
             palette_names: Vec::new(),
             time_tracker: TimeTracker::default(),
             saved_view: None,
+            objects_open_groups: Default::default(),
             selection_groups: std::collections::BTreeMap::new(),
             fonts: Vec::new(),
             cmyk_profile: None,

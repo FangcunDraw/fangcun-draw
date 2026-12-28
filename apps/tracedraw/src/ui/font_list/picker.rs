@@ -140,19 +140,21 @@ mod tests {
 
     const PANEL: &str = "docker_text_font";
 
+    const FAMILIES: [(&str, &str); 2] = [("方寸黑", "Atlas Sans"), ("方寸宋", "Atlas Serif")];
+
     fn fixture() -> App {
         let mut app = App::headless();
-        app.font_previews.refresh();
-        app.font_families.clear();
-        for (i, family) in ["方寸黑", "方寸宋"].into_iter().enumerate() {
-            let alias = ["Atlas Sans", "Atlas Serif"][i];
-            app.font_families.push(family.into());
-            app.font_previews.infos.insert(family.into(), Some(FamilyInfo {
+        app.font_families = FAMILIES.map(|(name, _)| name.to_owned()).into();
+        let previews = &mut app.font_previews;
+        previews.refresh();
+        for (family, alias) in FAMILIES {
+            previews.fixture_infos.insert(family.into(), Some(FamilyInfo {
                 english: Some(alias.into()),
                 face_keys: vec![format!("{alias}-Regular"), format!("{family}|Regular")],
                 ..Default::default()
             }));
         }
+        previews.infos.clone_from(&previews.fixture_infos);
         app.settings.font_filter_open = false;
         app.settings.show_recent_fonts = true;
         app.settings.recent_fonts.clear();
@@ -193,6 +195,17 @@ mod tests {
         id
     }
 
+    // At the end of run_ui, egui swaps the completed popup into prev_pass.
+    fn star_center(ctx: &egui::Context, popup: egui::Id, index: usize) -> Option<egui::Pos2> {
+        let layer = egui::LayerId::new(egui::Order::Foreground, popup);
+        ctx.viewport(|v| {
+            v.prev_pass.widgets.get_layer(layer)
+                .filter(|w| w.sense.senses_click() && w.rect.size() == Vec2::splat(20.0))
+                .nth(index)
+                .map(|w| w.rect.center())
+        })
+    }
+
     fn selected_font(app: &App, id: tracedraw_core::ShapeId) -> String {
         let shape = app.doc().find_shape(id).expect("text selection");
         let tracedraw_core::ShapeKind::Text { spans, .. } = &shape.kind else {
@@ -231,13 +244,7 @@ mod tests {
         let highlighted = || ctx.data(|d| d.get_temp::<ListState>(host)).unwrap().highlight;
         if star_second {
             assert_eq!(highlighted(), Some(1));
-            let layer = egui::LayerId::new(egui::Order::Foreground, host.with("popup"));
-            let pos = ctx.viewport(|v| {
-                v.this_pass.widgets.get_layer(layer)
-                    .filter(|w| w.sense.senses_click() && w.rect.size() == Vec2::splat(20.0))
-                    .nth(1)
-                    .map(|w| w.rect.center())
-            }).expect("second family star");
+            let pos = star_center(&ctx, host.with("popup"), 1).expect("second family star");
             frame(&mut app, false, vec![egui::Event::PointerMoved(pos)]);
             for pressed in [true, false] {
                 frame(&mut app, false, vec![egui::Event::PointerButton {
@@ -276,7 +283,7 @@ mod tests {
 
     #[test]
     fn ui_pr396_shots() {
-        for width in [180., 320.] {
+        let check = |width| {
             let mut app = fixture();
             app.start_text(Point::new(10., 15.), None);
             app.text_insert("Local sample");
@@ -302,16 +309,14 @@ mod tests {
             };
             let host = frame(&mut app, true, vec![]);
             let popup = host.with("popup");
+            // Reproduce a catalogue change without touching global fonts.
+            app.font_previews.generation = app.font_previews.generation.wrapping_sub(1);
             for _ in 0..3 {
                 frame(&mut app, false, vec![]);
             }
             let bounds = ctx.memory(|m| m.area_rect(popup)).expect("font popup");
             assert!(bounds.width() <= width, "{bounds:?} vs {width}");
-            let star = ctx.viewport(|v| {
-                v.this_pass.widgets.get_layer(egui::LayerId::new(egui::Order::Foreground, popup))
-                    .find(|w| w.sense.senses_click() && w.rect.size() == Vec2::splat(20.0))
-                    .map(|w| w.rect.center())
-            }).expect("first family star");
+            let star = star_center(&ctx, popup, 0).expect("first family star");
             let click = |app: &mut App, pos| {
                 frame(app, false, vec![egui::Event::PointerMoved(pos)]);
                 for pressed in [true, false] {
@@ -352,6 +357,13 @@ mod tests {
             assert_eq!(app.engine.history_labels().0.len(), history + 1);
             app.undo();
             assert_eq!(selected_font(&app, id), original);
+        };
+        for language in ["en", "zh-CN"] {
+            crate::i18n::with_thread_language(language, || {
+                for width in [180., 320.] {
+                    check(width);
+                }
+            });
         }
         if std::env::var_os("FANGCUN_SHOTS").is_some() {
             let mut app = App::headless();

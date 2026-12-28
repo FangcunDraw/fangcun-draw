@@ -264,11 +264,44 @@ pub fn settings(ui: &mut Ui, units: Units, st: &mut TraceCutState) {
         ToolId::CuttingTime => time(ui, st),
         ToolId::Cost => {
             let s = &mut st.settings.cost;
-            row(ui, &tr("tracecut.cost_material"), |ui| {
-                ui.radio_value(&mut s.by_roll, true, tr("tracecut.cost_by_roll"))
-                    .rich_tip(crate::ui::tips::keyed("tracecut.cost_by_roll"));
-                ui.radio_value(&mut s.by_roll, false, tr("tracecut.cost_by_area"))
-                    .rich_tip(crate::ui::tips::keyed("tracecut.cost_by_area"));
+            check(ui, &mut s.customer_quote, "tracecut.quote_mode");
+            if s.customer_quote {
+                ui.collapsing(tr("fc_price.tiers"), |ui| {
+                    ui.small(tr("fc_price.rule"));
+                    for (i, (count, discount)) in s.quote_tiers.iter_mut().enumerate() {
+                        ui.push_id(i, |ui| {
+                            row(ui, &tr("fc_price.from"), |ui| {
+                                whole(ui, count, (0, 100_000), "fc_price.from")
+                            });
+                            row(ui, &tr("fc_price.off"), |ui| {
+                                number(ui, discount, (0.0, 100.0), 2, "fc_price.off")
+                            });
+                        });
+                    }
+                });
+                for (key, value, limit) in [
+                    ("tracecut.quote_fee", &mut s.order_fee, 1e9),
+                    ("tracecut.quote_markup", &mut s.markup_percent, 1000.0),
+                    ("tracecut.quote_min", &mut s.minimum_charge, 1e9),
+                ] {
+                    row(ui, &tr(key), |ui| number(ui, value, (0.0, limit), 2, key));
+                }
+            }
+            ui.label(tr("tracecut.cost_material"));
+            ui.horizontal_wrapped(|ui| {
+                use crate::tracecut_nest::Counted;
+                for (roll, key) in [(true, "tracecut.cost_by_roll"), (false, "tracecut.cost_by_area")] {
+                    if ui.radio(s.counted.is_none() && s.by_roll == roll, tr(key))
+                        .rich_tip(crate::ui::tips::keyed(key)).clicked() {
+                        s.by_roll = roll;
+                        s.counted = None;
+                    }
+                }
+                for (unit, key) in [(Counted::Sheet, "f.prices.sheet"), (Counted::Piece, "f.prices.piece")] {
+                    if ui.radio_value(&mut s.counted, Some(unit), tr(key)).clicked() {
+                        s.by_roll = false;
+                    }
+                }
             });
             row(ui, &tr("tracecut.cost_material_price"), |ui| {
                 number(
@@ -279,7 +312,7 @@ pub fn settings(ui: &mut Ui, units: Units, st: &mut TraceCutState) {
                     "tracecut.cost_material_price",
                 )
             });
-            if s.by_roll {
+            if s.by_roll && s.counted.is_none() {
                 row(ui, &tr("tracecut.roll_width"), |ui| {
                     length(
                         ui,

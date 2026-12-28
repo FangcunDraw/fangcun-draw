@@ -17,6 +17,10 @@ pub enum MaterialUnit {
     Area,
     /// By the running metre of a roll of a given width.
     Roll,
+    /// One sheet per billed block.
+    Sheet,
+    /// One item per billed block.
+    Piece,
 }
 
 /// A row of the material price list.
@@ -302,6 +306,13 @@ pub fn cost(
     if let Some(m) = material {
         match m.unit {
             MaterialUnit::Area => push(&m.name, true, area_m2, QtyUnit::SquareMetre, m.price),
+            MaterialUnit::Sheet | MaterialUnit::Piece => push(
+                &m.name,
+                true,
+                sizes.len() as f64 * copies,
+                QtyUnit::Piece,
+                m.price,
+            ),
             MaterialUnit::Roll => {
                 let r = roll_use(&q.blocks, m.roll_width, &s);
                 roll = Some(r);
@@ -334,6 +345,8 @@ impl MaterialUnit {
         match self {
             MaterialUnit::Area => "m2",
             MaterialUnit::Roll => "roll",
+            MaterialUnit::Sheet => "sheet",
+            MaterialUnit::Piece => "piece",
         }
     }
 
@@ -342,6 +355,8 @@ impl MaterialUnit {
     pub fn from_id(s: &str) -> Option<MaterialUnit> {
         match s.trim().to_lowercase().as_str() {
             "m2" | "m\u{b2}" | "sqm" | "area" => Some(MaterialUnit::Area),
+            "sheet" => Some(MaterialUnit::Sheet),
+            "piece" => Some(MaterialUnit::Piece),
             "roll" | "m" | "lm" | "running" => Some(MaterialUnit::Roll),
             _ => None,
         }
@@ -412,7 +427,9 @@ pub fn materials_from_csv(text: &str) -> Imported<Material> {
         let roll_width = r.get(3).and_then(|f| csv::parse_number(f));
         let roll_width = match unit {
             MaterialUnit::Roll => roll_width.filter(|w| *w > 0.0)?,
-            MaterialUnit::Area => roll_width.map_or(0.0, non_negative),
+            MaterialUnit::Area | MaterialUnit::Sheet | MaterialUnit::Piece => {
+                roll_width.map_or(0.0, non_negative)
+            }
         };
         Some(Material {
             name: name.to_string(),
@@ -509,6 +526,26 @@ mod tests {
         assert!((r.total - 20.0).abs() < 1e-9);
         assert!((r.billed_area - 1_000_000.0).abs() < 1e-6);
         assert!(r.roll.is_none());
+    }
+
+    #[test]
+    fn counted_stock_bills_each_block_and_copy() {
+        let q = Quantities {
+            blocks: vec![rect(0.0, 0.0, 20.0, 10.0); 2],
+            ..Default::default()
+        };
+        for unit in [MaterialUnit::Piece, MaterialUnit::Sheet] {
+            let m = Material {
+                unit,
+                ..by_area(3.0)
+            };
+            let s = CostSpec {
+                copies: 4,
+                ..spec(0.0)
+            };
+            assert_eq!(cost(&q, Some(&m), &[], &s).total, 24.0);
+            assert_eq!(MaterialUnit::from_id(unit.id()), Some(unit));
+        }
     }
 
     #[test]
