@@ -208,6 +208,14 @@ cargo test -p tracedraw --lib unsaved_changes_guard::
 5. `resolve` 返回 `SaveFailed` 时保持对话框打开；返回 `Done(action)` 时按 `CloseAction` 执行（`ProceedAfterSave` / `ProceedWithoutSaving` 继续关闭，`Abort` 取消关闭），随后 `guard.reset()`。
 6. Esc 走 `prompt.escape_choice()`（恒为 Cancel）；初始焦点用 `prompt.initial_focus()`（恒为 Cancel）。宿主无需自行推导这些规则。
 
+## 已知限制
+
+- 模块不执行保存，也不读写任何文件：保存是否成功由宿主通过 `resolve(save_succeeded)` 告知。
+- 一次只允许一个提示：不同触发的并发请求会被拒绝，需要宿主串行化关闭流程。
+- 提示的标题与详情由宿主提供，模块只做截断与控制字符拒绝，不做本地化，也不回显被拒绝的文本。
+- `decide` 对所有触发一视同仁，不区分触发来源的强弱；是否拦截只取决于是否有未保存更改与是否处于崩溃恢复。
+- 模块不记录历史：一次提示结束后由宿主调用 `reset` 回到空闲，再开始下一次关闭。
+
 ## 回退步骤
 
 本分支只新增文件与一行注册，未接入界面，回退安全，不影响现有行为：
