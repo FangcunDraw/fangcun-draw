@@ -100,7 +100,8 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
             .as_ref()
             .map(|p| p.name.clone())
             .unwrap_or_else(|| tr("assistant.command_editor.new"));
-        egui::ComboBox::from_id_salt(id)
+        crate::ui::keynav::ComboBox::from_id_salt(id)
+            .named("assistant.command_editor.title")
             .width(ui.available_width())
             .truncate()
             .selected_text(selected)
