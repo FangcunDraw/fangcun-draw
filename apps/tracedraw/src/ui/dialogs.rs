@@ -5809,7 +5809,7 @@ pub(crate) fn page_size_page(app: &mut App, ui: &mut Ui) {
 /// change, with the estimated file size.
 #[derive(Clone)]
 struct ExportPreview {
-    key: u64,
+    key: (u64, bool),
     texture: Option<egui::TextureHandle>,
     size: (u32, u32),
     bytes: Option<usize>,
@@ -5946,9 +5946,14 @@ fn start_pdf_estimate(app: &App, st: &ExportState) -> PdfEstimateSlot {
 /// Draw the preview box (`size` points) and return the estimated size.
 fn export_preview_box(app: &App, ui: &mut Ui, st: &ExportState, size: egui::Vec2) -> Option<usize> {
     let id = egui::Id::new("export_preview");
+    let contrast_id = id.with("high_contrast");
+    let mut high_contrast = ui.data(|d| d.get_temp::<bool>(contrast_id)).unwrap_or_default();
+    if ui.checkbox(&mut high_contrast, tr("options.theme_high_contrast")).changed() {
+        ui.data_mut(|d| d.insert_temp(contrast_id, high_contrast));
+    }
     let key = export_preview_key(app, st);
     let px = (size.x.max(size.y) * ui.ctx().pixels_per_point()).round() as u32;
-    let key = key ^ u64::from(px).rotate_left(32);
+    let key = (key ^ u64::from(px).rotate_left(32), high_contrast);
     let pdf = EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)].1 == "pdf";
     let cached = ui
         .ctx()
@@ -5981,8 +5986,11 @@ fn export_preview_box(app: &App, ui: &mut Ui, st: &ExportState, size: egui::Vec2
                     source_size: egui::vec2(pm.width() as f32, pm.height() as f32),
                     pixels,
                 };
-                ui.ctx()
-                    .load_texture("export_preview", image, egui::TextureOptions::LINEAR)
+                ui.ctx().load_texture(
+                    "export_preview",
+                    crate::ui::print_preview::preview_contrast(image, high_contrast),
+                    egui::TextureOptions::LINEAR,
+                )
             });
             let p = ExportPreview {
                 key,
@@ -6006,7 +6014,7 @@ fn export_preview_box(app: &App, ui: &mut Ui, st: &ExportState, size: egui::Vec2
         let img = egui::Rect::from_center_size(rect.center(), egui::vec2(w * scale, h * scale));
         // A checkerboard behind a transparent export.
         let (_, ext) = EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)];
-        if st.transparent && crate::export::keeps_alpha(ext) {
+        if !high_contrast && st.transparent && crate::export::keeps_alpha(ext) {
             let cell = 8.0;
             let mut y = img.top();
             let mut row = 0;
