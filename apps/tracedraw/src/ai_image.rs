@@ -437,6 +437,15 @@ pub const MAX_PROMPT: usize = 4000;
 /// Pictures asked for at a time.
 pub const MAX_COUNT: u8 = 4;
 
+/// How many request rounds one Create run makes (E112, #428): the
+/// pictures asked for split over rounds of `per_round` pictures each.
+/// The service bills per request, so this is the local estimate of what
+/// a run costs; the service's own pricing is never queried.
+pub fn estimate_rounds(count: u8, per_round: u8) -> usize {
+    let count = count.clamp(1, MAX_COUNT) as usize;
+    let per = per_round.clamp(1, MAX_COUNT) as usize;
+    count.div_ceil(per)
+}
 /// Request count can differ from the number of output slots.
 pub(crate) fn picture_requests(provider: ImageProvider, reference: bool, count: u8) -> usize {
     match (provider, reference) {
@@ -2864,6 +2873,23 @@ impl App {
 mod tests {
     use super::*;
     use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn estimate_rounds_splits_the_count_over_rounds() {
+        assert_eq!(estimate_rounds(4, 4), 1);
+        assert_eq!(estimate_rounds(3, 2), 2);
+        assert_eq!(estimate_rounds(4, 3), 2);
+        assert_eq!(estimate_rounds(1, 4), 1);
+    }
+
+    #[test]
+    fn estimate_rounds_clamps_its_inputs() {
+        // Zero or over the cap never makes zero rounds or a huge count.
+        assert_eq!(estimate_rounds(0, 4), 1);
+        assert_eq!(estimate_rounds(9, 4), 1);
+        assert_eq!(estimate_rounds(4, 0), 4);
+        assert_eq!(estimate_rounds(4, 9), 1);
+    }
 
     #[test]
     fn selected_sizes_reach_each_provider_request() {
