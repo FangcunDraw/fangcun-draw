@@ -4,6 +4,7 @@
 //! docs/behavior/ai-generate.md.
 
 use crate::ai_image::{ResultFilter, ResultSort};
+use crate::ui::panel_scroll::PanelScroll;
 use crate::ui::btn_icons::IconUi;
 use crate::ai_image::{
     Aspect, ImageGenMode, ImageProvider, ImageResolution, ImageStatus, Mode, VectorEngine, IDEAS,
@@ -79,7 +80,7 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
         egui::ScrollArea::vertical()
             .id_salt("aigen_info")
             .auto_shrink([false, false])
-            .show(ui, |ui| {
+            .show_panel(ui, |ui| {
                 ui.set_max_width(ui.available_width() - 10.0);
                 info_page(app, ui)
             });
@@ -119,7 +120,7 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
     } else {
         scroll.max_height(room - footer_h)
     };
-    scroll.show(ui, |ui| {
+    scroll.show_panel(ui, |ui| {
         ui.set_width(ui.available_width() - 10.0);
         // Offline mock: outside the ready-gated body, so it can be turned on
         // before any service is set up.
@@ -1197,6 +1198,7 @@ fn results(app: &mut App, ui: &mut Ui) {
                 let replace = ui
                     .add_enabled(can_replace, Ib::new("toolbar.replace_bitmap"))
                     .rich_tip(tr("aigen.candidate_note"))
+                    .rich_disabled_tip(tr("aigen.replace_unavailable"))
                     .clicked();
                 let make_again = ui
                     .add_enabled(idle, Ib::new("aigen.make_again"))
@@ -1501,17 +1503,27 @@ fn source_label(source: crate::ai_image_result::ImageSource) -> String {
 }
 
 fn can_generate(app: &App, mode: Mode, ready: bool) -> bool {
+    generation_blocker(app, mode, ready).is_none()
+}
+
+fn generation_blocker(app: &App, mode: Mode, ready: bool) -> Option<&'static str> {
     let text = match mode {
         Mode::Remix => &app.ai_image.remix_prompt,
         _ => &app.ai_image.prompt,
     };
-    ready
-        && !app.ai_image.busy()
-        && !text.trim().is_empty()
-        && text.chars().nth(MAX_PROMPT).is_none()
-        && (mode != Mode::Remix
-            || app.ai_image.source.is_some()
-            || app.ai_source_bitmap().is_some())
+    if !ready {
+        Some("ai.empty.connect")
+    } else if app.ai_image.busy() {
+        Some("aigen.in_progress")
+    } else if text.trim().is_empty() {
+        Some("ai.empty.title.no_prompt")
+    } else if text.chars().nth(MAX_PROMPT).is_some() {
+        Some("aigen.preset_no_room")
+    } else if mode == Mode::Remix && app.ai_image.source.is_none() && app.ai_source_bitmap().is_none() {
+        Some("aigen.select_bitmap")
+    } else {
+        None
+    }
 }
 
 fn notice_frame(accent: Color32) -> egui::Frame {
@@ -1637,7 +1649,7 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
             });
         }
     } else {
-        let can = can_generate(app, mode, ready);
+        let blocker = generation_blocker(app, mode, ready);
         let label = if mode == Mode::Create {
             tr("aigen.start_generate")
         } else {
@@ -1647,7 +1659,10 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
         let button = egui::Button::new(RichText::new(format!("\u{2728} {label}")).strong())
             .wrap()
             .min_size(Vec2::new(ui.available_width(), height));
-        if ui.add_enabled(can, button).clicked() {
+        let response = ui.add_enabled(blocker.is_none(), button);
+        if let Some(key) = blocker {
+            response.rich_disabled_tip(tr(key).replace("{max}", &MAX_PROMPT.to_string()));
+        } else if response.clicked() {
             review::open(ui.ctx());
             ui.ctx().request_repaint();
         }

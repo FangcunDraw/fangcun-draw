@@ -243,8 +243,7 @@ pub fn icon_button(ui: &mut Ui, icon: LayerIcon, tip: &str, enabled: bool, on: b
         Vec2::splat(side),
         if enabled { Sense::click() } else { Sense::hover() },
     );
-    crate::theme::paint_icon_button(ui.painter(), r, enabled && resp.hovered(), on);
-    let ink = crate::ui::propbar::icon_color(enabled);
+    let ink = crate::theme::panel_button(ui, &resp, enabled, on);
     draw_icon(
         ui.painter(),
         Rect::from_center_size(r.center(), Vec2::splat(Tokens::prop_icon())),

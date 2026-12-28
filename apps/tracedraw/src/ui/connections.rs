@@ -865,21 +865,15 @@ fn bookmark_tile(
     let mut edit: Option<(usize, String, bool)> = ui.data(|d| d.get_temp(edit_id));
     tile().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        if ui
-            .add(crate::ui::btn_icons::Ib::with_text(
-                "aiui.set_up",
-                tr("conn.bookmark_save"),
-            ))
-            .clicked()
-        {
+        let save = if conn.bookmarks.is_empty() {
+            crate::ui::empty_state::EmptyState::Bookmarks.show(ui, true)
+        } else {
+            ui.add(crate::ui::btn_icons::Ib::with_text(
+                "aiui.set_up", tr("conn.bookmark_save"),
+            )).clicked()
+        };
+        if save {
             *action = Some(BookmarkAction::Save);
-        }
-        if conn.bookmarks.is_empty() {
-            ui.label(
-                egui::RichText::new(tr("conn.bookmark_empty"))
-                    .size(11.0)
-                    .color(Tokens::text_dim()),
-            );
         }
         for index in 0..conn.bookmarks.len() {
             let Some(bookmark) = conn.bookmarks.get(index) else {

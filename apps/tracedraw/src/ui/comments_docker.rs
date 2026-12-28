@@ -82,7 +82,9 @@ pub fn comments_docker(app: &mut App, ui: &mut Ui) {
         ),
     );
     if comments.is_empty() {
-        dim(ui, tr("comments.empty"));
+        if super::empty_state::EmptyState::Comments.show(ui, drawing) {
+            app.comments.placing = Some(MarkKind::Pin);
+        }
         return;
     }
     let mut go = None;
