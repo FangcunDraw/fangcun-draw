@@ -97,11 +97,12 @@ pub(crate) fn centre_view_on(app: &mut App, canvas: ERect, p: Point) {
 /// Hide the overlay while a narrow canvas cannot contain it. Resizing
 /// the canvas must not change the user's stored fold preference.
 fn overlay_rect(canvas: ERect, collapsed: bool) -> Option<ERect> {
-    let size = if collapsed { Vec2::splat(FOLD) } else { SIZE };
     let room = canvas.shrink(MARGIN);
-    if room.width() < size.x || room.height() < size.y {
+    // Only offer the expand button if the open panel would also fit.
+    if room.width() < SIZE.x || room.height() < SIZE.y {
         return None;
     }
+    let size = if collapsed { Vec2::splat(FOLD) } else { SIZE };
     Some(ERect::from_min_size(room.max - size, size))
 }
 
@@ -339,7 +340,10 @@ mod tests {
         }
         let narrow = ERect::from_min_size(canvas.min, egui::vec2(60., 200.));
         assert!(overlay_rect(narrow, false).is_none());
-        assert!(overlay_rect(narrow, true).is_some());
+        assert!(overlay_rect(narrow, true).is_none());
+        let exact = area().expand(MARGIN);
+        assert!(overlay_rect(exact, true).is_some());
+        assert_eq!(overlay_rect(exact, false), Some(area()));
         let covered = ERect::from_min_size(canvas.min, egui::vec2(10., 200.));
         assert!(overlay_rect(covered, true).is_none());
     }
