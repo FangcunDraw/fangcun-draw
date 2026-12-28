@@ -2023,13 +2023,14 @@ pub struct App {
     /// The guideline whose values the Guidelines panel's fields hold
     /// (`sync_guide_form`); `None` with none or several selected.
     pub guide_form_for: Option<usize>,
+    /// Document values last loaded into the fields, separate from a draft.
+    pub guide_form_source: Option<crate::guides::GuideFormSource>,
     /// The Guidelines panel's position field takes the focus, its value
     /// selected, on the next frame (a double click on a guideline, #2883).
     pub guide_focus_field: bool,
-    /// The guideline the Guidelines panel's fields hold, as it was before
-    /// a value typed there moved it: Add puts it back and adds the new
-    /// one at the typed place (#3068).
-    pub guide_form_from: Option<(usize, tracedraw_core::document::Guide)>,
+    /// The original line before typing moved it. Add restores only the
+    /// position, retaining subsequent changes to the guideline (#3068).
+    pub guide_form_from: Option<tracedraw_core::document::GuideLine>,
     /// Document Setup > Guidelines presets section.
     pub guide_presets: crate::ui::layout_options::PresetForm,
     /// Document Setup > Grid shows lines per unit instead of spacing.
@@ -4258,6 +4259,7 @@ impl App {
             guide_pivots: Vec::new(),
             guide_form: Default::default(),
             guide_form_for: None,
+            guide_form_source: None,
             guide_focus_field: false,
             guide_form_from: None,
             guide_presets: Default::default(),

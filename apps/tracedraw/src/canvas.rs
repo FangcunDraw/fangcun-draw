@@ -5809,18 +5809,15 @@ pub fn draw_guides(app: &App, painter: &Painter, rect: ERect) {
             continue;
         }
         let moved = moving.iter().find(|(k, _)| *k == i).map(|(_, g)| g);
-        let g = match &app.drag {
-            Drag::RotateGuide { index, guide, .. } if *index == i => guide,
-            // A copy leaves the guideline in place and shows the copy.
-            _ if app.drag_copy => g,
-            _ => moved.unwrap_or(g),
-        };
+        // A copy leaves the guideline in place and shows the copy.
+        let g = if app.drag_copy { g } else { moved.unwrap_or(g) };
+        let line = app.guide_rotation_preview(i, g).unwrap_or(g.line);
         let color = if app.selected_guides.contains(&i) {
             GUIDE_SELECTED
         } else {
             to_color32(app.guide_color(g))
         };
-        draw_guide_line(app, painter, rect, g.line, color, g.style.pattern());
+        draw_guide_line(app, painter, rect, line, color, g.style.pattern());
     }
     // The guidelines what is being dragged snapped to, highlighted
     // (#3073).
