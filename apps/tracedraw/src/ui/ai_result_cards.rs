@@ -435,11 +435,22 @@ mod tests {
                     })
                     .count()
             };
-            let mut frame = |app: &mut App, events: Vec<Event>| {
+            let frame = |app: &mut App, events: Vec<Event>| {
                 draw(&ctx, 340., events, |ui| super::super::results(app, ui))
             };
-            // Every attempt: two cards with their tools and the failed line.
+            // Only the detail view offers Enlarge until a card is hovered.
             let out = frame(&mut app, vec![]);
+            let tree = out
+                .platform_output
+                .accesskit_update
+                .expect("accessible results");
+            assert_eq!(buttons(&tree, &enlarge), 1);
+            let hover = |index| {
+                let card = ctx.read_response(card_id(index)).expect("result card");
+                vec![Event::PointerMoved(card.rect.center())]
+            };
+            // Every attempt: two cards, the first card's tools and the failed line.
+            let out = frame(&mut app, hover(0));
             let tree = out
                 .platform_output
                 .accesskit_update
@@ -449,7 +460,7 @@ mod tests {
             // Only the pictures made: the failed line is hidden, the
             // data stays.
             app.ai_image.result_filter = crate::ai_image::ResultFilter::Ok;
-            let out = frame(&mut app, vec![]);
+            let out = frame(&mut app, hover(1));
             let tree = out
                 .platform_output
                 .accesskit_update
