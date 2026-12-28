@@ -95,7 +95,7 @@ fn model_list(app: &mut App, ui: &mut Ui) {
     let choices = app.ai_model_choices();
     let hidden = app.ai_models_hidden();
     let mut fetch = false;
-    crate::ui::keynav::ComboBox::from_id_salt("ai_bar_model")
+    crate::ui::keynav::ComboBox::from_id_salt("ai_bar_model").named("ai.model")
         .selected_text(RichText::new(current.clone()).size(12.0))
         .width(MODEL_W)
         .show_ui(ui, |ui| {

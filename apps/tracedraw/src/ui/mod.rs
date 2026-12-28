@@ -488,6 +488,7 @@ pub fn root(app: &mut App, ui: &mut Ui) {
     crate::bitmap_return::show(app, ui.ctx());
     keynav::end_frame(ui.ctx());
     tab_focus::end(ui.ctx());
+    announcements::update(app, ui.ctx());
     // The steps a number field made one after another are one undo step.
     let time = ui.ctx().input(|i| i.time);
     app.step_merge_end(steps, time);
@@ -4621,3 +4622,5 @@ mod title_tests {
         assert_eq!(titled_with_path("Other", Some(file)), "Other");
     }
 }
+
+mod announcements;

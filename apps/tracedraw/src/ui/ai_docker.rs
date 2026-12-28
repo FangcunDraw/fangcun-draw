@@ -232,7 +232,7 @@ pub fn connection(app: &mut App, ui: &mut Ui) {
         rows.row(ui, &tr("ai.provider"), |ui, w| {
             let tip = crate::ui::tips::pair("ai.provider", "ai.provider_tip");
             crate::ui::tips::tip_over(ui, tip, |ui| {
-                crate::ui::keynav::ComboBox::from_id_salt("ai_provider")
+                crate::ui::keynav::ComboBox::from_id_salt("ai_provider").named("ai.provider")
                     .width(w)
                     .truncate()
                     .selected_text(tr(provider.key()))
@@ -334,12 +334,14 @@ pub fn connection(app: &mut App, ui: &mut Ui) {
     if anthropic {
         rows.row(ui, &tr("ai.max_tokens"), |ui, w| {
             let mut tokens = prefs.max_tokens();
-            if ui
+            let response = ui
                 .add_sized(
                     [w.min(MIN_FIELD_W), ui.spacing().interact_size.y],
                     crate::ui::field::NumField::new(&mut tokens)
                         .range(crate::ai::MIN_MAX_TOKENS..=crate::ai::MAX_MAX_TOKENS),
-                )
+                );
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, response.enabled(), tr("ai.max_tokens")));
+            if response
                 .rich_tip(crate::ui::tips::pair("ai.max_tokens", "ai.max_tokens_tip"))
                 .changed()
             {

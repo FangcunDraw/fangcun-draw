@@ -86,6 +86,7 @@ pub(super) fn show(
     }
     if !app.settings.fc_materials.items.is_empty() {
         crate::ui::keynav::ComboBox::from_id_salt("order_stock")
+            .named("f.order.library")
             .width(ui.available_width())
             .selected_text(tr("f.order.library"))
             .show_ui(ui, |ui| {
