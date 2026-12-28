@@ -188,11 +188,12 @@ fn service_outages_offer_a_manual_check_only() {
     assert!(!unavailable("401 Unauthorized"));
     assert!(!unavailable("400 Bad Request"));
     let ctx = crate::theme::ui_context();
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let mut output = ctx.run_ui(Default::default(), |ui| {
         ui.set_max_width(180.);
         assert!(!offline_notice(ui, "offline"));
         assert!(ui.min_rect().width() <= 181.);
     });
+    output.textures_delta.clear();
 }
 
 /// Tools > Options > AI > Service: the one AI service. Its text model
