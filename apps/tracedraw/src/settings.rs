@@ -316,6 +316,25 @@ impl ContextMenuPreferences {
 /// (#4340).
 pub const SPLASH_MAX_SECONDS: f32 = 10.0;
 
+#[test]
+fn damaged_panel_state_recovers_without_losing_other_settings() {
+    for raw in [
+        r#"{"language":"fr","panels":false}"#,
+        r#"{"language":"fr","font_filter_open":[]}"#,
+        r#"{"language":"fr","objects_layers_start_collapsed":"bad"}"#,
+        r#"{"language":"fr","panel_widths":{"toolbox":-1}}"#,
+    ] {
+        let s = Settings::decode_preferences(raw);
+        assert!(s.panel_recovered);
+        assert_eq!(s.language, "fr");
+        assert!(s.panel_widths.is_empty());
+        let repaired = serde_json::to_string(&s).expect("save");
+        assert!(!Settings::decode_preferences(&repaired).panel_recovered);
+    }
+    assert!(Settings::decode_preferences("{").panel_recovered);
+    assert!(!Settings::decode_preferences("{}").panel_recovered);
+}
+
 /// Ignore a malformed width without losing unrelated preferences or other tabs.
 fn read_panel_widths<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -356,6 +375,9 @@ fn panel_widths_keep_other_settings_and_skip_bad_entries() {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Consumed once after startup has selected the interface language.
+    #[serde(skip)]
+    pub panel_recovered: bool,
     /// Macros keep going past what TraceDraw cannot do (the step is
     /// skipped and listed when the macro ends) instead of stopping with an
     /// error (#4315).
@@ -3870,6 +3892,7 @@ impl Default for Settings {
             nudge_mm: 2.54,
             super_nudge_mm: default_super_nudge(),
             nudge_presets_mm: Vec::new(),
+            panel_recovered: false,
             objects_layers_start_collapsed: false,
             objects_layers_only: false,
             page_overview_layout: PageOverviewLayout::Grid,
@@ -4603,6 +4626,38 @@ impl Settings {
         }
     }
 
+    fn decode_preferences(raw: &str) -> Settings {
+        let fallback = || Settings {
+            panel_recovered: true,
+            ..Settings::default()
+        };
+        let Ok(mut data @ serde_json::Value::Object(_)) = serde_json::from_str(raw) else {
+            return fallback();
+        };
+        // The tolerant width reader already preserves each valid sibling.
+        let widths = data.get("panel_widths").map(|v| v.as_object().map(|m| m.len()));
+        let mut recovered = false;
+        let mut settings = match serde_json::from_str::<Settings>(raw) {
+            Ok(settings) => settings,
+            Err(_) => {
+                // Retry without panel fields, keeping unrelated preferences.
+                for key in [
+                    "panels", "dockers", "pixel_dockers", "objects_layers_start_collapsed",
+                    "font_filter_open", "macros_collapsed", "macros_remember_collapsed",
+                ] {
+                    if let Some(fields) = data.as_object_mut() {
+                        fields.remove(key);
+                    }
+                }
+                recovered = true;
+                serde_json::from_value(data).unwrap_or_else(|_| fallback())
+            }
+        };
+        settings.panel_recovered = recovered
+            || widths.is_some_and(|count| count != Some(settings.panel_widths.len()));
+        settings
+    }
+
     pub fn load() -> Settings {
         // Unit tests start from the defaults, whatever an earlier run of
         // the program left in the folder they share (see `save`).
@@ -4613,9 +4668,7 @@ impl Settings {
         {
             // The browser build keeps settings in local storage.
             return match crate::web::storage_get(WEB_KEY) {
-                Some(s) => serde_json::from_str::<Settings>(&s)
-                    .map(Settings::upgrade)
-                    .unwrap_or_default(),
+                Some(s) => Self::decode_preferences(&s).upgrade(),
                 None => Settings::first_run(),
             };
         }
@@ -4625,16 +4678,14 @@ impl Settings {
         };
         match std::fs::read_to_string(&p) {
             Ok(s) => {
-                let mut settings: Settings = serde_json::from_str(&s).unwrap_or_else(|e| {
-                    log::warn!("settings unreadable ({e}); using defaults");
-                    Settings::default()
-                });
+                let mut settings: Settings = Self::decode_preferences(&s);
                 // Files written before the start-up choice existed.
                 if !s.contains("\"startup\"") && !settings.show_welcome_on_start {
                     settings.startup = Startup::NewDocument;
                 }
                 settings.upgrade()
             }
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Self::decode_preferences(""),
             Err(_) => Settings::first_run(),
         }
     }

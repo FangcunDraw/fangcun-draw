@@ -450,7 +450,8 @@ pub fn batch_section(app: &mut App, ui: &mut egui::Ui) {
                     .rich_tip(crate::ui::tips::keyed("pages.batch_delete"))
                     .clicked()
                 {
-                    app.delete_chosen_pages();
+                    let pages = app.batch_pages();
+                    crate::ui::dialogs::confirm_pages(app, pages, None, true);
                 }
             });
             egui::Grid::new("pages_batch_grid").num_columns(3).show(ui, |ui| {

@@ -4982,6 +4982,9 @@ impl App {
     /// Apply persisted settings (language, workspace, snapping, units).
     pub fn load_settings(&mut self) {
         self.apply_settings(crate::settings::Settings::load());
+        if std::mem::take(&mut self.settings.panel_recovered) {
+            self.status = crate::i18n::tr("status.panel_recovered");
+        }
         // Fonts installed for TraceDraw in the Font Manager, read off the
         // interface's thread: the window opens meanwhile (d#3200).
         if let Some(job) =
@@ -9316,7 +9319,7 @@ impl App {
         if self.nodes_chosen() {
             self.delete_selected_nodes();
         } else {
-            self.delete_selection();
+            crate::ui::dialogs::delete_or_confirm(self);
         }
     }
 
@@ -9348,7 +9351,7 @@ impl App {
                 self.status = crate::i18n::tr("status.guideline_locked");
             }
         } else {
-            self.delete_selection();
+            crate::ui::dialogs::delete_or_confirm(self);
         }
     }
 
