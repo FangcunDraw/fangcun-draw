@@ -1134,6 +1134,15 @@ pub struct GenImage {
     pub height: u32,
 }
 
+impl GenImage {
+    /// Both Insert and a drag start with the same aspect-preserving size.
+    pub(crate) fn placement_size(&self, page: tracedraw_core::Size) -> tracedraw_core::Size {
+        let scale = (page.width * 0.8 / self.width as f64)
+            .min(page.height * 0.8 / self.height as f64);
+        tracedraw_core::Size::new(self.width as f64 * scale, self.height as f64 * scale)
+    }
+}
+
 /// A reference picture: the source of Remix, an example for Create.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceImage {
@@ -2848,9 +2857,6 @@ impl App {
     /// size) or centred on the page within four fifths of it. `vector`
     /// traces it into shapes.
     pub fn ai_place_image(&mut self, img: &GenImage, over: Option<ShapeId>, vector: bool) {
-        let Some(layer) = self.active_layer() else {
-            return;
-        };
         let (rect, transform) = match over.and_then(|id| self.doc().find_shape(id).cloned()) {
             Some(src) => match &src.kind {
                 ShapeKind::Bitmap { rect, .. } => (*rect, src.transform),
@@ -2864,11 +2870,24 @@ impl App {
             Rect::new(rect.x0, rect.y0, rect.x0 + w, rect.y1)
         } else {
             let page = self.page_size();
-            let scale =
-                (page.width * 0.8 / img.width as f64).min(page.height * 0.8 / img.height as f64);
-            let (w, h) = (img.width as f64 * scale, img.height as f64 * scale);
+            let size = img.placement_size(page);
+            let (w, h) = (size.width, size.height);
             let (x, y) = ((page.width - w) / 2.0, (page.height - h) / 2.0);
             Rect::new(x, y, x + w, y + h)
+        };
+        self.ai_place_image_at(img, rect, transform, vector);
+    }
+
+    /// A drop supplies its final rectangle before the first undoable change.
+    pub(crate) fn ai_place_image_at(
+        &mut self,
+        img: &GenImage,
+        rect: Rect,
+        transform: tracedraw_core::Affine,
+        vector: bool,
+    ) {
+        let Some(layer) = self.active_layer() else {
+            return;
         };
         let id = self.engine.new_shape_id();
         let mut shape = Shape::new(
