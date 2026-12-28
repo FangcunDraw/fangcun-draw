@@ -199,7 +199,7 @@ mod tests {
                 let ctx = theme::ui_context();
                 App::setup_context(&ctx);
                 for _ in 0..2 {
-                    let _ = ctx.run_ui(egui::RawInput {
+                    let mut out = ctx.run_ui(egui::RawInput {
                         screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 100.))),
                         ..Default::default()
                     }, |ui| {
@@ -208,6 +208,7 @@ mod tests {
                             ui.add_space(200.);
                         });
                     });
+                    out.textures_delta.clear();
                 }
                 let button = |action| ctx.read_response(docker_id(tab).with(action)).unwrap().rect;
                 let close = button(HeaderAction::Close);
