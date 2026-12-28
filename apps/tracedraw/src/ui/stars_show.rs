@@ -79,7 +79,6 @@ pub(crate) fn replay(ctx: &Context) {
 }
 
 /// Whether it is playing now.
-#[cfg(test)]
 pub(crate) fn playing(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp::<f64>(start_id())).is_some()
 }
