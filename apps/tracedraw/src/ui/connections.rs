@@ -9,7 +9,7 @@ use crate::app::App;
 use crate::assistant::capability_check::{Capability as CheckCapability, Outcome};
 use crate::assistant::provider::{ConfigError, ProviderProtocol};
 use crate::assistant::scale_recommendation::{recommend, Reason};
-use crate::connections::{key_ref_supported, Channel, Connection};
+use crate::connections::{key_ref_supported, Channel, Connection, LocalRate};
 use crate::connection_overview::PanelArea;
 use connection_status::Jump;
 
@@ -344,9 +344,12 @@ fn overview(app: &mut App, ui: &mut Ui) -> (usize, Option<Jump>) {
     (ready_count, jump)
 }
 
-/// E136: the local usage meter inside the overview card. The counters
-/// travel with the connections saved on this device, so they survive a
-/// restart; they stay a local statistic, never a bill.
+fn yuan(fen: u64) -> String {
+    format!("{}.{:02}", fen / 100, fen % 100)
+}
+
+/// Keep the estimate next to the session counts. Only the separate
+/// lifetime counters travel with the settings on this device.
 fn usage_meter(app: &mut App, ui: &mut Ui) {
     ui.add_space(6.0);
     accent_divider(ui);
@@ -357,7 +360,13 @@ fn usage_meter(app: &mut App, ui: &mut Ui) {
             .size(11.0),
     );
     ui.add_space(2.0);
-    let usage = app.settings.connections.usage;
+    let session = app.ai_image.usage;
+    let usage = session.counts;
+    let estimate = trf(
+        "conn.usage_session",
+        &[("amount", &yuan(session.estimated_fen))],
+    );
+    ui.add(egui::Label::new(egui::RichText::new(estimate).size(11.5)).wrap());
     let reset_id = Id::new("conn_usage_reset_at");
     let cleared_at: Option<f64> = ui.data(|d| d.get_temp(reset_id));
     let just_cleared = cleared_at.is_some_and(|at| ui.input(|i| i.time) - at < 2.5);
@@ -376,14 +385,35 @@ fn usage_meter(app: &mut App, ui: &mut Ui) {
         }
         // One click clears the counters; no question in between. The green
         // note below is the acknowledgement, for a moment.
-        if ui.small_button(tr("conn.usage_reset")).clicked() {
-            app.settings.connections.usage.reset();
+        let clear = crate::ui::btn_icons::Ib::with_text("aigen.reset", tr("conn.usage_reset"));
+        if ui.add(clear.small()).on_hover_text(tr("conn.usage_clear_tip")).clicked() {
+            app.ai_image.usage.clear(&mut app.settings.connections.usage);
             app.autosave_settings(Some(ui.ctx()));
             let now = ui.input(|i| i.time);
             ui.data_mut(|d| d.insert_temp(reset_id, now));
             ui.ctx().request_repaint();
         }
     });
+    let totals = app.settings.connections.usage;
+    let saved = trf(
+        "conn.usage_saved",
+        &[
+            ("all", &totals.requests.to_string()),
+            ("ok", &totals.ok.to_string()),
+            ("failed", &totals.failed.to_string()),
+        ],
+    );
+    let prices = trf(
+        "conn.usage_prices",
+        &[
+            ("picture", &yuan(LocalRate::Picture.fen())),
+            ("svg", &yuan(LocalRate::Svg.fen())),
+        ],
+    );
+    for text in [saved, prices] {
+        let label = egui::RichText::new(text).size(11.0).color(Tokens::text_dim());
+        ui.add(egui::Label::new(label).wrap());
+    }
     if just_cleared {
         HintBanner::plain(ui, BannerVariant::Info, ok_ink(), &tr("conn.usage_note"));
     } else {
@@ -1131,6 +1161,38 @@ mod render_tests {
 
     fn texts(app: &mut App, width: f32) -> Vec<String> {
         draw_texts(app, width, &crate::theme::ui_context(), body)
+    }
+
+    #[test]
+    fn local_estimate_distinguishes_this_session_from_saved_totals_at_small_widths() {
+        let mut app = App::headless();
+        app.settings.connections.usage.record(false);
+        app.ai_image.usage.record(
+            &mut app.settings.connections.usage,
+            true,
+            LocalRate::Picture,
+        );
+        for lang in ["en", "zh-CN", "zh-TW"] {
+            crate::i18n::with_thread_language(lang, || {
+                for width in [180.0, 240.0, 340.0] {
+                    let ctx = crate::theme::ui_context();
+                    let shown = draw_texts(&mut app, width, &ctx, |app, ui| {
+                        let bounds = ui.max_rect();
+                        usage_meter(app, ui);
+                        assert!(ui.min_rect().right() <= bounds.right() + 1.0);
+                    });
+                    assert!(shown.contains(&trf("conn.usage_session", &[("amount", "0.10")])));
+                    let saved = trf(
+                        "conn.usage_saved",
+                        &[("all", "2"), ("ok", "1"), ("failed", "1")],
+                    );
+                    assert!(shown.contains(&saved));
+                    assert!(shown.contains(&tr("conn.usage_note")));
+                }
+            });
+        }
+        assert_eq!(yuan(1), "0.01");
+        assert_eq!(yuan(105), "1.05");
     }
 
     #[test]

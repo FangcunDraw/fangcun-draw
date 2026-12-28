@@ -238,6 +238,7 @@ Counts: works 299, partly 1 (saving `.cdr`: round trip in every version, checked
 
 | Capability | Status |
 |---|---|
+| Connections > Local usage (#452) shows image service replies, a session estimate with example CNY rates, and separately saved totals. Clear resets both. | partial (local estimate only, no provider billing data) |
 | Connections > Preview: recommended scale for one selected bitmap using the lower placed PPI, preflight minimum and each example service's output pixel limit | partial (offline preview only, no live service or upload) |
 | Import PNG, JPEG, BMP, GIF, WebP, TIFF, JPEG XL (#3210; also opened as a new drawing of the picture's size, Open With from the file manager, #2600; pasted from other programs, on Windows as PNG or a bitmap of any depth, and dragged out of other programs' canvases, #2349; a CMYK JPEG or TIFF with its inks, shown through the colour management, #2163; turned upright by its Exif orientation, #2167); crop, resample; pictures drawn smoothly at every zoom (reduced copies when small, tiles meeting without seams, see `behavior/bitmap-import.md`) | works |
 | Resample: pixels, percent or resolution, aspect ratio kept or not, Smooth, Sharp, Hard pixels and Enlarge with detail methods | works (see `behavior/resample.md`) |

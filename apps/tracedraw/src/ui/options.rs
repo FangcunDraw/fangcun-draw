@@ -450,7 +450,11 @@ impl OptionsSnapshot {
             app.ai_forget_service();
         }
         app.ai.key = self.ai_session_key.expose().to_owned();
+        // Image replies can arrive while Options is open. They are
+        // observations, not preferences that Cancel should roll back.
+        let usage = app.settings.connections.usage;
         app.settings = self.settings;
+        app.settings.connections.usage = usage;
         // The default tab spacing acts at once while the dialog is open.
         tracedraw_core::set_default_tab_step(app.settings.default_tab_mm);
         // The workspace first: choosing one sets the bars, which the
@@ -9559,6 +9563,20 @@ mod tests {
         }
         assert_eq!(OptionsPage::Rulers.set(), OptionsSet::Document);
         assert_eq!(OptionsPage::General.set(), OptionsSet::App);
+    }
+
+    #[test]
+    fn cancelling_options_keeps_usage_recorded_while_open() {
+        let mut app = App::headless();
+        let snapshot = OptionsSnapshot::take(&app);
+        app.ai_image.usage.record(
+            &mut app.settings.connections.usage,
+            true,
+            crate::connections::LocalRate::Picture,
+        );
+        snapshot.restore(&mut app);
+        assert_eq!(app.settings.connections.usage.ok, 1);
+        assert_eq!(app.settings.connections.usage, app.ai_image.usage.counts);
     }
 
     #[test]

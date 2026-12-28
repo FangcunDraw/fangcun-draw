@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::app::App;
+use crate::connections::{LocalRate, SessionUsage};
 use crate::i18n::{tr, trf};
 use crate::net::{HttpRequest, HttpResponse, HttpResult};
 use tracedraw_core::document::{Shape, ShapeKind};
@@ -1369,6 +1370,7 @@ impl LinkJob {
 
 /// The image service's state for the session.
 pub struct ImageSession {
+    pub(crate) usage: SessionUsage,
     pub mode: Mode,
     pub(crate) compare: comparison::Comparison,
     pub prompt: String,
@@ -1480,6 +1482,7 @@ fn clock_seed() -> u64 {
 impl Default for ImageSession {
     fn default() -> Self {
         ImageSession {
+            usage: SessionUsage::default(),
             mode: Mode::default(),
             compare: Default::default(),
             prompt: String::new(),
@@ -1648,6 +1651,7 @@ impl App {
                         if self.ai_image.made == before {
                             self.ai_image.errors.push(tr("aiimg.unreadable_image"));
                         }
+                        self.record_image_reply(self.ai_image.made > before, LocalRate::Picture);
                         continue;
                     }
                     // The pictures go into the candidate pool (E10) and
@@ -1658,6 +1662,7 @@ impl App {
                         &mut self.ai_candidates,
                         crate::ai_image_result::ImageSource::Url,
                     );
+                    self.record_image_reply(!pictures.is_empty(), LocalRate::Picture);
                     if pictures.is_empty() {
                         self.ai_image
                             .errors
@@ -1668,10 +1673,10 @@ impl App {
                         }
                     }
                 }
-                Err(message) => self
-                    .ai_image
-                    .errors
-                    .push(crate::ai_candidates::redact_message(&message)),
+                Err(message) => {
+                    self.record_image_reply(false, LocalRate::Picture);
+                    self.ai_image.errors.push(crate::ai_candidates::redact_message(&message));
+                }
             }
         }
         if came {
@@ -1921,7 +1926,15 @@ impl App {
     /// request, by how it ended.
     fn usage_record_mock(&mut self) {
         let ok = matches!(self.ai_image.status, ImageStatus::Done(_));
-        self.settings.connections.usage.record(ok);
+        self.record_image_reply(ok, LocalRate::Unpriced);
+    }
+
+    /// Count the final service reply once, after retries. Downloading a
+    /// returned link or placing the result never adds another request.
+    fn record_image_reply(&mut self, ok: bool, rate: LocalRate) {
+        self.ai_image
+            .usage
+            .record(&mut self.settings.connections.usage, ok, rate);
     }
 
     /// The sample picture for `seed`, or records why none was made.
@@ -2547,13 +2560,11 @@ impl App {
             match got {
                 Some(result) => {
                     let p = self.ai_image.pending.remove(i);
-                    // E136: every answered request is counted locally, by
-                    // whether the service answered it successfully.
-                    self.settings.connections.usage.record(result.is_ok());
                     if matches!(p.job, Job::Models)
                         && p.model_scope
                             != self.ai_image_prefs().map(|prefs| (prefs.provider, prefs.endpoint()))
                     {
+                        // Ignore a superseded lookup, just as for a cancellation.
                         self.ai_image.status = ImageStatus::Idle;
                         continue;
                     }
@@ -2580,7 +2591,9 @@ impl App {
             .unwrap_or_default();
         let done = self.ai_image.total - self.ai_image.pending.len();
         if let Job::Models = job {
-            match result.and_then(|r| parse_models(provider, &r)) {
+            let models = result.and_then(|r| parse_models(provider, &r));
+            self.record_image_reply(models.is_ok(), LocalRate::Unpriced);
+            match models {
                 Ok(m) => {
                     self.ai_image.status = ImageStatus::Listed(m.len());
                     self.ai_image.models_fallback = m.is_empty();
@@ -2600,10 +2613,12 @@ impl App {
             let svg = result
                 .and_then(|r| crate::ai::parse_reply(self.settings.ai.provider, &r))
                 .and_then(|reply| extract_svg(&reply).ok_or_else(|| tr("aiimg.no_svg")));
+            let before = self.ai_image.made;
             match svg {
                 Ok(svg) => self.ai_place_svg(&svg),
                 Err(e) => self.ai_image.errors.push(e),
             }
+            self.record_image_reply(self.ai_image.made > before, LocalRate::Svg);
             self.ai_image_finish(done);
             return;
         }
@@ -2622,6 +2637,8 @@ impl App {
         // there, with every hop of it checked before it is asked for, and
         // a refused hop leaves the pool as it was.
         if crate::ai_candidates::answer_has_link(&answer_body) {
+            // A URL is not a finished reply. The link poller counts it
+            // only when the download and image validation finish.
             let params = crate::ai_candidates::current_params(self);
             self.ai_image_start_link(answer_body.clone(), params, job);
             self.ai_image_finish(done);
@@ -2647,6 +2664,7 @@ impl App {
                     Ok(pngs)
                 }
             });
+        self.record_image_reply(images.is_ok(), LocalRate::Picture);
         match images {
             Err(e) => self.ai_image.errors.push(e),
             Ok(images) => match job {
@@ -4160,6 +4178,81 @@ mod tests {
         );
         app.undo();
         assert!(app.doc().all_layers().all(|l| l.shapes.is_empty()));
+    }
+
+    #[test]
+    fn usage_rejects_http_errors_and_broken_picture_replies_without_pricing_them() {
+        let mut app = ready_app(ImageProvider::Gemini);
+        for status in [403, 200] {
+            app.ai_image_begin(1);
+            let response = HttpResponse {
+                status,
+                body: "{}".into(),
+                retry_after: None,
+            };
+            app.ai_image_receive(Ok(response), Job::Generate { vector: false });
+        }
+        assert_eq!(app.ai_image.usage.counts.failed, 2);
+        assert_eq!(app.ai_image.usage.estimated_fen, 0);
+        app.ai_image_begin(1);
+        let reply = gemini_reply(&png(8, 8, |_, _| [1, 2, 3, 255]));
+        app.ai_image_receive(reply, Job::Generate { vector: false });
+        assert_eq!(app.ai_image.usage.counts.ok, 1);
+        assert_eq!(app.ai_image.usage.estimated_fen, LocalRate::Picture.fen());
+        assert_eq!(app.settings.connections.usage, app.ai_image.usage.counts);
+    }
+
+    #[test]
+    fn downloaded_images_are_counted_once_per_finished_reply() {
+        let mut app = ready_app(ImageProvider::OpenAi);
+        let image = png(8, 8, |_, _| [1, 2, 3, 255]);
+        for reply in [
+            Err("download failed".to_owned()),
+            Ok(vec![b"broken".to_vec()]),
+            Ok(vec![image.clone(), image]),
+        ] {
+            app.ai_image_begin(1);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let params = crate::ai_candidates::current_params(&app);
+            app.ai_image.pending_links.push(PendingLink { params, job: LinkJob::Other, rx });
+            let before = app.ai_image.usage;
+            assert!(app.ai_image_poll_links());
+            assert_eq!(before, app.ai_image.usage);
+            tx.send(reply).expect("test reply");
+            assert!(!app.ai_image_poll_links());
+        }
+        let usage = app.ai_image.usage;
+        assert_eq!((usage.counts.requests, usage.counts.ok, usage.counts.failed), (3, 1, 2));
+        assert_eq!(usage.estimated_fen, LocalRate::Picture.fen());
+    }
+
+    #[test]
+    fn only_a_usable_svg_counts_towards_the_estimate() {
+        let mut app = ready_app(ImageProvider::OpenAi);
+        for svg in ["<svg></svg>", MOCK_SVG] {
+            app.ai_image_begin(1);
+            let reply = HttpResponse {
+                status: 200,
+                body: json!({"choices": [{"message": {"content": svg}}]}).to_string(),
+                retry_after: None,
+            };
+            app.ai_image_receive(Ok(reply), Job::Svg);
+        }
+        let usage = app.ai_image.usage;
+        assert_eq!((usage.counts.ok, usage.counts.failed), (1, 1));
+        assert_eq!(usage.estimated_fen, LocalRate::Svg.fen());
+    }
+
+    #[test]
+    fn offline_image_replies_update_counts_but_not_the_estimate() {
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = true;
+        app.ai_image.prompt = "sample".into();
+        app.ai_create(false);
+        assert_eq!(app.ai_image.usage.counts.ok, 1);
+        assert_eq!(app.ai_image.usage.estimated_fen, 0);
+        assert!(app.ai_image.sent.is_empty());
     }
 
     #[test]
