@@ -12,6 +12,93 @@ const BUTTON: f32 = 24.;
 const ICON: f32 = 16.;
 const PAD: f32 = 5.;
 
+#[derive(Clone)]
+struct TitleLayout {
+    width: f32,
+    scale: f32,
+    color: Color32,
+    font: FontId,
+    atlas_fill: f32,
+    // A mirrored title can display a different word order than its source.
+    rtl_source: Option<std::sync::Arc<str>>,
+    galley: std::sync::Arc<egui::Galley>,
+}
+
+fn cached_title(
+    ui: &Ui,
+    id: Id,
+    text: &str,
+    rtl: bool,
+    width: f32,
+    layout: impl FnOnce(egui::text::LayoutJob) -> std::sync::Arc<egui::Galley>,
+) -> std::sync::Arc<egui::Galley> {
+    let id = id.with("heading_layout");
+    let color = Tokens::text();
+    let font = theme::bold(12.5);
+    let scale = ui.ctx().pixels_per_point();
+    let atlas_fill = ui.ctx().fonts(|fonts| fonts.font_atlas_fill_ratio());
+    if let Some(old) = ui.data(|data| data.get_temp::<TitleLayout>(id)) {
+        let same_title = match (&old.rtl_source, rtl) {
+            (Some(source), true) => source.as_ref() == text,
+            (None, false) => old.galley.text() == text,
+            _ => false,
+        };
+        if old.width == width && old.scale == scale && old.color == color
+            && old.font == font && same_title && old.atlas_fill <= atlas_fill
+        {
+            return old.galley;
+        }
+    }
+    let visual = if rtl { super::tabs::seen_title(text) } else { text.to_owned() };
+    let mut job = egui::text::LayoutJob::simple_singleline(visual, font.clone(), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let galley = layout(job);
+    ui.data_mut(|data| data.insert_temp(id, TitleLayout {
+        width, scale, color, font, atlas_fill,
+        rtl_source: rtl.then(|| std::sync::Arc::<str>::from(text)),
+        galley: galley.clone(),
+    }));
+    galley
+}
+
+#[test]
+fn static_heading_layout_calls() {
+    let ctx = theme::ui_context();
+    let mut calls = 0;
+    for frame in 0..102 {
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let text = if frame < 101 { "Example" } else { "Changed" };
+            let width = if frame < 100 { 180. } else { 340. };
+            let title = cached_title(ui, Id::new("test"), text, false, width, |job| {
+                calls += 1;
+                ui.painter().layout_job(job)
+            });
+            assert_eq!(title.text(), text);
+        });
+        output.textures_delta.clear();
+    }
+    // Without caching the title was laid out on all 102 passes.
+    assert_eq!(calls, 3);
+}
+
+#[test]
+fn heading_cache_tracks_direction_and_reuses_mirrored_words() {
+    let ctx = theme::ui_context();
+    let text = "تصدير العمل مقطعة*";
+    let mut calls = 0;
+    for rtl in [false, true, true, false] {
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let title = cached_title(ui, Id::new("bidi"), text, rtl, 340., |job| {
+                calls += 1;
+                ui.painter().layout_job(job)
+            });
+            assert_eq!(title.text(), if rtl { "*مقطعة العمل تصدير" } else { text });
+        });
+        output.textures_delta.clear();
+    }
+    assert_eq!(calls, 3);
+}
+
 struct PanelHeader {
     id: Id,
     spec: PanelHeaderSpec,
@@ -100,11 +187,9 @@ impl PanelHeader {
             left += ICON + PAD;
         }
         if right > left {
-            let mut job = egui::text::LayoutJob::simple_singleline(
-                if rtl { super::tabs::seen_title(self.spec.title()) } else { self.spec.title().to_owned() }, theme::bold(12.5), Tokens::text(),
-            );
-            job.wrap = egui::text::TextWrapping::truncate_at_width(right - left);
-            let title = painter.layout_job(job);
+            let title = cached_title(ui, self.id, self.spec.title(), rtl, right - left, |job| {
+                painter.layout_job(job)
+            });
             let start = if rtl { x(left) - title.size().x } else { left };
             let origin = egui::pos2(start, bar.center().y - title.size().y * 0.5);
             painter.with_clip_rect(Rect::from_x_y_ranges(x(left).min(x(right))..=x(left).max(x(right)), bar.y_range()))
