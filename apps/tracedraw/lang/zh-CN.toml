@@ -9727,6 +9727,7 @@ docker.apply_while_choosing_desc = "在查看器、滑块、代码或调色板�
 docker.panel_options = "面板选项"
 docker.panel_options_desc = "显示或隐藏视图、锁定填充和轮廓，或把面板恢复为默认值。"
 docker.reset_panel = "重置面板"
+docker.recent_colors = "???????"
 docker.hex = "十六进制" # mt
 docker.swatch_fill = "填充：{c}"
 docker.swatch_outline = "轮廓：{c}"

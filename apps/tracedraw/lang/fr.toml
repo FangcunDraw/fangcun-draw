@@ -9727,6 +9727,7 @@ docker.apply_while_choosing_desc = "La couleur choisie dans le visualiseur, les 
 docker.panel_options = "Options du panneau"
 docker.panel_options_desc = "Affiche ou masque les vues, verrouille surface et contour, ou remet le panneau à ses valeurs par défaut."
 docker.reset_panel = "Réinitialiser le panneau"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "Surface : {c}"
 docker.swatch_outline = "Contour : {c}"

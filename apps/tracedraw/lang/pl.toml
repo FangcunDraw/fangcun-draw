@@ -9727,6 +9727,7 @@ docker.apply_while_choosing_desc = "Kolor wybrany w podglądzie, suwakach, kodzi
 docker.panel_options = "Opcje panelu"
 docker.panel_options_desc = "Pokaż lub ukryj widoki, zablokuj wypełnienie i kontur albo przywróć domyślne ustawienia panelu."
 docker.reset_panel = "Resetuj panel"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "Wypełnienie: {c}"
 docker.swatch_outline = "Kontur: {c}"

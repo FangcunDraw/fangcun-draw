@@ -9727,6 +9727,7 @@ docker.apply_while_choosing_desc = "ভিউয়ার, স্লাইডা
 docker.panel_options = "প্যানেলের বিকল্প"
 docker.panel_options_desc = "ভিউ দেখান বা লুকান, ফিল ও আউটলাইন লক করুন, বা প্যানেলকে ডিফল্টে ফেরান।"
 docker.reset_panel = "প্যানেল রিসেট"
+docker.recent_colors = "Recent colors"
 docker.hex = "হেক্স" # mt
 docker.swatch_fill = "ফিল: {c}"
 docker.swatch_outline = "আউটলাইন: {c}"

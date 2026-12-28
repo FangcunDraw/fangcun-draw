@@ -9727,6 +9727,7 @@ docker.apply_while_choosing_desc = "Warna yang dipilih di penampil, penggeser, k
 docker.panel_options = "Opsi panel"
 docker.panel_options_desc = "Tampilkan atau sembunyikan tampilan, kunci isian dan garis luar, atau kembalikan panel ke bawaan."
 docker.reset_panel = "Atur ulang panel"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "Isian: {c}"
 docker.swatch_outline = "Garis luar: {c}"

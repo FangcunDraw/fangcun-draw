@@ -9727,6 +9727,7 @@ docker.apply_while_choosing_desc = "De kleur die je kiest in de weergave, de sch
 docker.panel_options = "Paneelopties"
 docker.panel_options_desc = "Weergaven tonen of verbergen, vulling en omtrek vergrendelen, of het paneel terugzetten naar de standaardwaarden."
 docker.reset_panel = "Paneel herstellen"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "Vulling: {c}"
 docker.swatch_outline = "Omtrek: {c}"

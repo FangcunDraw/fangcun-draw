@@ -8733,6 +8733,7 @@ docker.apply_while_choosing_desc = "Колір, вибраний у вікні �
 docker.panel_options = "Налаштування панелі" # mt
 docker.panel_options_desc = "Show or hide the views, lock fill and outline, or put the panel back to its defaults." # review
 docker.reset_panel = "Скинути панель" # mt
+docker.recent_colors = "Recent colors"
 docker.hex = "Шістнадцятковий" # mt
 docker.swatch_fill = "Заливка: {c}" # mt
 docker.swatch_outline = "Обведення: {c}" # mt

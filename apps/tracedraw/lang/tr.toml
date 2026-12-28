@@ -9727,6 +9727,7 @@ docker.apply_while_choosing_desc = "Görüntüleyicide, kaydırıcılarda, kodda
 docker.panel_options = "Panel seçenekleri"
 docker.panel_options_desc = "Görünümleri göster veya gizle, dolgu ile anahatı kilitle ya da paneli varsayılanlara döndür."
 docker.reset_panel = "Paneli sıfırla"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "Dolgu: {c}"
 docker.swatch_outline = "Anahat: {c}"

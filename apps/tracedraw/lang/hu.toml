@@ -9663,6 +9663,7 @@ docker.apply_while_choosing_desc = "A színválasztóban, a csúszkákon, a kód
 docker.panel_options = "Panel beállításai"
 docker.panel_options_desc = "Nézetek megjelenítése vagy elrejtése, a kitöltés és a körvonal zárolása, vagy a panel visszaállítása az alapértelmezett állapotra."
 docker.reset_panel = "Panel visszaállítása"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "Kitöltés: {c}"
 docker.swatch_outline = "Körvonal: {c}"

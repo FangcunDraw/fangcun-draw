@@ -9727,6 +9727,7 @@ docker.apply_while_choosing_desc = "व्यूअर, स्लाइडर, �
 docker.panel_options = "पैनल विकल्प"
 docker.panel_options_desc = "दृश्य दिखाएँ या छिपाएँ, भराव और आउटलाइन लॉक करें, या पैनल को डिफ़ॉल्ट पर लौटाएँ।"
 docker.reset_panel = "पैनल रीसेट करें"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "भराव: {c}"
 docker.swatch_outline = "आउटलाइन: {c}"

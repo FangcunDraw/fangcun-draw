@@ -9727,6 +9727,7 @@ docker.apply_while_choosing_desc = "Barva vybraná v náhledu, posuvnících, k�
 docker.panel_options = "Možnosti panelu"
 docker.panel_options_desc = "Zobrazit nebo skrýt zobrazení, zamknout výplň a obrys nebo vrátit panel na výchozí hodnoty."
 docker.reset_panel = "Obnovit panel"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "Výplň: {c}"
 docker.swatch_outline = "Obrys: {c}"
