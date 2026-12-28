@@ -20,8 +20,6 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, space: Rect) -> f32 {
             let time = format!("{}:{:02}", seconds / 60, seconds % 60);
             details.push(trf("save_state.backup", &[("time", &time)]));
             compact.push(format!("↻ {time}"));
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs(1));
         }
     }
     let painter = ui.painter_at(space);
@@ -29,6 +27,10 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, space: Rect) -> f32 {
     let label = painter.layout_no_wrap(compact.join("  "), egui::FontId::proportional(12.0), ink);
     let extra = label.size().x.ceil();
     let wide = extra > 0.0 && space.width() >= extra + 80.0;
+    if dirty && !compact.is_empty() && wide && app.backup_in(web_time::Instant::now()).is_some() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs(1));
+    }
     let width = if wide { 28.0 + extra } else { 24.0 };
     let rect = Rect::from_min_size(space.min, Vec2::new(width, space.height()));
     let response = ui.interact(rect, egui::Id::new("status_save"), Sense::click());
