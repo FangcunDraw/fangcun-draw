@@ -72,7 +72,7 @@ pub(super) fn show(app: &mut App, ui: &Ui, ready: bool) {
             confirm = ui
                 .add_enabled(
                     can_generate(app, image.mode, ready),
-                    egui::Button::new(tr("aigen.generate")).wrap(),
+                    crate::ui::btn_icons::Ib::with_text("ai.draw", tr("aigen.generate")),
                 )
                 .clicked();
         });
