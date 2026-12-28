@@ -1,7 +1,6 @@
 //! Pure models for the AI image panel's workflow features.
 //! These types keep user-visible state deterministic and are usable by the
 //! egui panel as well as headless tests.
-use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptCategory { Poster, Ecommerce, Illustration, Retouch }
