@@ -50,12 +50,22 @@ jobs:
         run: |
           python3 scripts/ci/test_check_lang_keys.py
           python3 scripts/ci/check_lang_keys.py
+      # Every style and palette tile of AI Generate resolves to a name
+      # and no key repeats (scripts/ci/check_palettes.py, E163 #479).
+      - name: Style and palette keys
+        run: |
+          python3 scripts/ci/test_check_palettes.py
+          python3 scripts/ci/check_palettes.py
       # The web-only build stays light and the release path stays whole
       # (scripts/ci/check_web_workflow.py, E35 #205). Python only.
       - name: Web workflow
         run: |
           python3 scripts/ci/test_check_web_workflow.py
           python3 scripts/ci/check_web_workflow.py
+      - name: Shortcut and tooltip discovery
+        run: |
+          python3 scripts/ci/test_check_shortcut_discovery.py
+          python3 scripts/ci/check_shortcut_discovery.py
       # Pinned so the clippy gate matches what contributors run locally;
       # bump it together with the version noted in AGENTS.md.
       - uses: dtolnay/rust-toolchain@1.97.0
@@ -65,47 +75,107 @@ jobs:
       - run: cargo test --workspace --exclude tracedraw
       - run: cargo clippy --workspace --exclude tracedraw -- -D warnings
 
-  # The editor's own tests (the tracedraw crate), on their own so the
-  # other checks do not wait for them. They need the window system's
-  # libraries to build, not a display.
-  # The editor's tests run in four shards side by side (every fourth test
-  # by name each), so the run takes about a quarter of the time. The job
-  # called app-test, the check the branch rules ask for, passes when all
-  # four shards pass.
-  app-test-shard:
+  # Queue once. Keep all four test groups and the required app-test name.
+  # Compile, exercise and report on the same runner so a final status
+  # never needs to wait for another machine or an expiring artifact.
+  app-test:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
+    permissions:
+      contents: read
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_TEST_INCREMENTAL: "false"
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.97.0
       - uses: Swatinem/rust-cache@v2
         with:
           key: app-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux system libraries
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
-            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgtk-3-dev
-      - name: Tests of this shard
+          packages=(pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+                    libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgtk-3-dev)
+          for package in "${packages[@]}"; do
+            if [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null) != 'install ok installed' ]]; then
+              sudo apt-get update
+              sudo apt-get install -y "${packages[@]}"
+              break
+            fi
+          done
+      - name: Compile editor tests
+        id: compile
+        shell: bash
         run: |
-          cargo test -p tracedraw --lib --no-run
-          cargo test -p tracedraw --lib -- --list --format terse | sed -n 's/: test$//p' | sort > "$RUNNER_TEMP/all.txt"
-          awk -v s=${{ matrix.shard }} 'NR % 4 == s' "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/mine.txt"
-          echo "shard ${{ matrix.shard }}: $(wc -l < "$RUNNER_TEMP/mine.txt") of $(wc -l < "$RUNNER_TEMP/all.txt") tests"
-          test -s "$RUNNER_TEMP/mine.txt"
-          xargs -a "$RUNNER_TEMP/mine.txt" cargo test -p tracedraw --lib -- --exact
-      - if: matrix.shard == 0
-        run: cargo test -p tracedraw --bins
+          cargo test -p tracedraw --lib --bins --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/build.jsonl"
+          suite=$(jq -ers '
+            [.[] | select(.reason == "compiler-artifact" and .profile.test
+              and .target.name == "tracedraw" and .target.kind == ["lib"]
+              and .executable != null) | .executable]
+            | if length == 1 then .[0] else error("expected one editor test executable") end
+          ' "$RUNNER_TEMP/build.jsonl")
+          test -x "$suite"
+          echo "suite=$suite" >> "$GITHUB_OUTPUT"
+      - name: Run four editor shards
+        working-directory: apps/tracedraw
+        shell: python
+        env:
+          SUITE: ${{ steps.compile.outputs.suite }}
+        run: |
+          import os
+          import re
+          import subprocess
+          import time
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
 
-  app-test:
-    needs: app-test-shard
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - run: test "${{ needs.app-test-shard.result }}" = success
+          suite = os.environ["SUITE"]
+          listing = subprocess.check_output([suite, "--list", "--format", "terse"], text=True)
+          names = sorted(line[:-6] for line in listing.splitlines() if line.endswith(": test"))
+          if len(names) < 4 or len(names) != len(set(names)):
+              raise SystemExit("Incomplete or duplicate editor test list")
+          # Preserve the old one-based NR % 4 split. Keep independent processes
+          # and temp directories, with at most two suites sharing the CPU budget.
+          cores = len(os.sched_getaffinity(0))
+          workers = 2 if cores >= 4 else 1
+          threads = cores // workers
+
+          def run_shard(index):
+              tests = names[(index - 1) % 4::4]
+              folder = Path(os.environ["RUNNER_TEMP"]) / f"editor-shard-{index}"
+              folder.mkdir()
+              start = time.monotonic()
+              print(f"Shard {index}: {len(tests)} of {len(names)} tests, {threads} threads", flush=True)
+              with (folder / "results.txt").open("w") as log:
+                  result = subprocess.run(
+                      [suite, "--exact", "--format", "pretty", "--color", "never",
+                       f"--test-threads={threads}", *tests],
+                      env=dict(os.environ, TMPDIR=str(folder)),
+                      stdout=log, stderr=subprocess.STDOUT,
+                  )
+              output = (folder / "results.txt").read_text(errors="replace")
+              totals = re.search(r"^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored;", output, re.M)
+              ok = result.returncode == 0 and totals and sum(map(int, totals.groups())) == len(tests)
+              seconds = round(time.monotonic() - start)
+              print(f"Shard {index}: {'passed' if ok else 'failed or incomplete'} in {seconds}s", flush=True)
+              return index, len(tests), bool(ok), seconds, output
+
+          with ThreadPoolExecutor(max_workers=workers) as pool:
+              results = list(pool.map(run_shard, range(4)))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"### Editor suite ({len(names)} tests)", file=summary)
+              for index, count, ok, seconds, output in results:
+                  status = "passed" if ok else "failed or incomplete"
+                  print(f"- Shard {index}: {count} tests, {seconds}s, {status}", file=summary)
+                  print(f"::group::Shard {index} ({status})")
+                  print(output)
+                  print("::endgroup::")
+          if not all(row[2] for row in results):
+              raise SystemExit("Editor tests failed or the executed counts did not match the list")
+      - name: Run editor binary tests
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: cargo test -p tracedraw --bins --no-fail-fast
 
   build:
     needs: test

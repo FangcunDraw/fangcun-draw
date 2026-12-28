@@ -220,6 +220,18 @@ fn fitted_width(ui: &Ui, width: f32) -> f32 {
     }
 }
 
+fn row_lit(ui: &Ui, row: &egui::Response) -> bool {
+    row.has_focus() || row.hovered() && !crate::ui::keynav::keyboard_mode(ui.ctx())
+}
+
+fn danger_ink(ui: &Ui, lit: bool) -> egui::Color32 {
+    if lit && crate::theme::theme() == crate::theme::Theme::HighContrast {
+        crate::theme::on_highlight()
+    } else {
+        ui.visuals().error_fg_color
+    }
+}
+
 /// One menu row drawn: icon or check mark in the
 /// gutter, label, shortcut right-aligned, hover box.
 fn menu_row(
@@ -294,15 +306,14 @@ fn menu_row_at(
     if enabled {
         crate::ui::keynav::note_menu_row(ui.ctx(), resp.id, mark == Mark::Submenu);
     }
-    let lit = enabled
-        && (resp.has_focus() || resp.hovered() && !crate::ui::keynav::keyboard_mode(ui.ctx()));
+    let lit = enabled && row_lit(ui, &resp);
     let painter = ui.painter();
     let slot = painter.add(egui::Shape::Noop);
     if lit {
         painter.set(slot, highlight(rect));
     }
     let color = if enabled && mark == Mark::Danger {
-        ui.visuals().error_fg_color
+        danger_ink(ui, lit)
     } else if lit {
         crate::theme::on_highlight()
     } else if enabled {
@@ -796,8 +807,7 @@ fn paint_own_mark(ui: &Ui, row: &egui::Response, label_x: f32, label: &str) {
         .size()
         .x
     });
-    let lit = row.sense.senses_click()
-        && (row.has_focus() || row.hovered() && !crate::ui::keynav::keyboard_mode(ui.ctx()));
+    let lit = row.sense.senses_click() && row_lit(ui, row);
     let color = if lit {
         crate::theme::on_highlight()
     } else {
@@ -892,7 +902,7 @@ fn item_row(
         egui::vec2(16.0, 16.0),
     );
     let color = if danger && enabled {
-        ui.visuals().error_fg_color
+        danger_ink(ui, row_lit(ui, &r))
     } else if enabled {
         Tokens::icon()
     } else {
@@ -2075,6 +2085,41 @@ pub(crate) mod replay {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn semantic_status_danger_row_keeps_text_and_icon_readable_on_focus() {
+        use crate::theme::{self, Theme};
+        use crate::ui::{context_menu_filter::Scope, icons::Action};
+        use egui::Shape;
+        let before = theme::theme();
+        let _scope = Scope::hiding("canvas_object", Default::default());
+        for palette in Theme::ALL {
+            theme::set_theme(palette);
+            let ctx = theme::ui_context();
+            ctx.set_visuals(theme::visuals());
+            for focused in [false, true] {
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    ROW_IDS.with(|rows| rows.borrow_mut().clear());
+                    item_text(ui, "Delete", "", true, Some(Action::Delete), "menu.edit.delete");
+                });
+                out.textures_delta.clear();
+                let ink = if focused && palette == Theme::HighContrast {
+                    theme::on_highlight()
+                } else {
+                    Tokens::error()
+                };
+                assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+                    Shape::Text(t) if t.galley.text() == "Delete" && t.fallback_color == ink
+                )), "{palette:?}, focused={focused}: command");
+                assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+                    Shape::LineSegment { stroke, .. } if stroke.color == ink
+                )), "{palette:?}, focused={focused}: bin icon");
+                let row = ROW_IDS.with(|rows| rows.borrow()[0].1);
+                ctx.memory_mut(|m| m.request_focus(row));
+            }
+        }
+        theme::set_theme(before);
+    }
+
     /// #4088: with the Customization pages open, a click on a menu row
     /// picks its command in the Commands list (Shortcut Keys tab,
     /// scrolled to it) and does not run it; closed, the click runs it.

@@ -53,7 +53,7 @@ fn draw_turn(ui: &mut Ui, turn: &Turn, app: &App) {
                     _ if failed => (
                         "assistant.preview_cancel",
                         "assistant.timeline_failed",
-                        ui.visuals().error_fg_color,
+                        Tokens::error(),
                     ),
                     _ => (
                         "comments.reply",
@@ -87,12 +87,12 @@ fn draw_turn(ui: &mut Ui, turn: &Turn, app: &App) {
                     StepStatus::Done => (
                         "assistant.preview_apply",
                         "assistant.timeline_done",
-                        Tokens::ACCENT,
+                        Tokens::success(),
                     ),
                     StepStatus::Failed => (
                         "assistant.preview_cancel",
                         "assistant.timeline_failed",
-                        ui.visuals().error_fg_color,
+                        Tokens::error(),
                     ),
                     StepStatus::Skipped => (
                         "preset.delete",
@@ -102,7 +102,7 @@ fn draw_turn(ui: &mut Ui, turn: &Turn, app: &App) {
                     _ if active => (
                         "assistant.input_submit",
                         "assistant.timeline_current",
-                        crate::theme::link_color(),
+                        Tokens::info(),
                     ),
                     _ => (
                         "assistant.preview_btn",
@@ -125,9 +125,9 @@ fn draw_turn(ui: &mut Ui, turn: &Turn, app: &App) {
 }
 
 fn elapsed(ui: &mut Ui, key: &str, time: std::time::Duration) {
-    let ms = format!("{:.2}", time.as_secs_f64() * 1000.);
+    let took = crate::ui::time_text::duration_compact(time.as_secs_f64());
     ui.label(
-        RichText::new(trf(key, &[("ms", &ms)]))
+        RichText::new(trf(key, &[("time", &took)]))
             .size(11.)
             .color(Tokens::text_dim()),
     );

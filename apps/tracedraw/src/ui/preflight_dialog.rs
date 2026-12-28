@@ -174,33 +174,33 @@ pub fn paint_icon(p: &Painter, c: Pos2, severity: Severity) {
             let pts = vec![c + vec2(0.0, -6.5), c + vec2(7.0, 5.5), c + vec2(-7.0, 5.5)];
             p.add(egui::Shape::convex_polygon(
                 pts,
-                Color32::from_rgb(0xF2, 0xB7, 0x05),
-                Stroke::new(1.0, Color32::from_rgb(0xB0, 0x82, 0x00)),
+                Tokens::warning(),
+                Stroke::new(1.0, Tokens::warning()),
             ));
             p.text(
                 c + vec2(0.0, 1.5),
                 egui::Align2::CENTER_CENTER,
                 "!",
                 crate::theme::bold(10.0),
-                Color32::BLACK,
+                Tokens::panel(),
             );
         }
         Severity::Info => {
-            p.circle_filled(c, 6.5, Color32::from_rgb(0x1F, 0x6F, 0xC5));
+            p.circle_filled(c, 6.5, Tokens::info());
             p.text(
                 c + vec2(0.0, 0.5),
                 egui::Align2::CENTER_CENTER,
                 "i",
                 crate::theme::bold(10.0),
-                Color32::WHITE,
+                Tokens::panel(),
             );
         }
     }
 }
 
 fn paint_ok(p: &Painter, c: Pos2) {
-    p.circle_filled(c, 7.0, Color32::from_rgb(0x2E, 0x9E, 0x45));
-    let s = Stroke::new(1.8, Color32::WHITE);
+    p.circle_filled(c, 7.0, Tokens::success());
+    let s = Stroke::new(1.8, Tokens::panel());
     p.line_segment([c + vec2(-3.5, 0.0), c + vec2(-1.0, 2.8)], s);
     p.line_segment([c + vec2(-1.0, 2.8), c + vec2(3.8, -2.8)], s);
 }

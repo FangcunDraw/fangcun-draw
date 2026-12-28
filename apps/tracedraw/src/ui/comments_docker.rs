@@ -46,7 +46,7 @@ pub fn comments_docker(app: &mut App, ui: &mut Ui) {
         }
     });
     if app.comments.placing.is_some() {
-        ui.label(RichText::new(tr("comments.placing")).color(MARK).size(11.0));
+        ui.label(RichText::new(tr("comments.placing")).color(Tokens::info()).size(11.0));
     }
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(

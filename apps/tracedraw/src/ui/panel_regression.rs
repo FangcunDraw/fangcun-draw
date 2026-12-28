@@ -1,5 +1,5 @@
 //! Fixed, offline editor views. Normal tests check both scales. Set
-//! FANGCUN_PANEL_SHOTS to also keep the full-resolution PNGs.
+//! FANGCUN_PANEL_SHOTS for stills or FANGCUN_LANGUAGE_SHOTS for switches.
 use crate::ai_image::{Mode, SourceImage, VectorEngine};
 use crate::app::{App, DockerPlace, DockerTab, WelcomeTab};
 use crate::i18n::{tr, with_thread_language};
@@ -84,6 +84,34 @@ fn check_layout(ctx: &egui::Context, screen: Rect, used: Rect, case: &str) {
     });
 }
 
+fn render_frame(
+    app: &mut App,
+    ctx: &egui::Context,
+    screen: Rect,
+    scale: f32,
+    frame: i32,
+    draw: &impl Fn(&mut App, &mut Ui),
+) -> (egui::FullOutput, Rect) {
+    let mut input = egui::RawInput {
+        screen_rect: Some(screen),
+        time: Some(f64::from(frame) * 0.2),
+        ..Default::default()
+    };
+    input
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .native_pixels_per_point = Some(scale);
+    let mut used = Rect::NOTHING;
+    let out = ctx.run_ui(input, |ui| {
+        super::apply_theme(ui.ctx(), "light");
+        ui.painter().rect_filled(screen, 0., Tokens::panel());
+        draw(app, ui);
+        used = ui.min_rect();
+    });
+    (out, used)
+}
+
 fn check(
     name: &str,
     key: &str,
@@ -108,23 +136,7 @@ fn check(
             let mut textures = Textures::default();
             // Let scroll bars, text and dialog geometry settle on a fixed clock.
             for frame in 0..4 {
-                let mut input = egui::RawInput {
-                    screen_rect: Some(screen),
-                    time: Some(f64::from(frame) * 0.2),
-                    ..Default::default()
-                };
-                input
-                    .viewports
-                    .entry(egui::ViewportId::ROOT)
-                    .or_default()
-                    .native_pixels_per_point = Some(scale);
-                let mut used = Rect::NOTHING;
-                let mut out = ctx.run_ui(input, |ui| {
-                    super::apply_theme(ui.ctx(), "light");
-                    ui.painter().rect_filled(screen, 0., Tokens::panel());
-                    draw(&mut app, ui);
-                    used = ui.min_rect();
-                });
+                let (mut out, used) = render_frame(&mut app, &ctx, screen, scale, frame, &draw);
                 textures.apply(&out.textures_delta);
                 if frame == 3 {
                     let ppp = out.pixels_per_point;
@@ -160,24 +172,8 @@ fn check(
                             "{case}: missing {action}"
                         );
                     }
-                    let mut meshes = ctx.tessellate(std::mem::take(&mut out.shapes), ppp);
-                    // Keep the full layout at each DPI. Sample a smaller image in
-                    // the regular suite to bound the cost of software painting.
                     let step = if dir.is_some() { 1 } else { 4 };
-                    let ratio = ppp / step as f32;
-                    for item in &mut meshes {
-                        item.clip_rect = Rect::from_min_max(
-                            (item.clip_rect.min.to_vec2() * ratio).to_pos2(),
-                            (item.clip_rect.max.to_vec2() * ratio).to_pos2(),
-                        );
-                        if let Primitive::Mesh(m) = &mut item.primitive {
-                            for v in &mut m.vertices {
-                                v.pos = (v.pos.to_vec2() * ratio).to_pos2();
-                            }
-                        }
-                    }
-                    let mut canvas = Canvas::new(pixels[0] / step, pixels[1] / step);
-                    canvas.paint(&textures, &meshes);
+                    let canvas = paint(&ctx, &mut out, &textures, pixels, step);
                     check_colors(&case, &canvas);
                     if let Some(dir) = &dir {
                         canvas.save(&dir.join(format!("{case}.png")), (0, 0, canvas.w, canvas.h));
@@ -190,6 +186,34 @@ fn check(
             }
         }
     });
+}
+
+fn paint(
+    ctx: &egui::Context,
+    out: &mut egui::FullOutput,
+    textures: &Textures,
+    pixels: [usize; 2],
+    step: usize,
+) -> Canvas {
+    let ppp = out.pixels_per_point;
+    let mut meshes = ctx.tessellate(std::mem::take(&mut out.shapes), ppp);
+    // Keep the full layout at each DPI. Sample a smaller image in
+    // the regular suite to bound the cost of software painting.
+    let ratio = ppp / step as f32;
+    for item in &mut meshes {
+        item.clip_rect = Rect::from_min_max(
+            (item.clip_rect.min.to_vec2() * ratio).to_pos2(),
+            (item.clip_rect.max.to_vec2() * ratio).to_pos2(),
+        );
+        if let Primitive::Mesh(m) = &mut item.primitive {
+            for v in &mut m.vertices {
+                v.pos = (v.pos.to_vec2() * ratio).to_pos2();
+            }
+        }
+    }
+    let mut canvas = Canvas::new(pixels[0] / step, pixels[1] / step);
+    canvas.paint(textures, &meshes);
+    canvas
 }
 
 // Tolerate different font rasterisers but reject blank, inverted and
@@ -353,5 +377,216 @@ fn welcome() {
             app.welcome_tab = WelcomeTab::GetStarted;
         },
         super::welcome::welcome_screen,
+    );
+}
+
+// Match complete labels. Substrings such as "Objects" inside a different
+// instruction cannot prove that a panel title has refreshed.
+fn label_rect(shape: &Shape, clip: Rect, label: &str) -> Option<(Rect, Rect, bool)> {
+    match shape {
+        Shape::Text(t) if t.galley.text() == label => {
+            let rect = t.galley.rect.translate(t.pos.to_vec2());
+            // galley.text() retains the complete source even when truncated.
+            // Old labels still count as stale if only part of one survived.
+            clip.intersects(rect).then_some((rect, clip, t.galley.elided))
+        }
+        Shape::Vec(v) => v.iter().find_map(|s| label_rect(s, clip, label)),
+        _ => None,
+    }
+}
+
+fn live_switch(
+    name: &str,
+    [w, h]: [usize; 2],
+    keys: &[&str],
+    init: impl Fn(&mut App),
+    draw: impl Fn(&mut App, &mut Ui),
+) {
+    let dir = std::env::var_os("FANGCUN_LANGUAGE_SHOTS").map(std::path::PathBuf::from);
+    if let Some(dir) = &dir {
+        std::fs::create_dir_all(dir).expect("panel screenshot directory");
+    }
+    let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(w as f32, h as f32));
+    for percent in [100, 150] {
+        let scale = percent as f32 / 100.;
+        let mut app = with_thread_language("en", sample);
+        init(&mut app);
+        let ctx = crate::theme::ui_context();
+        App::setup_context(&ctx);
+        let mut textures = Textures::default();
+        let mut previous: Vec<String> = Vec::new();
+        let mut original = Vec::new();
+        let mut language_left = None;
+        // Only the initial view warms up. Inspect the first frame of each
+        // switch, with the same app, UI memory, open panels and user input.
+        for (phase, language, frames) in [
+            ("en", "en", 0..4),
+            ("zh-CN", "zh-CN", 4..5),
+            ("back", "en", 5..6),
+        ] {
+            let case = format!("live-{name}-{phase}-{percent}");
+            with_thread_language(language, || {
+                app.settings.language = language.into();
+                for frame in frames {
+                    let (mut out, used) =
+                        render_frame(&mut app, &ctx, screen, scale, frame, &draw);
+                    if dir.is_some() {
+                        textures.apply(&out.textures_delta);
+                    }
+                    if frame >= 3 {
+                        assert_eq!(out.pixels_per_point, scale, "{case}");
+                        check_layout(&ctx, screen, used, &case);
+                        let bounds = |label: &str| {
+                            out.shapes.iter().find_map(|s| {
+                                label_rect(&s.shape, screen.intersect(s.clip_rect), label)
+                            })
+                        };
+                        for old in &previous {
+                            assert!(bounds(old).is_none(), "{case}: stale {old:?}");
+                        }
+                        previous = keys.iter().map(|key| tr(key)).collect();
+                        let widths: Vec<_> = previous
+                            .iter()
+                            .map(|label| {
+                                let (rect, clip, elided) = bounds(label)
+                                    .unwrap_or_else(|| panic!("{case}: missing {label:?}"));
+                                assert!(
+                                    !elided && rect.is_positive()
+                                        && clip.expand(1.).contains_rect(rect),
+                                    "{case}: clipped {label:?}"
+                                );
+                                (rect.width() * scale).round() as usize
+                            })
+                            .collect();
+                        if name == "settings" && language == "en" {
+                            let (rect, ..) = bounds(&tr("options.language")).expect("language label");
+                            let x = (rect.left() * scale).round() as i32;
+                            assert_eq!(x, *language_left.get_or_insert(x), "{case}: label shifted");
+                        }
+                        if original.is_empty() {
+                            original = widths;
+                        } else if language == "en" {
+                            assert_eq!(widths, original, "{case}: original measurements lost");
+                        } else {
+                            assert_ne!(widths, original, "{case}: stale measurements");
+                        }
+                        if let Some(dir) = &dir {
+                            let pixels = [w * percent / 100, h * percent / 100];
+                            let canvas = paint(&ctx, &mut out, &textures, pixels, 1);
+                            let path = dir.join(format!("{case}.png"));
+                            canvas.save(&path, (0, 0, canvas.w, canvas.h));
+                        }
+                    }
+                    for id in &out.textures_delta.free {
+                        textures.0.remove(id);
+                    }
+                    out.textures_delta.clear();
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn live_language_refreshes_open_panels() {
+    const COLUMNS: [(DockerPlace, DockerTab); 4] = [
+        (DockerPlace::Left, DockerTab::Objects),
+        (DockerPlace::LeftInner, DockerTab::Assistant),
+        (DockerPlace::RightInner, DockerTab::AiGenerate),
+        (DockerPlace::Right, DockerTab::Properties),
+    ];
+    const PROMPT: &str = "A blue ferry at sunset";
+    live_switch(
+        "panels",
+        [4 * PANEL[0], PANEL[1]],
+        &[
+            "docker.objects", "docker.search_layers",
+            "docker.properties", "docker.find_properties",
+            "docker.assistant", "assistant.tagline",
+            "docker.ai_generate", "aigen.prompt", "aigen.mock",
+        ],
+        |app| {
+            // An inner column moves to the edge if the outer one is empty.
+            let mut layout = COLUMNS;
+            layout.sort_by_key(|(place, _)| place.is_inner());
+            for (place, tab) in layout {
+                app.move_docker(tab, place, None);
+            }
+            app.ai_image.mode = Mode::Create;
+            app.ai_image.prompt = PROMPT.into();
+        },
+        |app, ui| {
+            for (i, (place, tab)) in COLUMNS.into_iter().enumerate() {
+                assert!(app.docker_shown(tab));
+                assert_eq!(app.docker_place(tab), Some(place));
+                let rect = Rect::from_min_size(
+                    egui::pos2((i * PANEL[0]) as f32, 0.),
+                    egui::vec2(PANEL[0] as f32, PANEL[1] as f32),
+                );
+                let mut column = ui.new_child(egui::UiBuilder::new().id_salt(i).max_rect(rect));
+                column.set_clip_rect(rect);
+                super::dockers::dockers(app, &mut column, place);
+                if ui.ctx().cumulative_frame_nr() >= 3 {
+                    let extra = column
+                        .data(|d| d.get_temp::<f32>(Id::new("docker_overflow")))
+                        .expect("measured panel");
+                    assert!(extra <= 1., "{tab:?} too wide by {extra} pt");
+                }
+            }
+            assert_eq!(app.ai_image.prompt, PROMPT);
+        },
+    );
+    live_switch(
+        "connections",
+        PANEL,
+        &["conn.overview", "conn.overview_text", "conn.title"],
+        |_| {},
+        |app, ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| super::connections::section(app, ui));
+            assert!(!app.assistant_capabilities.busy());
+        },
+    );
+    live_switch(
+        "settings",
+        [1024, 780],
+        &["options.general", "options.language", "options.search_settings"],
+        |app| app.options_page = super::options::OptionsPage::GlobalGeneral,
+        |app, ui| {
+            let mut close = false;
+            super::options::options_dialog(app, ui.ctx(), &mut close);
+            assert!(!close);
+        },
+    );
+    live_switch(
+        "welcome",
+        [1024, 680],
+        &["welcome.get_started", "welcome.workspace", "welcome.new_document"],
+        |app| {
+            app.show_welcome = true;
+            app.welcome_tab = WelcomeTab::GetStarted;
+        },
+        super::welcome::welcome_screen,
+    );
+    live_switch(
+        "search",
+        [760, 620],
+        &["docker.assistant"],
+        |app| {
+            app.command_search.open();
+            app.command_search.query = "Fangcu".into();
+        },
+        |app, ui| {
+            super::command_search::show(app, ui.ctx());
+            assert!(app.command_search.open);
+            assert_eq!(app.command_search.query, "Fangcu");
+            let row = app
+                .command_search
+                .entries
+                .iter()
+                .find(|f| f.target == super::command_search::Target::Panel(DockerTab::Assistant))
+                .expect("assistant panel result");
+            let expected = super::command_search::Found::panel(DockerTab::Assistant);
+            assert_eq!(row.place, expected.place);
+        },
     );
 }

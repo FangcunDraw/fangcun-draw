@@ -5,6 +5,7 @@
 use crate::app::App;
 use crate::formula::{self, FormulaSpec};
 use crate::i18n::{tr, trf};
+use crate::theme::Tokens;
 use crate::ui::dialogs::{ok_cancel, window, Dialog};
 use crate::ui::tips::RichTip;
 use egui::{Color32, Context, TextureOptions, Ui};
@@ -286,7 +287,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut FormulaState, close: &mut b
         let unknown = preview(ui, &st.spec);
         if !unknown.is_empty() {
             ui.colored_label(
-                Color32::from_rgb(0xC4, 0x2B, 0x1C),
+                Tokens::warning(),
                 trf("formula.unknown", &[("names", &unknown.join(" "))]),
             );
         }

@@ -379,7 +379,21 @@ pub fn english_keys() -> Vec<String> {
 }
 
 pub fn language() -> String {
+    #[cfg(test)]
+    if let Some(code) = thread_language() {
+        return code;
+    }
     state().read().map(|s| s.code.clone()).unwrap_or_default()
+}
+
+/// The language actually on screen. A browser can still be displaying
+/// English while it fetches the chosen language.
+pub(crate) fn shown_language() -> String {
+    #[cfg(test)]
+    if let Some(code) = thread_language() {
+        return code;
+    }
+    state().read().map(|s| s.shown.clone()).unwrap_or_default()
 }
 
 /// Right-to-left languages flip the docker side and text alignment
@@ -389,19 +403,38 @@ pub fn is_rtl() -> bool {
 }
 
 #[cfg(test)]
+struct ThreadTable {
+    code: String,
+    strings: HashMap<String, String>,
+}
+
+#[cfg(test)]
 thread_local! {
     /// A language for this thread only, so that a test can lay the
     /// interface out in another language without changing it for the
     /// tests running beside it.
-    static THREAD_TABLE: std::cell::RefCell<Option<HashMap<String, String>>> =
+    static THREAD_TABLE: std::cell::RefCell<Option<ThreadTable>> =
         const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn thread_language() -> Option<String> {
+    THREAD_TABLE.with(|t| t.borrow().as_ref().map(|m| m.code.clone()))
 }
 
 /// Run `f` with `code` as the language of this thread only (tests).
 #[cfg(test)]
 pub fn with_thread_language<R>(code: &str, f: impl FnOnce() -> R) -> R {
-    let src = builtin(code).unwrap_or(FILES[0].1);
-    let before = THREAD_TABLE.with(|t| t.replace(Some(parse(src))));
+    let (code, src) = FILES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .copied()
+        .unwrap_or(FILES[0]);
+    let table = ThreadTable {
+        code: code.to_string(),
+        strings: parse(src),
+    };
+    let before = THREAD_TABLE.with(|t| t.replace(Some(table)));
     let out = f();
     THREAD_TABLE.with(|t| *t.borrow_mut() = before);
     out
@@ -433,7 +466,9 @@ pub fn tr(key: &str) -> String {
         }
     });
     #[cfg(test)]
-    if let Some(v) = THREAD_TABLE.with(|t| t.borrow().as_ref().and_then(|m| m.get(key).cloned())) {
+    if let Some(v) = THREAD_TABLE.with(|t| {
+        t.borrow().as_ref().and_then(|m| m.strings.get(key).cloned())
+    }) {
         return v;
     }
     if let Ok(st) = state().read() {

@@ -1,5 +1,6 @@
-//! The Create panel's image budget and the expected provider calls.
-use super::{tr, trf, App, ImageGenMode, RichText, RichTip, Tokens, Ui, MAX_COUNT};
+//! The Create panel's image budget, its random seed and the expected
+//! provider calls.
+use super::{tr, trf, App, ImageGenMode, ImageProvider, RichText, RichTip, Tokens, Ui, MAX_COUNT};
 use egui::{vec2, Button, Label};
 
 fn choices(ui: &mut Ui, value: &mut u8, maximum: u8) {
@@ -71,6 +72,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     }
     ui.checkbox(&mut app.ai_image.auto_place, tr("aigen.auto_place"))
         .rich_tip(tr("aigen.auto_place_tip"));
+    seed_row(app, ui);
     if app.settings.ai.mock {
         ui.add(
             Label::new(
@@ -80,6 +82,46 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
             )
             .wrap(),
         );
+    }
+}
+
+/// The random seed of the last and next generation (#419): the value in
+/// use, a dice to draw a new one and the lock that keeps it. Everything
+/// wraps, so a 180 px panel holds the row too.
+fn seed_row(app: &mut App, ui: &mut Ui) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("aigen.seed"));
+        let seed_text = match app.ai_image.seed {
+            Some(seed) => seed.to_string(),
+            None => tr("aigen.seed_none"),
+        };
+        ui.add(Label::new(RichText::new(seed_text).color(Tokens::text_dim())).wrap())
+            .rich_tip(tr("aigen.seed"));
+        if ui
+            .small_button("\u{1F3B2}")
+            .rich_tip(tr("aigen.seed_random_tip"))
+            .clicked()
+        {
+            app.ai_image.seed = crate::ai_image::next_seed(app.ai_image.seed);
+        }
+        ui.checkbox(&mut app.ai_image.seed_locked, tr("aigen.seed_lock"))
+            .rich_tip(tr("aigen.seed_lock_tip"));
+    });
+    // A service without a seed parameter: the panel says so, the seed is
+    // only recorded and shown.
+    if !app.settings.ai.mock {
+        if let Some(prefs) = app.ai_image_prefs() {
+            if prefs.provider == ImageProvider::OpenAi {
+                ui.add(
+                    Label::new(
+                        RichText::new(tr("aigen.seed_openai"))
+                            .color(Tokens::text_dim())
+                            .size(11.),
+                    )
+                    .wrap(),
+                );
+            }
+        }
     }
 }
 
@@ -203,5 +245,76 @@ mod tests {
         assert!(out.shapes.iter().any(|s| {
             matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains(&done))
         }));
+    }
+
+    /// The seed row (#419): the value shows, the dice draws a new one,
+    /// the lock keeps it, and a 180 px panel still holds everything.
+    #[test]
+    fn the_seed_row_shows_the_seed_and_fits_narrow_panels() {
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = true;
+        app.ai_image.seed = Some(12345);
+        let ctx = crate::theme::ui_context();
+        let frame = |app: &mut App, width: f32, events: Vec<Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 800.))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                show(app, ui);
+                assert!(ui.min_rect().right() <= width + 1., "{width} px");
+            });
+            out.textures_delta.clear();
+            out.shapes
+        };
+        let click = |app: &mut App, text: &str| {
+            let pos = frame(app, 300., vec![])
+                .iter()
+                .filter_map(|shape| {
+                    if let egui::Shape::Text(t) = &shape.shape {
+                        if t.galley.text() == text {
+                            return Some(t.pos + t.galley.size() / 2.);
+                        }
+                    }
+                    None
+                })
+                .next()
+                .expect("control");
+            for pressed in [true, false] {
+                frame(
+                    app,
+                    300.,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+        };
+        for width in [180., 260., 340.] {
+            let shapes = frame(&mut app, width, vec![]);
+            assert!(
+                shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("12345"))
+                }),
+                "the seed value shows at {width} px"
+            );
+        }
+        click(&mut app, "\u{1F3B2}");
+        assert_ne!(app.ai_image.seed, Some(12345), "the dice draws a new seed");
+        assert_eq!(
+            app.ai_image.seed,
+            crate::ai_image::next_seed(Some(12345)),
+            "the drawn seed continues the chain"
+        );
+        click(&mut app, &tr("aigen.seed_lock"));
+        assert!(app.ai_image.seed_locked, "the lock keeps the seed");
     }
 }

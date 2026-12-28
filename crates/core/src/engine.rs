@@ -721,12 +721,14 @@ impl Engine {
         let ids = self.ids_ahead.take().unwrap_or_else(|| self.doc.ids().clone());
         let tracker = self.doc.time_tracker.clone();
         let saved_view = self.doc.saved_view;
+        let open_groups = self.doc.objects_open_groups.clone();
         std::mem::swap(&mut self.doc, slot);
         if Arc::get_mut(&mut self.doc).is_some() {
             let doc = self.doc_mut();
             doc.set_ids(ids);
             doc.time_tracker = tracker;
             doc.saved_view = saved_view;
+            doc.objects_open_groups = open_groups;
         } else {
             // The drawing put back is shared (with the render that drew
             // it): the id counters wait aside, and it is copied only for a
@@ -735,10 +737,14 @@ impl Engine {
             if *self.doc.ids() != ids {
                 self.ids_ahead = Some(ids);
             }
-            if self.doc.time_tracker != tracker || self.doc.saved_view != saved_view {
+            if self.doc.time_tracker != tracker
+                || self.doc.saved_view != saved_view
+                || self.doc.objects_open_groups != open_groups
+            {
                 let doc = self.doc_mut();
                 doc.time_tracker = tracker;
                 doc.saved_view = saved_view;
+                doc.objects_open_groups = open_groups;
             }
         }
         // The copy kept for the other stack needs neither (they are put
@@ -747,6 +753,7 @@ impl Engine {
         if let Some(was) = Arc::get_mut(slot) {
             was.time_tracker = Default::default();
             was.saved_view = None;
+            was.objects_open_groups = Default::default();
         }
         self.single_shape_run = None;
         self.revision += 1;
@@ -1733,6 +1740,50 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plain.saved_view, None);
+    }
+
+    /// The Objects docker's open groups are kept without an undo step,
+    /// without marking the drawing changed, through undo and redo, and
+    /// go into the file and back (E156).
+    #[test]
+    fn the_open_groups_stay_out_of_the_history() {
+        let mut eng = Engine::default();
+        let layer = eng.document().pages[0].layers[0].id;
+        let id = eng.new_shape_id();
+        let shape = Shape::new(
+            id,
+            ShapeKind::Ellipse {
+                rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+                arc: None,
+            },
+        );
+        eng.run(&Command::AddShape { layer, shape }).unwrap();
+        eng.mark_saved();
+        let rev = eng.revision();
+        let mut groups = std::collections::HashSet::new();
+        groups.insert(id);
+        eng.run(&Command::SetObjectsOpenGroups { groups }).unwrap();
+        assert_eq!(eng.history_labels().0, vec!["Create Object"]);
+        assert_eq!(eng.revision(), rev);
+        assert!(!eng.is_dirty());
+        eng.undo().unwrap();
+        assert!(eng.document().objects_open_groups.contains(&id));
+        eng.redo().unwrap();
+        assert!(eng.document().objects_open_groups.contains(&id));
+        let mut json = Vec::new();
+        eng.document()
+            .write_json_version(&mut json, crate::document::TDRAW_FORMAT_VERSION)
+            .unwrap();
+        let back = crate::Document::from_json(std::str::from_utf8(&json).unwrap()).unwrap();
+        assert!(back.objects_open_groups.contains(&id));
+        // A file without one opens with none.
+        let plain = crate::Document::from_json(
+            &String::from_utf8(json)
+                .unwrap()
+                .replace("\"objects_open_groups\"", "\"unknown_objects_open_groups\""),
+        )
+        .unwrap();
+        assert!(plain.objects_open_groups.is_empty());
     }
 
     #[test]
