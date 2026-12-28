@@ -1728,6 +1728,15 @@ fn icon_button(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool, on: bool) -> e
     resp.rich_tip(tip)
 }
 
+fn remove_label(library: &Library) -> &'static str {
+    match library {
+        Library::Favorites => "font_manager.remove_favorite",
+        Library::Collection(_) => "font_manager.remove_from_collection",
+        Library::Folder(_) => "font_manager.remove_folder",
+        _ => "font_manager.delete",
+    }
+}
+
 fn toolbar(
     ui: &mut Ui,
     st: &mut FontManagerState,
@@ -1777,7 +1786,7 @@ fn toolbar(
         if icon_button(
             ui,
             Icon::Delete,
-            &tr("font_manager.delete"),
+            &tr(remove_label(&st.library)),
             delete.is_some(),
             false,
         )
@@ -2384,9 +2393,13 @@ fn sample_and_search(ui: &mut Ui, st: &mut FontManagerState, prefs: &mut FontMan
             "font_manager.sample_tip",
             "font_manager.sample_desc",
         ));
+        let presets_label = tr("font_manager.sample_presets");
         let arrow = ui
             .add_sized([22.0, 20.0], egui::Button::new("\u{23F7}"))
             .rich_tip(crate::ui::tips::keyed("font_manager.sample_presets"));
+        arrow.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, arrow.enabled(), &presets_label)
+        });
         egui::Popup::menu(&arrow)
             .id(egui::Id::new("font_manager_samples"))
             .show(|ui| {
@@ -2940,6 +2953,20 @@ mod tests {
         assert!(tracedraw_text::fonts().installed_paths().contains(&path));
         tracedraw_text::fonts().uninstall_path(&path);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_copy_names_the_affected_library() {
+        assert_eq!(remove_label(&Library::Favorites), "font_manager.remove_favorite");
+        assert_eq!(
+            remove_label(&Library::Collection(0)),
+            "font_manager.remove_from_collection",
+        );
+        assert_eq!(
+            remove_label(&Library::Folder(PathBuf::from("sample-fonts"))),
+            "font_manager.remove_folder",
+        );
+        assert_eq!(remove_label(&Library::default()), "font_manager.delete");
     }
 
     #[test]
