@@ -133,12 +133,68 @@ pub fn welcome_screen(app: &mut App, ui: &mut Ui) {
     // are not text to select, and a drag over them selects nothing
     // (#3206). What's New's paragraphs stay selectable to copy.
     ui.style_mut().interaction.selectable_labels = false;
-    ui.add_space(8.0);
-    // The tabs go on to a second line on a narrow screen (#1691).
+    // At small sizes the whole start page scrolls, including the first
+    // visit guide, so the tabs cannot push every action out of reach.
+    let stacked = crate::ui::phone::phone()
+        || ui.available_width() < 740.0
+        || ui.available_height() < 544.0;
+    if !stacked {
+        header(app, ui);
+        // Only the recent list scrolls on a large start page (#1383).
+        if app.welcome_tab == WelcomeTab::GetStarted {
+            get_started(app, ui, false);
+            return;
+        }
+    }
+    // Each tab keeps its own scroll position (#1288).
+    egui::ScrollArea::vertical()
+        .id_salt(("welcome_page", format!("{:?}", app.welcome_tab)))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            if stacked {
+                header(app, ui);
+            }
+            ui.add_space(8.0);
+            match app.welcome_tab {
+                WelcomeTab::GetStarted => get_started(app, ui, true),
+                WelcomeTab::Workspace => workspace(app, ui),
+                WelcomeTab::News => {
+                    if let Some(url) = news(ui) {
+                        app.open_url(&url);
+                    }
+                }
+                WelcomeTab::Learn => learn(ui),
+                WelcomeTab::Templates => templates(app, ui),
+            }
+            ui.add_space(8.0);
+        });
+}
+
+fn header(app: &mut App, ui: &mut Ui) {
+    use super::brand;
+    let width = ui.available_width().max(0.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 56.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    brand::gradient(&painter, rect);
+    if width >= 360.0 {
+        brand::curves(&painter, rect, 0.7, &[0.35, 0.7]);
+    }
+    let icon = egui::Rect::from_min_size(rect.min + egui::vec2(12.0, 10.0), egui::Vec2::splat(36.0));
+    brand::paint_icon(&painter, brand::icon(ui.ctx()).as_ref(), icon);
+    let name = brand::name_galley(&painter, if width < 220.0 { 16.0 } else { 20.0 });
+    let at = egui::pos2(icon.right() + 8.0, rect.center().y - name.size().y / 2.0);
+    painter.galley(at, name, Tokens::PAGE);
+    if width >= 440.0 {
+        let picker = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 172.0, rect.center().y - 14.0),
+            egui::vec2(160.0, 28.0),
+        );
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(picker));
+        language_picker(app, &mut child);
+    } else {
+        ui.scope(|ui| language_picker(app, ui));
+    }
     ui.horizontal_wrapped(|ui| {
-        ui.add_space(24.0);
-        ui.heading(egui::RichText::new("方寸 Draw").size(26.0));
-        ui.add_space(30.0);
         for (tab, key) in [
             (WelcomeTab::GetStarted, "welcome.get_started"),
             (WelcomeTab::Workspace, "welcome.workspace"),
@@ -151,6 +207,7 @@ pub fn welcome_screen(app: &mut App, ui: &mut Ui) {
                     app.welcome_tab == tab,
                     egui::RichText::new(tr(key)).size(14.0),
                 )
+                .rich_tip(tr(key))
                 .clicked()
             {
                 remember_entry(app, tab);
@@ -158,168 +215,139 @@ pub fn welcome_screen(app: &mut App, ui: &mut Ui) {
         }
     });
     ui.separator();
-    if app.settings.welcome_entry.is_none() && app.welcome_tab == WelcomeTab::GetStarted {
-        use crate::ui::btn_icons::Ib;
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(tr("welcome.learn_1_title"));
-            ui.label(tr("welcome.learn_1_body"));
-            if ui.add(Ib::new("dialog.skip")).clicked() {
-                remember_entry(app, WelcomeTab::GetStarted);
-            }
-            if ui
-                .add(Ib::with_text("dialog.open_entry", tr("welcome.open_document")))
-                .clicked()
-            {
-                remember_entry(app, WelcomeTab::GetStarted);
-                app.open_dialog();
-            }
-        });
-    }
-    // Get Started keeps its buttons in place: only its list of recent
-    // documents scrolls, in the window's remaining height (#1383).
-    if app.welcome_tab == WelcomeTab::GetStarted {
-        ui.add_space(12.0);
-        get_started(app, ui);
-        return;
-    }
-    // The page of the other tabs scrolls under the tab row (a small
-    // window), with the wheel and a scroll bar (#1288); each tab keeps its
-    // own place.
-    egui::ScrollArea::vertical()
-        .id_salt(("welcome_page", format!("{:?}", app.welcome_tab)))
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.add_space(12.0);
-            match app.welcome_tab {
-                WelcomeTab::GetStarted => {}
-                WelcomeTab::Workspace => workspace(app, ui),
-                WelcomeTab::News => {
-                    if let Some(url) = news(ui) {
-                        app.open_url(&url);
-                    }
-                }
-                WelcomeTab::Learn => learn(ui),
-                WelcomeTab::Templates => templates(app, ui),
-            }
-            ui.add_space(12.0);
-        });
 }
 
-fn big_button(ui: &mut Ui, icon: icons::Action, title: String, subtitle: String) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(240.0, 64.0), egui::Sense::click());
-    let bg = if resp.hovered() {
-        Tokens::tool_hover()
+/// Like Options, follow the system only after an explicit choice.
+fn language_picker(app: &mut App, ui: &mut Ui) {
+    use crate::i18n::{language, LANGUAGES, SYSTEM};
+    let current = language();
+    let follows = app.settings.language == SYSTEM;
+    let name = LANGUAGES
+        .iter()
+        .find(|(code, _)| *code == current)
+        .map_or(current.as_str(), |(_, name)| *name);
+    let shown = if follows {
+        format!("{} ({name})", tr("options.language_system"))
     } else {
-        Tokens::panel()
+        name.to_string()
     };
-    let painter = ui.painter();
-    painter.rect_filled(rect, 4.0, bg);
-    painter.rect_stroke(
-        rect,
-        4.0,
-        egui::Stroke::new(1.0, Tokens::border()),
-        egui::epaint::StrokeKind::Inside,
+    ui.spacing_mut().interact_size.y = 28.0;
+    let mut picked = None;
+    let response = super::keynav::ComboBox::from_id_salt("welcome_language")
+        .named("options.language")
+        .width(ui.available_width().min(200.0))
+        .truncate()
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(follows, tr("options.language_system"))
+                .clicked()
+            {
+                picked = Some(SYSTEM);
+            }
+            ui.separator();
+            for (code, label) in LANGUAGES {
+                if ui.selectable_label(!follows && code == current, label).clicked() {
+                    picked = Some(code);
+                }
+            }
+        })
+        .response
+        .rich_tip(super::tips::pair("options.language", "options.language_tip"));
+    super::keyboard_actions::mark(ui, &response);
+    if let Some(choice) = picked {
+        choose_language(app, ui.ctx(), choice);
+    }
+}
+
+fn choose_language(app: &mut App, ctx: &egui::Context, choice: &str) {
+    let code = if choice == crate::i18n::SYSTEM {
+        crate::i18n::system_language()
+    } else {
+        choice
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let previous = crate::i18n::language();
+    crate::i18n::set_language(code);
+    app.settings.language = choice.to_owned();
+    app.settings.save();
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::theme::language_changed(ctx, &previous, code);
+    ctx.request_repaint();
+}
+
+/// A single measured line, including its ellipsis. The full label is
+/// available from the card's tooltip and accessibility name.
+fn card_line(
+    painter: &egui::Painter,
+    at: egui::Pos2,
+    width: f32,
+    text: String,
+    size: f32,
+    color: egui::Color32,
+) {
+    if width <= 0.0 || text.is_empty() {
+        return;
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        text,
+        egui::FontId::proportional(size),
+        color,
     );
-    let icon_rect = egui::Rect::from_center_size(
-        egui::pos2(rect.left() + 32.0, rect.center().y),
-        egui::vec2(28.0, 28.0),
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let galley = painter.layout_job(job);
+    painter.galley(at - egui::vec2(0.0, galley.size().y / 2.0), galley, color);
+}
+
+fn card_frame(ui: &Ui, response: &egui::Response, enabled: bool) {
+    let hot = enabled && (response.hovered() || response.has_focus());
+    let fill = if hot { Tokens::tool_hover() } else { Tokens::field() };
+    let border = if hot { crate::theme::link_color() } else { Tokens::border() };
+    ui.painter().rect(
+        response.rect,
+        5.0,
+        fill,
+        egui::Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
     );
-    icons::draw_action(painter, icon_rect, icon, Tokens::ACCENT);
-    let text_x = rect.left() + 64.0;
-    painter.text(
-        egui::pos2(
-            text_x,
-            rect.center().y - if subtitle.is_empty() { 0.0 } else { 9.0 },
-        ),
-        egui::Align2::LEFT_CENTER,
-        title,
-        egui::FontId::proportional(14.0),
-        Tokens::text(),
-    );
-    if !subtitle.is_empty() {
-        painter.text(
-            egui::pos2(text_x, rect.center().y + 10.0),
-            egui::Align2::LEFT_CENTER,
-            subtitle,
-            egui::FontId::proportional(11.0),
+    super::keyboard_actions::mark(ui, response);
+}
+
+fn start_card(
+    ui: &mut Ui,
+    icon: icons::Action,
+    title: String,
+    subtitle: String,
+    template: Option<&crate::templates::Template>,
+) -> bool {
+    let size = egui::vec2(ui.available_width().max(0.0), 52.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    card_frame(ui, &resp, true);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, resp.enabled(), &title));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter_at(rect);
+        let center = egui::pos2(rect.left() + 24.0, rect.center().y);
+        if let Some(tex) = template.and_then(|t| super::template_dialog::thumbnail(ui.ctx(), t)) {
+            let frame = egui::Rect::from_center_size(center, egui::Vec2::splat(36.0));
+            card_image(&painter, frame, &tex);
+        } else {
+            let glyph = egui::Rect::from_center_size(center, egui::Vec2::splat(24.0));
+            icons::draw_action(&painter, glyph, icon, crate::theme::link_color());
+        }
+        let x = rect.left() + 48.0;
+        let w = rect.right() - x - 8.0;
+        let y = if subtitle.is_empty() { center.y } else { center.y - 8.0 };
+        card_line(&painter, egui::pos2(x, y), w, title.clone(), 13.0, Tokens::text());
+        card_line(
+            &painter,
+            egui::pos2(x, center.y + 10.0),
+            w,
+            subtitle.clone(),
+            11.0,
             Tokens::text_dim(),
         );
     }
-    super::keyboard_actions::mark(ui, &resp);
-    resp.clicked()
-}
-
-fn studio_banner(ui: &mut Ui, compact: bool) {
-    use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
-    let w = ui.available_width().max(0.0);
-    let (r, _) = ui.allocate_exact_size(
-        vec2(w, if compact { 88. } else { 126. }),
-        egui::Sense::hover(),
-    );
-    let p = ui.painter_at(r);
-    let ink = Color32::from_rgb(25, 30, 78);
-    let blue = Color32::from_rgb(77, 88, 219);
-    let coral = Color32::from_rgb(255, 94, 52);
-    let paper = Color32::from_rgb(255, 244, 217);
-    p.rect_filled(r, 10., ink);
-    let pt = |x: f32, y: f32| r.left_top() + vec2(x, y);
-    let step = if compact { 16. } else { 21. };
-    for i in 0..(w / step) as i32 {
-        let x = i as f32 * step;
-        p.line_segment(
-            [pt(x, 0.), pt(x, r.height())],
-            Stroke::new(1., Color32::from_white_alpha(10)),
-        );
-    }
-    let t = if compact { 16. } else { 28. };
-    p.rect_filled(Rect::from_min_size(pt(t, t), vec2(18., 3.)), 1., coral);
-    p.text(
-        pt(t + 26., t + 1.),
-        Align2::LEFT_CENTER,
-        "FANGCUN   /   DRAW",
-        FontId::monospace(11.),
-        paper,
-    );
-    p.text(
-        pt(t, r.height() * 0.60),
-        Align2::LEFT_CENTER,
-        tr("welcome.quick"),
-        FontId::proportional(if compact { 20. } else { 27. }),
-        paper,
-    );
-    if w < 385. {
-        return;
-    }
-    let x = r.right() - if compact { 109. } else { 181. };
-    let y = r.center().y;
-    let c = pos2(x, y);
-    let s = if compact { 0.72 } else { 1. };
-    for (dx, dy, col) in [(62., -17., blue), (33., 12., coral), (0., 0., paper)] {
-        let card = Rect::from_center_size(c + vec2(dx, dy) * s, vec2(78., 108.) * s);
-        p.rect_filled(
-            card.translate(vec2(3., 4.)),
-            2.,
-            Color32::from_black_alpha(48),
-        );
-        p.rect_filled(card, 2., col);
-    }
-    p.circle_filled(c + vec2(9., -19.) * s, 23. * s, coral);
-    for i in 0..7 {
-        let a = c + vec2(-30., i as f32 * 5.) * s;
-        p.line_segment([a, a + vec2(60., -29.) * s], Stroke::new(3. * s, ink));
-    }
-    p.text(
-        c + vec2(-30., 43.) * s,
-        Align2::LEFT_BOTTOM,
-        "90 × 54",
-        FontId::monospace(10. * s),
-        ink,
-    );
-    let line = Stroke::new(1., paper);
-    for h in [-54., 54.] {
-        p.line_segment([c + vec2(-58., h) * s, c + vec2(-48., h) * s], line);
-    }
-    p.line_segment([c + vec2(-53., -54.) * s, c + vec2(-53., 54.) * s], line);
+    resp.rich_tip(format!("{title}\n{subtitle}")).clicked()
 }
 
 fn candidates<T: Copy>(ui: &mut Ui, values: &mut Vec<T>, label: impl Fn(T) -> String) {
@@ -402,29 +430,37 @@ fn brief_card(ui: &mut Ui, q: &mut crate::quick_start::Start) -> bool {
     brief.conflicts()
 }
 
-fn quick_actions(app: &mut App, ui: &mut Ui) {
+fn quick_actions(app: &mut App, ui: &mut Ui, stacked: bool) {
     use crate::quick_start::{clear, save, ProductKind as Kind};
     use crate::ui::btn_icons::Ib;
     use crate::ui::dialogs::Dialog;
-    let compact = ui.available_width() < 700. || ui.available_height() < 590.;
-    studio_banner(ui, compact);
-    ui.add_space(10.);
-    let buttons = [
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(tr("welcome.quick"));
+        ui.add(egui::Label::new(tr("welcome.drag_here")).wrap());
+    });
+    let keys = [
         "welcome.brief",
         "welcome.sheet",
         "welcome.existing",
         "welcome.resume",
-    ]
-    .map(|key| {
+    ];
+    let width = if stacked { ui.available_width() } else { 116.0 };
+    let buttons = keys.map(|key| {
         Ib::new(key)
             .selected(key == "welcome.brief")
-            .min_size(egui::vec2(116., 34.))
+            .min_size(egui::vec2(width, 28.0))
     });
-    for (i, response) in super::keyboard_actions::row(ui, buttons)
-        .into_iter()
-        .enumerate()
-    {
-        if response.clicked() {
+    let responses = if stacked {
+        buttons.map(|button| {
+            let response = ui.add(button);
+            super::keyboard_actions::mark(ui, &response);
+            response
+        })
+    } else {
+        super::keyboard_actions::row(ui, buttons)
+    };
+    for (i, (response, key)) in responses.into_iter().zip(keys).enumerate() {
+        if response.rich_tip(tr(key)).clicked() {
             match i {
                 0 => app.quick.editing = true,
                 1 => {
@@ -549,83 +585,93 @@ fn quick_actions(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn get_started(app: &mut App, ui: &mut Ui) {
-    // On small screens the recent documents go under the buttons and the page
-    // scrolls: side by side they need some 700 points (#1301, #1691).
-    if crate::ui::phone::phone() || ui.available_width() < 740.0 || ui.available_height() < 490.0 {
-        egui::ScrollArea::vertical()
-            .id_salt("welcome_get_started")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    ui.add_space(12.0);
-                    ui.vertical(|ui| {
-                        ui.set_max_width(ui.available_width() - 12.0);
-                        quick_actions(app, ui);
-                        start_buttons(app, ui);
-                        // A browser keeps no recent documents.
-                        if !crate::files::WEB {
-                            ui.add_space(20.0);
-                            recent_documents(app, ui, true);
-                        }
-                    });
-                });
-            });
+fn get_started(app: &mut App, ui: &mut Ui, stacked: bool) {
+    use super::btn_icons::Ib;
+    if app.settings.welcome_entry.is_none() {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(tr("welcome.learn_1_title"));
+            if ui.add(Ib::new("dialog.skip")).rich_tip(tr("dialog.skip")).clicked() {
+                remember_entry(app, WelcomeTab::GetStarted);
+            }
+            if ui
+                .add(Ib::with_text("dialog.open_entry", tr("welcome.open_document")))
+                .rich_tip(tr("welcome.open_document"))
+                .clicked()
+            {
+                remember_entry(app, WelcomeTab::GetStarted);
+                app.open_dialog();
+            }
+        });
+        ui.add(egui::Label::new(tr("welcome.learn_1_body")).wrap());
+    }
+    quick_actions(app, ui, stacked);
+    if stacked {
+        start_buttons(app, ui);
+        if !crate::files::WEB {
+            ui.add_space(12.0);
+            recent_documents(app, ui, true);
+        }
+        featured_templates(app, ui);
+        // The one-time thanks card waits until there is room for it.
+        if ui.available_width() >= 240.0 {
+            super::thanks::welcome_card(app, ui);
+        }
         return;
     }
-    quick_actions(app, ui);
     ui.horizontal_top(|ui| {
         ui.add_space(WELCOME_SIDE_MARGIN);
         ui.vertical(|ui| {
             ui.set_width(260.0);
             start_buttons(app, ui);
+            if !crate::files::WEB {
+                featured_templates(app, ui);
+            }
+            super::thanks::welcome_card(app, ui);
         });
-        // A browser keeps no recent documents.
-        if crate::files::WEB {
-            return;
-        }
-        ui.add_space(40.0);
-        // As far from the window's right edge as the buttons are from its
-        // left, so the table and its scroll bar do not touch it (#2867).
+        ui.add_space(24.0);
         ui.vertical(|ui| {
-            ui.set_max_width((ui.available_width() - WELCOME_SIDE_MARGIN).max(0.0));
-            recent_documents(app, ui, false);
+            // A browser keeps no recent documents. Give templates their
+            // own column there, without looking up any local file names.
+            if crate::files::WEB {
+                ui.set_width(260.0);
+                featured_templates(app, ui);
+            } else {
+                ui.set_max_width((ui.available_width() - WELCOME_SIDE_MARGIN).max(0.0));
+                recent_documents(app, ui, false);
+            }
         });
     });
 }
 
 /// New Document, New From Template, Open and the shortcuts hint.
 fn start_buttons(app: &mut App, ui: &mut Ui) {
-    if big_button(
+    if start_card(
         ui,
         icons::Action::New,
         tr("welcome.new_document"),
         crate::shortcuts::shown("Ctrl+N".into()),
+        None,
     ) {
         app.request_new_document();
     }
-    ui.add_space(8.0);
-    if big_button(
+    if start_card(
         ui,
         icons::Action::Template,
         tr("welcome.new_from_template"),
-        String::new(),
+        tr("tpl.more"),
+        None,
     ) {
         app.open_template_dialog();
     }
-    ui.add_space(8.0);
-    if big_button(
+    if start_card(
         ui,
         icons::Action::Open,
         tr("welcome.open_document"),
         crate::shortcuts::shown("Ctrl+O".into()),
+        None,
     ) {
         app.open_dialog();
-        if app.file.is_some() || app.doc().all_layers().any(|l| !l.shapes.is_empty()) {
-            app.show_welcome = false;
-        }
     }
-    ui.add_space(20.0);
     // A touch screen without keys gets the gestures instead (#1691).
     let hint = if crate::touch_modifiers::offered(ui.ctx()) {
         "welcome.touch_hint"
@@ -637,7 +683,35 @@ fn start_buttons(app: &mut App, ui: &mut Ui) {
             .color(Tokens::text_dim())
             .size(11.0),
     );
-    crate::ui::thanks::welcome_card(app, ui);
+}
+
+/// Open the same unsaved drawing from the start page or the Templates tab.
+fn open_template(app: &mut App, template: &crate::templates::Template) {
+    let name = app.next_untitled_name();
+    if let Some(doc) = crate::templates::document(template, &name) {
+        app.open_document(doc, None);
+    } else {
+        app.status = trf("status.template_unreadable", &[("n", &template.name)]);
+    }
+}
+
+fn featured_templates(app: &mut App, ui: &mut Ui) {
+    use crate::templates::Category;
+    ui.strong(tr("welcome.templates"));
+    let list = crate::templates::built_in();
+    for category in [Category::BusinessCards, Category::Posters] {
+        if let Some(template) = list.iter().find(|t| t.category == category) {
+            if start_card(
+                ui,
+                icons::Action::Template,
+                template.name.clone(),
+                tr(category.key()),
+                Some(template),
+            ) {
+                open_template(app, template);
+            }
+        }
+    }
 }
 
 /// The recent documents heading, list and Clear button; the list scrolls
@@ -649,44 +723,46 @@ fn recent_documents(app: &mut App, ui: &mut Ui, phone: bool) {
     // pinned ones it holds on to.
     let recent: Vec<RecentFile> = app.settings.recent_sorted();
     if recent.is_empty() {
-        ui.label(egui::RichText::new(tr("welcome.no_recent")).color(Tokens::text_dim()));
+        super::panel_components::SectionCard::frame().show(ui, |ui| {
+            ui.label(tr("welcome.no_recent"));
+            ui.label(egui::RichText::new(tr("welcome.recent_hint")).color(Tokens::text_dim()));
+        });
+        return;
     }
     ui.add_space(4.0);
     // The list has a scroll area of its own, as tall as the window
     // leaves under the heading, less the Clear button and a margin
     // (#1383); the heading, the button and the left column stay put. On
     // a phone the whole page scrolls instead.
-    let clear = if recent.is_empty() {
-        0.0
-    } else {
-        ui.spacing().interact_size.y + ui.spacing().item_spacing.y
-    };
+    let clear = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
     let mut actions = Vec::new();
     // With room, a table across the window: name, location, size and
     // the last edit (#1675); else (a phone, a narrow window) the name
     // over the folder.
-    let table = !phone && ui.available_width() >= TABLE_MIN_WIDTH && !recent.is_empty();
+    let table = !phone && ui.available_width() >= TABLE_MIN_WIDTH;
     let tz = jiff::tz::TimeZone::system();
     let look = RowLook { table, tz: &tz };
-    if app.settings.recent_as_tiles && !recent.is_empty() {
-        // Options > General: large thumbnails in a grid (D#5496).
-        let mut tiles = |ui: &mut Ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                for r in &recent {
-                    actions.push((recent_tile(app, ui, r), r.clone()));
-                }
-            });
-        };
+    if app.settings.recent_as_tiles {
+        // On small screens each tile gets the full width of one row.
         if phone {
-            tiles(ui);
+            for r in &recent {
+                let width = ui.available_width();
+                actions.push((recent_tile(app, ui, r, width), r.clone()));
+            }
         } else {
             let height = (ui.available_height() - clear - 12.0).max(RECENT_TILE.y);
             egui::ScrollArea::vertical()
                 .id_salt("welcome_recent_list")
                 .max_height(height)
                 .auto_shrink([false, true])
-                .show(ui, tiles);
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                        for r in &recent {
+                            actions.push((recent_tile(app, ui, r, RECENT_TILE.x), r.clone()));
+                        }
+                    });
+                });
         }
     } else if phone {
         for r in &recent {
@@ -697,7 +773,7 @@ fn recent_documents(app: &mut App, ui: &mut Ui, phone: bool) {
             table_header(ui);
         }
         let header = if table { TABLE_HEADER_H } else { 0.0 };
-        let height = (ui.available_height() - clear - 12.0 - header).max(RECENT_ROW.y);
+        let height = (ui.available_height() - clear - 12.0 - header).max(RECENT_ROW_HEIGHT);
         egui::ScrollArea::vertical()
             .id_salt("welcome_recent_list")
             .max_height(height)
@@ -725,7 +801,10 @@ fn recent_documents(app: &mut App, ui: &mut Ui, phone: bool) {
         }
     }
     if !app.settings.recent_files.is_empty()
-        && ui.small_button(tr("menu.file.clear_recent")).clicked()
+        && ui
+            .small_button(tr("menu.file.clear_recent"))
+            .rich_tip(tr("menu.file.clear_recent"))
+            .clicked()
     {
         app.settings.recent_files.clear();
         app.settings.recent_pinned.clear();
@@ -765,14 +844,11 @@ pub(crate) fn pin_recent_id(path: &std::path::Path) -> egui::Id {
 /// The room left of the start buttons and right of the recent documents
 /// on a desktop (#2867).
 const WELCOME_SIDE_MARGIN: f32 = 24.0;
-/// The size of a recent document's row (the narrow list's).
-const RECENT_ROW: egui::Vec2 = egui::vec2(380.0, 56.0);
+const RECENT_ROW_HEIGHT: f32 = 56.0;
 /// The recent documents' thumbnail.
 const RECENT_THUMB: egui::Vec2 = egui::vec2(64.0, 48.0);
 /// The size of a recent document's tile in the grid (D#5496).
-const RECENT_TILE: egui::Vec2 = egui::vec2(168.0, 158.0);
-/// The tile's thumbnail.
-const TILE_THUMB: egui::Vec2 = egui::vec2(160.0, 120.0);
+const RECENT_TILE: egui::Vec2 = egui::vec2(168.0, 168.0);
 /// The room the remove button takes at a row's right.
 const RECENT_X: f32 = 20.0;
 /// The width from which the recent documents show as a table (#1675).
@@ -799,7 +875,8 @@ struct RowLook<'a> {
 /// `left..right`.
 fn table_columns(left: f32, right: f32) -> [(f32, f32); 4] {
     let x0 = left + 4.0 + RECENT_THUMB.x + 10.0;
-    let w = (right - RECENT_X - 8.0 - x0).max(0.0);
+    // Reserve both the pin and the remove control, even before hover.
+    let w = (right - 2.0 * RECENT_X - 8.0 - x0).max(0.0);
     let mut x = x0;
     TABLE_COLUMNS.map(|(_, share)| {
         let col = (x, w * share);
@@ -819,15 +896,12 @@ fn table_header(ui: &mut Ui) {
         .iter()
         .zip(table_columns(rect.left(), rect.right()))
     {
-        let clip = egui::Rect::from_min_max(
-            egui::pos2(x, rect.top()),
-            egui::pos2(x + w - 6.0, rect.bottom()),
-        );
-        painter.with_clip_rect(clip).text(
+        card_line(
+            painter,
             egui::pos2(x, rect.center().y),
-            egui::Align2::LEFT_CENTER,
+            w - 6.0,
             tr(key),
-            egui::FontId::proportional(11.0),
+            11.0,
             Tokens::text_dim(),
         );
     }
@@ -838,76 +912,77 @@ fn table_header(ui: &mut Ui) {
     );
 }
 
-/// One recent drawing: its thumbnail (a blank page when it has none), its
-/// name and folder, in a table also its size and last edit; a missing
-/// file is greyed out. While the pointer is on the row an x at its right
-/// takes it off the list, as does Remove from List in its right-click
-/// menu (#1152).
+/// Keep the drawing's aspect ratio in cards of any width.
+fn card_image(painter: &egui::Painter, frame: egui::Rect, texture: &egui::TextureHandle) {
+    let size = texture.size_vec2();
+    let scale = (frame.width() / size.x.max(1.0)).min(frame.height() / size.y.max(1.0));
+    let image = egui::Rect::from_center_size(frame.center(), size * scale);
+    painter.rect_filled(image, 0.0, Tokens::PAGE);
+    painter.image(
+        texture.id(),
+        image,
+        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+        Tokens::PAGE,
+    );
+    painter.rect_stroke(
+        image,
+        0.0,
+        egui::Stroke::new(1.0, Tokens::border()),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn recent_preview(app: &mut App, ui: &Ui, path: &std::path::Path, frame: egui::Rect, exists: bool) {
+    if !ui.is_rect_visible(frame) {
+        return;
+    }
+    if let Some(texture) = exists.then(|| app.recent_thumbnail(ui.ctx(), path)).flatten() {
+        card_image(ui.painter(), frame, &texture);
+    } else {
+        // A drawing with no cached preview still has an identifiable icon.
+        let side = 24.0_f32.min(frame.width());
+        icons::draw_action(
+            ui.painter(),
+            egui::Rect::from_center_size(frame.center(), egui::Vec2::splat(side)),
+            icons::Action::Open,
+            Tokens::icon_off(),
+        );
+    }
+}
+
+fn recent_folder(path: &std::path::Path, width: f32) -> String {
+    // A picker URI is not a folder. Keep the beginning and end of a
+    // regular folder, without the Windows device prefix (#3812, #486).
+    let Some(folder) = path.parent().filter(|_| !crate::files::is_document_path(path)) else {
+        return String::new();
+    };
+    let text = crate::files::plain_path(folder).display().to_string();
+    let advance = if text.is_ascii() { 6.0 } else { 11.0 };
+    crate::files::elide_middle(&text, (width / advance).clamp(3.0, 48.0) as usize)
+}
+
+/// A row retains the size and date columns when there is room (#1675).
 fn recent_row(app: &mut App, ui: &mut Ui, r: &RecentFile, look: &RowLook) -> RecentAction {
-    const ROW: egui::Vec2 = RECENT_ROW;
-    const THUMB: egui::Vec2 = RECENT_THUMB;
     const X: f32 = RECENT_X;
     let path = &r.path;
-    // Asked of the disk on a worker thread: a drawing on a share that does
-    // not answer never holds the window (#1388).
+    // Presence checks still run off the window thread (#1388).
     let exists = crate::file_presence::exists(path, Some(ui.ctx()));
-    let thumb = if exists {
-        app.recent_thumbnail(ui.ctx(), path)
-    } else {
-        None
-    };
-    // No wider than the room (a phone's page); a table takes it all.
-    let row = if look.table {
-        egui::vec2(ui.available_width().max(ROW.x), ROW.y)
-    } else {
-        egui::vec2(ROW.x.min(ui.available_width().max(THUMB.x + 40.0)), ROW.y)
-    };
+    let row = egui::vec2(ui.available_width().max(0.0), RECENT_ROW_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(row, egui::Sense::hover());
     let resp = ui.interact(rect, recent_row_id(path), egui::Sense::click());
     let on_row = ui.rect_contains_pointer(rect);
+    card_frame(ui, &resp, exists);
+    let thumb_width = RECENT_THUMB.x.min((rect.width() * 0.22).max(0.0));
+    let frame = egui::Rect::from_min_size(
+        rect.min + egui::vec2(4.0, 4.0),
+        egui::vec2(thumb_width, RECENT_THUMB.y),
+    );
+    recent_preview(app, ui, path, frame, exists);
     let painter = ui.painter();
-    if exists && on_row {
-        painter.rect_filled(rect, 2.0, Tokens::tool_hover());
-    }
-    let frame = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), THUMB);
-    // A drawing with no thumbnail (not made yet, or not for this build)
-    // shows no empty shell: its name starts where the picture would be.
-    if let Some(t) = &thumb {
-        painter.rect_filled(frame, 0.0, egui::Color32::WHITE);
-        let size = t.size_vec2();
-        let scale = (THUMB.x / size.x.max(1.0)).min(THUMB.y / size.y.max(1.0));
-        let r2 = egui::Rect::from_center_size(frame.center(), size * scale);
-        painter.image(
-            t.id(),
-            r2,
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
-        );
-        painter.rect_stroke(
-            frame,
-            0.0,
-            egui::Stroke::new(1.0, Tokens::border()),
-            egui::StrokeKind::Inside,
-        );
-    }
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    // A document the Android picker returned has a URI, not a folder.
-    // Without the `\\?\` prefix of a canonical Windows path (#3812). The
-    // folders of a long path give way in the middle (#486).
-    let folder = path
-        .parent()
-        .filter(|_| !crate::files::is_document_path(path))
-        .map(|d| crate::files::plain_path(d).display().to_string())
-        .map(|d| crate::files::elide_middle(&d, 48))
-        .unwrap_or_default();
-    let text_x = if thumb.is_some() {
-        frame.right() + 10.0
-    } else {
-        rect.left() + 10.0
-    };
     let color = if exists {
         Tokens::text()
     } else {
@@ -929,45 +1004,26 @@ fn recent_row(app: &mut App, ui: &mut Ui, r: &RecentFile, look: &RowLook) -> Rec
             .modified
             .map(|t| crate::time_tracker::date_time(t, look.tz))
             .unwrap_or_default();
+        let columns = table_columns(rect.left(), rect.right());
         let cells = [
             (name, 13.0, color),
-            (folder, 11.0, Tokens::text_dim()),
+            (recent_folder(path, columns[1].1 - 6.0), 11.0, Tokens::text_dim()),
             (size, 11.0, Tokens::text_dim()),
             (date, 11.0, Tokens::text_dim()),
         ];
-        for ((text, size, c), (x, w)) in cells
-            .into_iter()
-            .zip(table_columns(rect.left(), rect.right()))
-        {
-            let clip = egui::Rect::from_min_max(
-                egui::pos2(x, rect.top()),
-                egui::pos2(x + w - 6.0, rect.bottom()),
-            );
-            painter.with_clip_rect(clip).text(
-                egui::pos2(x, rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                text,
-                egui::FontId::proportional(size),
-                c,
-            );
+        for ((text, size, c), (x, w)) in cells.into_iter().zip(columns) {
+            card_line(painter, egui::pos2(x, rect.center().y), w - 6.0, text, size, c);
         }
     } else {
-        // The texts stop short of the x.
-        let clip =
-            egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - X - 8.0, rect.bottom()));
-        let texts = painter.with_clip_rect(clip);
-        texts.text(
-            egui::pos2(text_x, frame.top() + 6.0),
-            egui::Align2::LEFT_TOP,
-            name,
-            egui::FontId::proportional(13.0),
-            color,
-        );
-        texts.text(
-            egui::pos2(text_x, frame.top() + 26.0),
-            egui::Align2::LEFT_TOP,
-            folder,
-            egui::FontId::proportional(11.0),
+        let x = frame.right() + 8.0;
+        let w = rect.right() - 2.0 * X - 8.0 - x;
+        card_line(painter, egui::pos2(x, rect.center().y - 9.0), w, name, 13.0, color);
+        card_line(
+            painter,
+            egui::pos2(x, rect.center().y + 10.0),
+            w,
+            recent_folder(path, w),
+            11.0,
             Tokens::text_dim(),
         );
     }
@@ -996,17 +1052,20 @@ fn recent_actions(
 ) -> RecentAction {
     let path = &r.path;
     let mut action = RecentAction::None;
-    // The pin shows on every row: filled and lit on a pinned one, dim
-    // otherwise (#486). Added after the row, it takes the click before
-    // the row does, like the x next to it.
+    let pin_key = if r.pinned {
+        "ui.recent_unpin"
+    } else {
+        "ui.recent_pin"
+    };
+    // The pin and remove controls take their clicks before the card.
     if let Some(pr) = pin {
         let pinr = ui
             .interact(pr, pin_recent_id(path), egui::Sense::click())
-            .rich_tip(crate::ui::tips::keyed(if r.pinned {
-                "ui.recent_unpin"
-            } else {
-                "ui.recent_pin"
-            }));
+            .rich_tip(super::tips::keyed(pin_key));
+        pinr.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, pinr.enabled(), tr(pin_key))
+        });
+        super::keyboard_actions::mark(ui, &pinr);
         let p = ui.painter();
         if r.pinned || pinr.hovered() {
             p.rect_filled(pr, 3.0, Tokens::tool_hover());
@@ -1031,7 +1090,14 @@ fn recent_actions(
     if let Some(xr) = remove {
         let x = ui
             .interact(xr, remove_recent_id(path), egui::Sense::click())
-            .rich_tip(crate::ui::tips::keyed("welcome.remove_recent"));
+            .rich_tip(super::tips::keyed("welcome.remove_recent"));
+        x.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                x.enabled(),
+                tr("welcome.remove_recent"),
+            )
+        });
         let p = ui.painter();
         if x.hovered() {
             p.rect_filled(xr, 3.0, Tokens::border());
@@ -1059,11 +1125,6 @@ fn recent_actions(
     .show(|ui| {
         let _menu =
             crate::ui::context_menus::Scope::new(&app.settings.context_menus, "recent_file");
-        let pin_key = if r.pinned {
-            "ui.recent_unpin"
-        } else {
-            "ui.recent_pin"
-        };
         if crate::ui::context_menus::show_item(ui, pin_key)
             && ui
                 .ibutton(pin_key)
@@ -1083,71 +1144,57 @@ fn recent_actions(
             ui.close();
         }
     });
-    let resp = resp.rich_tip(crate::files::plain_path(path).display().to_string());
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            exists && resp.enabled(),
+            path.file_name().unwrap_or_default().to_string_lossy(),
+        )
+    });
+    let resp = resp.rich_tip_with(|| {
+        if crate::files::is_document_path(path) {
+            path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+        } else {
+            crate::files::plain_path(path).display().to_string()
+        }
+    });
     if action == RecentAction::None && exists && resp.clicked() {
         action = RecentAction::Open;
     }
     action
 }
 
-/// One recent drawing as a tile of the grid: a large thumbnail (a blank
-/// page when it has none) over its name; a missing file is greyed out.
-/// The x at the top right and the right-click menu take it off the list
-/// as on a row.
-fn recent_tile(app: &mut App, ui: &mut Ui, r: &RecentFile) -> RecentAction {
+/// A tile keeps the same pin, remove and context actions as a row.
+fn recent_tile(app: &mut App, ui: &mut Ui, r: &RecentFile, width: f32) -> RecentAction {
     let path = &r.path;
     let exists = crate::file_presence::exists(path, Some(ui.ctx()));
-    let thumb = if exists {
-        app.recent_thumbnail(ui.ctx(), path)
-    } else {
-        None
-    };
-    let (rect, _) = ui.allocate_exact_size(RECENT_TILE, egui::Sense::hover());
+    let size = egui::vec2(width.max(0.0), RECENT_TILE.y);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let resp = ui.interact(rect, recent_row_id(path), egui::Sense::click());
     let on_tile = ui.rect_contains_pointer(rect);
-    let painter = ui.painter();
-    if exists && on_tile {
-        painter.rect_filled(rect, 2.0, Tokens::tool_hover());
-    }
-    let frame = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), TILE_THUMB);
-    // No thumbnail, no empty shell: only the name below shows (#486).
-    if let Some(t) = &thumb {
-        painter.rect_filled(frame, 0.0, egui::Color32::WHITE);
-        let size = t.size_vec2();
-        let scale = (TILE_THUMB.x / size.x.max(1.0)).min(TILE_THUMB.y / size.y.max(1.0));
-        let r2 = egui::Rect::from_center_size(frame.center(), size * scale);
-        painter.image(
-            t.id(),
-            r2,
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
-        );
-        painter.rect_stroke(
-            frame,
-            0.0,
-            egui::Stroke::new(1.0, Tokens::border()),
-            egui::StrokeKind::Inside,
-        );
-    }
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let color = if exists {
-        Tokens::text()
-    } else {
-        Tokens::text_dim()
-    };
-    let clip = egui::Rect::from_min_max(
-        egui::pos2(frame.left(), frame.bottom()),
-        egui::pos2(frame.right(), rect.bottom()),
+    card_frame(ui, &resp, exists);
+    let frame = egui::Rect::from_min_size(
+        rect.min + egui::vec2(4.0, 4.0),
+        egui::vec2((width - 8.0).max(0.0), 120.0),
     );
-    painter.with_clip_rect(clip).text(
-        egui::pos2(frame.center().x, frame.bottom() + 6.0),
-        egui::Align2::CENTER_TOP,
-        name,
-        egui::FontId::proportional(12.0),
-        color,
+    recent_preview(app, ui, path, frame, exists);
+    let x = rect.left() + 8.0;
+    let w = rect.width() - 16.0;
+    card_line(
+        ui.painter(),
+        egui::pos2(x, frame.bottom() + 11.0),
+        w,
+        path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        12.0,
+        if exists { Tokens::text() } else { Tokens::text_dim() },
+    );
+    card_line(
+        ui.painter(),
+        egui::pos2(x, frame.bottom() + 29.0),
+        w,
+        recent_folder(path, w),
+        11.0,
+        Tokens::text_dim(),
     );
     let xr = egui::Rect::from_min_size(
         egui::pos2(frame.right() - RECENT_X - 2.0, frame.top() + 2.0),
@@ -1202,7 +1249,7 @@ fn workspace(app: &mut App, ui: &mut Ui) {
                     "welcome.ws_touch_desc",
                 ),
             ] {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .selectable_label(
                             app.workspace == ws && !app.custom_workspace_on,
@@ -1222,7 +1269,7 @@ fn workspace(app: &mut App, ui: &mut Ui) {
             }
             // The everyday commands and tools only, or all of them (#4569).
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let mut simple = app.settings.simple_interface;
                 if ui
                     .checkbox(
@@ -1246,9 +1293,7 @@ fn workspace(app: &mut App, ui: &mut Ui) {
             ui.horizontal_wrapped(|ui| {
                 for (code, name) in crate::i18n::LANGUAGES {
                     if ui.selectable_label(current == code, name).clicked() {
-                        crate::i18n::set_language(code);
-                        app.settings.language = code.to_string();
-                        app.settings.save();
+                        choose_language(app, ui.ctx(), code);
                     }
                 }
             });
@@ -1264,7 +1309,7 @@ fn news(ui: &mut Ui) -> Option<String> {
     ui.horizontal_top(|ui| {
         ui.add_space(24.0);
         ui.vertical(|ui| {
-            ui.set_max_width(640.0);
+            ui.set_max_width(ui.available_width().min(640.0));
             for (i, r) in RELEASES.iter().take(HISTORY_LEN).enumerate() {
                 ui.add_space(4.0);
                 let heading = egui::RichText::new(news_heading(r)).strong().size(14.0);
@@ -1293,7 +1338,7 @@ fn learn(ui: &mut Ui) {
     ui.horizontal_top(|ui| {
         ui.add_space(24.0);
         ui.vertical(|ui| {
-            ui.set_max_width(640.0);
+            ui.set_max_width(ui.available_width().min(640.0));
             for (t, b) in [
                 ("welcome.learn_1_title", "welcome.learn_1_body"),
                 ("welcome.learn_2_title", "welcome.learn_2_body"),
@@ -1317,36 +1362,29 @@ fn templates(app: &mut App, ui: &mut Ui) {
             let list = crate::templates::built_in();
             if let Some(i) = crate::ui::template_dialog::strip(ui, &list) {
                 if let Some(t) = list.get(i) {
-                    let name = app.next_untitled_name();
-                    if let Some(doc) = crate::templates::document(t, &name) {
-                        app.open_document(doc, None);
-                    }
+                    open_template(app, t);
                 }
             }
             ui.add_space(6.0);
-            if ui.ibutton("tpl.more").clicked() {
+            if ui.ibutton("tpl.more").rich_tip(tr("tpl.more")).clicked() {
                 app.open_template_dialog();
             }
             ui.add_space(12.0);
             ui.strong(tr("welcome.my_templates"));
-            if ui.ibutton("welcome.open_template").clicked() {
+            if ui
+                .ibutton("welcome.open_template")
+                .rich_tip(tr("welcome.open_template"))
+                .clicked()
+            {
                 crate::files::Dialog::new()
-                    .add_filter("方寸 Draw 模板", &["tdt", "tdraw"])
+                    .add_filter(tr("file.template"), &["tdt", "tdraw"])
                     .pick_file(app, |app, p| app.open_as_template(p));
             }
-            let dir = crate::settings::config_dir().map(|d| d.join("templates"));
-            if let Some(dir) = dir {
-                if let Ok(rd) = std::fs::read_dir(&dir) {
-                    for e in rd.flatten() {
-                        let p = e.path();
-                        if p.extension().and_then(|x| x.to_str()) == Some("tdt") {
-                            let name = p
-                                .file_stem()
-                                .map(|s| s.to_string_lossy().to_string())
-                                .unwrap_or_default();
-                            if ui.button(name).clicked() {
-                                app.open_as_template(p.clone());
-                            }
+            if let Some(dir) = super::template_dialog::user_dir().filter(|_| !crate::files::WEB) {
+                for template in crate::templates::user_templates(Some(dir.clone())) {
+                    if let crate::templates::Source::File(path) = template.source {
+                        if ui.button(&template.name).rich_tip(&template.name).clicked() {
+                            app.open_as_template(path);
                         }
                     }
                 }
@@ -1362,6 +1400,10 @@ fn templates(app: &mut App, ui: &mut Ui) {
         });
     });
 }
+
+#[cfg(test)]
+#[path = "welcome_start_tests.rs"]
+mod start_tests;
 
 #[cfg(test)]
 mod tests {
