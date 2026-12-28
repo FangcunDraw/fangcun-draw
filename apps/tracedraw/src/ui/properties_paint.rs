@@ -9,7 +9,7 @@ use egui::{Id, Rect, Sense, Ui};
 use tracedraw_core::patch::{self, FillField, StrokeField};
 use tracedraw_core::{Shape, ShapeKind};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Kind {
     Fill,
     Outline,
