@@ -634,6 +634,12 @@ mod tests {
         assert_eq!(app.context_menu.map(|(s, _)| s), Some(egui::pos2(5.0, 6.0)));
         app.context_menu = None;
         BarCommand::Delete.run(&mut app, egui::Pos2::ZERO);
+        assert_eq!(count(&app), 2);
+        crate::ui::answer_removal(&mut app, false);
+        assert_eq!(count(&app), 2);
+        assert_eq!(app.selection.len(), 2);
+        BarCommand::Delete.run(&mut app, egui::Pos2::ZERO);
+        crate::ui::answer_removal(&mut app, true);
         assert_eq!(count(&app), 0);
     }
 }
