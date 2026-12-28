@@ -14,7 +14,7 @@ pub(super) struct Placement {
     pub h: f64,
     pub rotated: bool,
 }
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub(super) struct Sheet {
     pub pieces: Vec<Placement>,
     pub usage: f64,
@@ -264,6 +264,15 @@ mod tests {
         assert_eq!(shelf(&[part(30., 30., 1)], 20., 20.).unwrap().1, vec![1]);
         assert!(shelf(&[], 10., 10.).unwrap().0.pieces.is_empty());
         assert!(shelf(&[part(1., 1., usize::MAX)], 10., 10.).is_none());
+    }
+    #[test]
+    fn cloned_sheet_owns_its_placements() {
+        let (sheet, _) = shelf(&[part(10., 10., 1)], 20., 20.).unwrap();
+        let mut copy = sheet.clone();
+        assert_eq!(copy.usage, 0.25);
+        assert_eq!(copy.pieces[0].item, 1);
+        copy.pieces.clear();
+        assert_eq!(sheet.pieces.len(), 1);
     }
     #[test]
     fn through_cuts_and_kerf() {

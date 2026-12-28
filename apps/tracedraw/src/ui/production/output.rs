@@ -3,7 +3,7 @@ use super::{
     number, pager,
     plan::{tiles, Tile},
 };
-use crate::{app::App, files, i18n::tr};
+use crate::{app::App, files, i18n::tr, ui::btn_icons::Ib};
 use egui::{Color32, TextureHandle, Ui};
 use std::sync::{mpsc, Arc, Mutex};
 use tracedraw_core::{
@@ -84,8 +84,12 @@ pub(super) fn show(ui: &mut Ui, app: &mut App, s: &mut Settings) {
         "({:.2}, {:.2}) · {:.2} × {:.2} mm",
         tile.x, tile.y, tile.w, tile.h
     ));
-    let one = ui.button(tr("f.tile.one")).clicked();
-    let all = ui.button(tr("f.tile.all")).clicked();
+    let one = ui
+        .add(Ib::with_text("quick_export.export", tr("f.tile.one")))
+        .clicked();
+    let all = ui
+        .add(Ib::with_text("quick_export.export", tr("f.tile.all")))
+        .clicked();
     if !one && !all {
         return;
     }

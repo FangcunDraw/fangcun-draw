@@ -1,7 +1,11 @@
 //! Offline production tools in the TraceCut cost panel.
 mod output;
 mod plan;
-use crate::{app::App, i18n::tr, ui::field::NumField};
+use crate::{
+    app::App,
+    i18n::tr,
+    ui::{btn_icons::Ib, field::NumField},
+};
 use egui::Ui;
 use plan::{Part, Sheet};
 use std::fmt::Write as _;
@@ -73,7 +77,7 @@ fn number(ui: &mut Ui, key: &str, value: &mut f64, min: f64) {
     });
 }
 fn copy(ui: &mut Ui, text: String) {
-    if ui.button(tr("f.cut.copy")).clicked() {
+    if ui.add(Ib::with_text("benchmark.copy", tr("f.cut.copy"))).clicked() {
         ui.ctx().copy_text(text)
     }
 }
@@ -93,7 +97,11 @@ pub(super) fn show(ui: &mut Ui, app: &mut App) {
             ui.push_id(i, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(format!("#{}", i + 1));
-                    if multiple && ui.button(tr("f.cut.remove")).clicked() {
+                    if multiple
+                        && ui
+                            .add(Ib::with_text("fill_gallery.remove", tr("f.cut.remove")))
+                            .clicked()
+                    {
                         remove = Some(i)
                     }
                 });
@@ -107,7 +115,9 @@ pub(super) fn show(ui: &mut Ui, app: &mut App) {
         if let Some(i) = remove {
             s.input.parts.remove(i);
         }
-        if s.input.parts.len() < 100 && ui.button(tr("f.cut.add")).clicked() {
+        if s.input.parts.len() < 100
+            && ui.add(Ib::with_text("fill_gallery.add", tr("f.cut.add"))).clicked()
+        {
             s.input.parts.push(Part {
                 w: 100.,
                 h: 100.,
@@ -140,7 +150,11 @@ pub(super) fn show(ui: &mut Ui, app: &mut App) {
                 if !overflow.is_empty() {
                     ui.label(format!("{} {:?}", tr("f.cut.overflow"), overflow));
                 }
-                if !sheet.pieces.is_empty() && ui.button(tr("f.cut.preview")).clicked() {
+                if !sheet.pieces.is_empty()
+                    && ui
+                        .add(Ib::with_text("flow.preview", tr("f.cut.preview")))
+                        .clicked()
+                {
                     if let Err(e) = preview(&mut app.engine, app.page, sheet) {
                         app.status = e;
                     }
@@ -161,7 +175,7 @@ pub(super) fn show(ui: &mut Ui, app: &mut App) {
                 if let Some(sheet) = sheets.get(s.index) {
                     ui.label(detail(s.index, sheet));
                 }
-                if ui.button(tr("f.cut.copy")).clicked() {
+                if ui.add(Ib::with_text("benchmark.copy", tr("f.cut.copy"))).clicked() {
                     let mut text = format!(
                         "{} × {} mm\n{} {} mm\n",
                         s.input.w,
