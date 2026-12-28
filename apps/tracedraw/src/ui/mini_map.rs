@@ -60,19 +60,22 @@ pub(crate) fn mini_rect_of(scene: Rect, area: ERect) -> ERect {
 /// downwards).
 pub(crate) fn page_to_mini(scene: Rect, mini: ERect, p: Point) -> Pos2 {
     let scene = normalized(scene);
-    let fx = ((p.x - scene.x0) / scene.width()) as f32;
-    let fy = ((p.y - scene.y0) / scene.height()) as f32;
+    let fx = (p.x - scene.x0) / scene.width();
+    let fy = (p.y - scene.y0) / scene.height();
     Pos2::new(
-        mini.min.x + fx * mini.width(),
-        mini.max.y - fy * mini.height(),
+        (mini.min.x as f64 + fx * mini.width() as f64) as f32,
+        (mini.max.y as f64 - fy * mini.height() as f64) as f32,
     )
 }
 
 /// The page point under `s` in the little rectangle: [`page_to_mini`] back.
 pub(crate) fn mini_to_page(scene: Rect, mini: ERect, s: Pos2) -> Point {
     let scene = normalized(scene);
-    let fx = ((s.x - mini.min.x) / mini.width().max(1e-3)) as f64;
-    let fy = ((mini.max.y - s.y) / mini.height().max(1e-3)) as f64;
+    // The stored edges are f32. Anchor the inverse at the same screen
+    // centre even when those edges round in different directions.
+    let middle = mini.center();
+    let fx = 0.5 + (s.x as f64 - middle.x as f64) / (mini.width() as f64).max(1e-3);
+    let fy = 0.5 + (middle.y as f64 - s.y as f64) / (mini.height() as f64).max(1e-3);
     Point::new(
         scene.x0 + fx * scene.width(),
         scene.y0 + fy * scene.height(),
@@ -81,38 +84,53 @@ pub(crate) fn mini_to_page(scene: Rect, mini: ERect, s: Pos2) -> Point {
 
 /// Move the view so the page point `p` sits in the middle of `canvas`.
 pub(crate) fn centre_view_on(app: &mut App, canvas: ERect, p: Point) {
-    let now = app.view.to_screen(p);
-    app.view.pan(canvas.center() - now);
+    // Compute the new origin directly, without rounding a potentially
+    // large pan from the previous view to screen coordinates first.
+    let centre = canvas.center();
+    let zoom = app.view.zoom as f64;
+    app.view.origin = Pos2::new(
+        (centre.x as f64 - p.x * zoom) as f32,
+        (centre.y as f64 + p.y * zoom) as f32,
+    );
+}
+
+/// Hide the overlay while a narrow canvas cannot contain it. Resizing
+/// the canvas must not change the user's stored fold preference.
+fn overlay_rect(canvas: ERect, collapsed: bool) -> Option<ERect> {
+    let size = if collapsed { Vec2::splat(FOLD) } else { SIZE };
+    let room = canvas.shrink(MARGIN);
+    if room.width() < size.x || room.height() < size.y {
+        return None;
+    }
+    Some(ERect::from_min_size(room.max - size, size))
 }
 
 /// The mini map in the canvas's bottom right corner: the drawing's
 /// contents and the current view, and a way to move the view by dragging
 /// or clicking.
 pub(crate) fn mini_map(app: &mut App, ui: &mut Ui, canvas: ERect) {
-    if !app.has_document() {
+    if !app.has_document() || !matches!(app.dialog, crate::ui::dialogs::Dialog::None) {
         return;
     }
     let collapsed = app.settings.mini_map_collapsed;
-    let panel = ERect::from_min_size(
-        Pos2::new(
-            canvas.max.x - MARGIN - SIZE.x,
-            canvas.max.y - MARGIN - SIZE.y,
-        ),
-        SIZE,
-    );
-    let corner = ERect::from_min_size(
-        Pos2::new(canvas.max.x - MARGIN - FOLD, canvas.max.y - MARGIN - FOLD),
-        Vec2::splat(FOLD),
-    );
+    let Some(panel) = overlay_rect(canvas.intersect(ui.ctx().content_rect()), collapsed) else {
+        return;
+    };
     // Its own layer, so a press on the map is not a press on the drawing
     // under it, as with the crop tool's buttons.
     egui::Area::new(egui::Id::new("mini_map"))
         .order(egui::Order::Foreground)
         .movable(false)
-        .fixed_pos(if collapsed { corner.min } else { panel.min })
+        .sense(Sense::hover())
+        .fixed_pos(panel.min)
+        .default_size(panel.size())
         .show(ui.ctx(), |ui| {
+            ui.set_min_size(panel.size());
+            // Pointer controls on the drawing must not take Tab from an
+            // editor, the canvas or a floating window.
             if collapsed {
-                let resp = ui.interact(corner, egui::Id::new("mini_map_fold"), Sense::click());
+                let corner = panel;
+                let resp = ui.interact(corner, egui::Id::new("mini_map_fold"), Sense::CLICK);
                 let painter = ui.painter_at(corner);
                 painter.rect_filled(corner, 3.0, Tokens::panel());
                 painter.rect_stroke(
@@ -129,11 +147,13 @@ pub(crate) fn mini_map(app: &mut App, ui: &mut Ui, canvas: ERect) {
                 }
                 return;
             }
-            let resp = ui.interact(
-                panel,
-                egui::Id::new("mini_map_panel"),
-                Sense::click_and_drag(),
-            );
+            let resp = ui
+                .interact(
+                    panel,
+                    egui::Id::new("mini_map_panel"),
+                    Sense::CLICK | Sense::DRAG,
+                )
+                .rich_tip(crate::i18n::tr("status_hint.pan"));
             let painter = ui.painter_at(panel);
             painter.rect_filled(panel, 3.0, Tokens::panel());
             painter.rect_stroke(
@@ -160,7 +180,7 @@ pub(crate) fn mini_map(app: &mut App, ui: &mut Ui, canvas: ERect) {
                 Pos2::new(panel.max.x - FOLD - 2.0, panel.min.y + 2.0),
                 Vec2::splat(FOLD),
             );
-            let fold = ui.interact(fold_rect, egui::Id::new("mini_map_fold"), Sense::click());
+            let fold = ui.interact(fold_rect, egui::Id::new("mini_map_fold"), Sense::CLICK);
             paint_fold_arrow(&ui.painter_at(fold_rect), fold_rect.center(), false);
             let fold = fold.rich_tip(crate::i18n::tr("ui.minimap_collapse"));
             if fold.clicked() {
@@ -309,6 +329,21 @@ mod tests {
         ERect::from_min_size(Pos2::new(0.0, 0.0), SIZE)
     }
 
+    #[test]
+    fn the_overlay_must_fit_the_drawing_area() {
+        let canvas = ERect::from_min_size(Pos2::new(40., 60.), egui::vec2(320., 200.));
+        for collapsed in [true, false] {
+            let panel = overlay_rect(canvas, collapsed).expect("room on a wide canvas");
+            assert!(canvas.contains_rect(panel));
+            assert_eq!(panel.max, canvas.max - Vec2::splat(MARGIN));
+        }
+        let narrow = ERect::from_min_size(canvas.min, egui::vec2(60., 200.));
+        assert!(overlay_rect(narrow, false).is_none());
+        assert!(overlay_rect(narrow, true).is_some());
+        let covered = ERect::from_min_size(canvas.min, egui::vec2(10., 200.));
+        assert!(overlay_rect(covered, true).is_none());
+    }
+
     /// The scene maps into the little rectangle keeping its proportions:
     /// a wide scene fills the width, a tall one the height, corners map
     /// onto corners (page Y is up) and the mapping is its own inverse.
@@ -382,10 +417,21 @@ mod tests {
         centre_view_on(&mut app, canvas, mini_to_page(scene, mini, at));
         let now = app.view.to_page(canvas.center());
         let want = mini_to_page(scene, mini, at);
+        // The view stores its origin and converts back to mm in f32.
+        // Account for rounding the origin in pixels and the result in mm.
+        let origin = app.view.origin;
+        let tolerance = |px: f32, mm: f64| {
+            f32::EPSILON as f64 * (px.abs() as f64 / app.view.zoom as f64 + mm.abs())
+        };
         assert!(
-            (now.x - want.x).abs() < 1e-6 && (now.y - want.y).abs() < 1e-6,
+            (now.x - want.x).abs() <= tolerance(origin.x, want.x)
+                && (now.y - want.y).abs() <= tolerance(origin.y, want.y),
             "{now:?} vs {want:?}"
         );
+        // The same click must give exactly the same view even from far away.
+        app.view.origin = Pos2::new(-1_000_000.0, 1_000_000.0);
+        centre_view_on(&mut app, canvas, want);
+        assert_eq!(app.view.origin, origin);
     }
 
     /// The view box covers what the canvas shows: a page fitted into the
