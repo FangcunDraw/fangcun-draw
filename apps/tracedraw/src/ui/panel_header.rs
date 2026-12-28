@@ -55,7 +55,7 @@ fn static_heading_layout_calls() {
     let ctx = theme::ui_context();
     let mut calls = 0;
     for frame in 0..102 {
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut output = ctx.run_ui(Default::default(), |ui| {
             let text = if frame < 101 { "Example" } else { "Changed" };
             let width = if frame < 100 { 180. } else { 340. };
             let title = cached_title(ui, Id::new("test"), text, width, |job| {
@@ -64,6 +64,7 @@ fn static_heading_layout_calls() {
             });
             assert_eq!(title.text(), text);
         });
+        output.textures_delta.clear();
     }
     // Without caching the title was laid out on all 102 passes.
     assert_eq!(calls, 3);
