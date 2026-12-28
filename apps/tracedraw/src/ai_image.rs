@@ -2849,31 +2849,6 @@ mod tests {
     use image::{Rgba, RgbaImage};
 
     #[test]
-    fn result_view_defaults_to_every_picture_newest_first() {
-        let session = ImageSession::default();
-        assert_eq!(session.result_filter, ResultFilter::All);
-        assert_eq!(session.result_sort, ResultSort::Newest);
-        assert!(session.result_filter.shows_pictures());
-        assert!(session.result_filter.shows_failed());
-        assert!(!ResultFilter::Ok.shows_failed());
-        assert!(ResultFilter::Ok.shows_pictures());
-        assert!(ResultFilter::Failed.shows_failed());
-        assert!(!ResultFilter::Failed.shows_pictures());
-        assert_eq!(
-            ResultFilter::ALL.map(ResultFilter::key),
-            [
-                "aigen.results_filter_all",
-                "aigen.results_filter_ok",
-                "aigen.results_filter_failed",
-            ]
-        );
-        assert_eq!(
-            ResultSort::ALL.map(ResultSort::key),
-            ["aigen.results_sort_new", "aigen.results_sort_size"]
-        );
-    }
-
-    #[test]
     fn selected_sizes_reach_each_provider_request() {
         let cases = [
             (ImageProvider::Gemini, "gemini-3-pro-image-preview"),
@@ -2955,6 +2930,31 @@ mod tests {
         app.settings.ai.endpoint = endpoint.to_string();
         app.ai.key = "k".into();
         app
+    }
+
+    #[test]
+    fn result_view_defaults_to_every_picture_newest_first() {
+        let session = ImageSession::default();
+        assert_eq!(session.result_filter, ResultFilter::All);
+        assert_eq!(session.result_sort, ResultSort::Newest);
+        assert!(session.result_filter.shows_pictures());
+        assert!(session.result_filter.shows_failed());
+        assert!(!ResultFilter::Ok.shows_failed());
+        assert!(ResultFilter::Ok.shows_pictures());
+        assert!(ResultFilter::Failed.shows_failed());
+        assert!(!ResultFilter::Failed.shows_pictures());
+        assert_eq!(
+            ResultFilter::ALL.map(ResultFilter::key),
+            [
+                "aigen.results_filter_all",
+                "aigen.results_filter_ok",
+                "aigen.results_filter_failed",
+            ]
+        );
+        assert_eq!(
+            ResultSort::ALL.map(ResultSort::key),
+            ["aigen.results_sort_new", "aigen.results_sort_size"]
+        );
     }
 
     #[test]

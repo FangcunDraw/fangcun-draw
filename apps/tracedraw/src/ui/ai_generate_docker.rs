@@ -3,11 +3,12 @@
 //! an information page. The work is in `ai_image.rs`; see
 //! docs/behavior/ai-generate.md.
 
+use crate::ai_image::{ResultFilter, ResultSort};
 use crate::ui::btn_icons::IconUi;
 use crate::ai_image::{
-    Aspect, ImageGenMode, ImageProvider, ImageResolution, ImageStatus, Mode, ResultFilter,
-    ResultSort, VectorEngine, IDEAS, MAX_COUNT, MAX_PROMPT, MAX_REFERENCES, PALETTES,
-    QUICK_PRESETS, REMIX_IDEAS, STYLES, VECTOR_STYLES,
+    Aspect, ImageGenMode, ImageProvider, ImageResolution, ImageStatus, Mode, VectorEngine, IDEAS,
+    MAX_COUNT, MAX_PROMPT, MAX_REFERENCES, PALETTES, QUICK_PRESETS, REMIX_IDEAS, STYLES,
+    VECTOR_STYLES,
 };
 use crate::app::App;
 use crate::i18n::{tr, trf};
