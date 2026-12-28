@@ -1214,6 +1214,65 @@ impl ImageGenMode {
     }
 }
 
+/// Which results the gallery shows (E105): every attempt, only the
+/// pictures that were made, or only the failed ones. Filtering changes
+/// what the panel draws, never the data: the failed entries stay in the
+/// list until they are thrown away by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResultFilter {
+    #[default]
+    All,
+    Ok,
+    Failed,
+}
+
+impl ResultFilter {
+    pub const ALL: [ResultFilter; 3] = [
+        ResultFilter::All,
+        ResultFilter::Ok,
+        ResultFilter::Failed,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ResultFilter::All => "aigen.results_filter_all",
+            ResultFilter::Ok => "aigen.results_filter_ok",
+            ResultFilter::Failed => "aigen.results_filter_failed",
+        }
+    }
+
+    /// Whether the failed attempts are in the view.
+    pub fn shows_failed(self) -> bool {
+        matches!(self, ResultFilter::All | ResultFilter::Failed)
+    }
+
+    /// Whether the pictures made are in the view.
+    pub fn shows_pictures(self) -> bool {
+        matches!(self, ResultFilter::All | ResultFilter::Ok)
+    }
+}
+
+/// The order the gallery draws the results in (E105): newest first, as
+/// the list keeps them, or largest first. Sorting changes only the
+/// order the cards are drawn in, never the list itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResultSort {
+    #[default]
+    Newest,
+    Largest,
+}
+
+impl ResultSort {
+    pub const ALL: [ResultSort; 2] = [ResultSort::Newest, ResultSort::Largest];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ResultSort::Newest => "aigen.results_sort_new",
+            ResultSort::Largest => "aigen.results_sort_size",
+        }
+    }
+}
+
 /// Where the requests stand.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum ImageStatus {
@@ -1334,6 +1393,11 @@ pub struct ImageSession {
     pub results: Vec<GenImage>,
     /// The candidate previewed in Results. Previewing never changes the drawing.
     pub result_index: usize,
+    /// Which results the gallery shows (E105): every attempt, only the
+    /// pictures made, or only the failed ones. View only.
+    pub result_filter: ResultFilter,
+    /// The order the gallery draws the results in (E105). View only.
+    pub result_sort: ResultSort,
     /// The last replacement and its persistent identity, so switching candidates
     /// can reuse it without hiding another original or touching another drawing.
     replacement: Option<(ShapeId, tracedraw_core::document::Uid)>,
@@ -1424,6 +1488,8 @@ impl Default for ImageSession {
             status: ImageStatus::default(),
             results: Vec::new(),
             result_index: 0,
+            result_filter: ResultFilter::default(),
+            result_sort: ResultSort::default(),
             replacement: None,
             models: Vec::new(),
             models_scope: None,
@@ -3023,6 +3089,31 @@ mod tests {
         app.settings.ai.endpoint = endpoint.to_string();
         app.ai.key = "k".into();
         app
+    }
+
+    #[test]
+    fn result_view_defaults_to_every_picture_newest_first() {
+        let session = ImageSession::default();
+        assert_eq!(session.result_filter, ResultFilter::All);
+        assert_eq!(session.result_sort, ResultSort::Newest);
+        assert!(session.result_filter.shows_pictures());
+        assert!(session.result_filter.shows_failed());
+        assert!(!ResultFilter::Ok.shows_failed());
+        assert!(ResultFilter::Ok.shows_pictures());
+        assert!(ResultFilter::Failed.shows_failed());
+        assert!(!ResultFilter::Failed.shows_pictures());
+        assert_eq!(
+            ResultFilter::ALL.map(ResultFilter::key),
+            [
+                "aigen.results_filter_all",
+                "aigen.results_filter_ok",
+                "aigen.results_filter_failed",
+            ]
+        );
+        assert_eq!(
+            ResultSort::ALL.map(ResultSort::key),
+            ["aigen.results_sort_new", "aigen.results_sort_size"]
+        );
     }
 
     #[test]
