@@ -177,7 +177,11 @@ pub(super) fn outcome(app: &mut App, ui: &mut Ui) {
         }
         AiStatus::Listed(n) => dim(ui, trf("ai.models_found", &[("n", &n.to_string())])),
         AiStatus::Failed(e) => {
-            ui.label(RichText::new(e.as_str()).color(Tokens::error()));
+            if super::ai_ui::offline_notice(ui, e) {
+                app.ai_fetch_models();
+            } else {
+                ui.add(egui::Label::new(RichText::new(e.as_str()).color(Tokens::error())).wrap());
+            }
         }
     }
     for line in app.ai.output.clone() {
