@@ -3,6 +3,7 @@ use crate::{
     ui::btn_icons::Ib,
 };
 use tracedraw_tracecut::calc::csv;
+use crate::tracecut_nest::Counted;
 
 /// The most materials a library keeps.
 const MAX_ITEMS: usize = 30;
@@ -15,7 +16,8 @@ const MAX_NOTE_CHARS: usize = 64;
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct Material {
-    name: String,
+    pub(super) name: String,
+    counted: Option<Counted>,
     // The group the material is filed under; empty for none.
     category: String,
     // A free note, e.g. the supplier.
@@ -111,6 +113,7 @@ pub(super) fn samples() -> Vec<Material> {
             category: tr(category),
             note: String::new(),
             by_roll,
+            counted: None,
             price,
             width,
             // A sample keeps the current currency.
@@ -136,7 +139,11 @@ pub(super) fn to_csv(lib: &Library) -> String {
             m.name.clone(),
             m.category.clone(),
             m.note.clone(),
-            m.by_roll.to_string(),
+            match m.counted {
+                Some(Counted::Piece) => "piece".into(),
+                Some(Counted::Sheet) => "sheet".into(),
+                None => m.by_roll.to_string(),
+            },
             csv::number(m.price),
             csv::number(m.width),
             m.currency.clone().unwrap_or_default(),
@@ -174,18 +181,19 @@ fn material(row: &[String]) -> Option<Material> {
     if name.is_empty() {
         return Option::None;
     }
-    let by_roll = if by_roll.trim().eq_ignore_ascii_case("true") {
-        true
-    } else if by_roll.trim().eq_ignore_ascii_case("false") {
-        false
-    } else {
-        return Option::None;
+    let (by_roll, counted) = match by_roll.trim().to_ascii_lowercase().as_str() {
+        "true" => (true, None),
+        "false" => (false, None),
+        "sheet" => (false, Some(Counted::Sheet)),
+        "piece" => (false, Some(Counted::Piece)),
+        _ => return None,
     };
     Some(Material {
         name,
         category: cut(category.trim(), MAX_CATEGORY_CHARS),
         note: cut(note.trim(), MAX_NOTE_CHARS),
         by_roll,
+        counted,
         price: number(price)?,
         width: number(width)?,
         currency: Some(currency.trim().to_owned()).filter(|c| !c.is_empty()),
@@ -262,11 +270,12 @@ pub(super) fn show(
             )
             .show_ui(ui, |ui| {
                 for m in lib.items.iter().filter(|m| in_category(m, &filter)) {
-                    let unit = if m.by_roll {
-                        tr("tracecut.cost_by_roll")
-                    } else {
-                        tr("tracecut.cost_by_area")
-                    };
+                    let unit = tr(match m.counted {
+                        Some(Counted::Sheet) => "f.prices.sheet",
+                        Some(Counted::Piece) => "f.prices.piece",
+                        None if m.by_roll => "tracecut.cost_by_roll",
+                        None => "tracecut.cost_by_area",
+                    });
                     let mut label = format!("{} · {} {}", m.name, m.price, unit);
                     if m.by_roll {
                         label.push_str(&format!(" · {} mm", m.width));
@@ -299,6 +308,7 @@ pub(super) fn show(
             let mut material = Material {
                 name,
                 by_roll: s.by_roll,
+                counted: s.counted,
                 price: s.material_price,
                 width: s.roll_width,
                 currency: Some(s.currency.clone()),
@@ -320,6 +330,7 @@ pub(super) fn show(
             {
                 let m = &lib.items[i];
                 s.by_roll = m.by_roll;
+                s.counted = m.counted;
                 s.material_price = m.price;
                 s.roll_width = m.width;
                 if let Some(currency) = &m.currency {
@@ -456,6 +467,7 @@ mod tests {
             category: "板材, 5 mm".into(),
             note: "含 \"引号\"\n和换行".into(),
             by_roll: true,
+            counted: None,
             price: 12.5,
             width: 1260.0,
             currency: Some("CNY".into()),
@@ -487,6 +499,16 @@ mod tests {
         let text = to_csv(&library(items.clone()));
         assert!(text.starts_with("name,category,note,by_roll,price,width,currency\r\n"));
         assert_eq!(parse_csv(&text), Ok((items, 0)));
+    }
+
+    #[test]
+    fn counted_materials_round_trip_and_legacy_prices_still_load() {
+        let legacy: Material = serde_json::from_str(r#"{"name":"board","by_roll":true}"#).unwrap();
+        assert_eq!(legacy.counted, None);
+        for unit in [Counted::Sheet, Counted::Piece] {
+            let item = Material { counted: Some(unit), by_roll: false, ..material("board") };
+            assert_eq!(parse_csv(&to_csv(&library(vec![item.clone()]))), Ok((vec![item], 0)));
+        }
     }
 
     #[test]

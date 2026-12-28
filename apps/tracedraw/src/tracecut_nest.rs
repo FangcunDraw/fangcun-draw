@@ -324,6 +324,8 @@ pub struct CostSettings {
     /// The material is sold by the running metre of a roll (else by the
     /// square metre).
     pub by_roll: bool,
+    /// Counted stock overrides the legacy area or roll switch.
+    pub counted: Option<Counted>,
     /// Price per square metre, or per running metre of roll.
     pub material_price: f64,
     /// Width of the roll (mm).
@@ -347,10 +349,17 @@ pub struct CostSettings {
     pub quote_tiers: [(u32, f64); 2],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Counted {
+    Sheet,
+    Piece,
+}
+
 impl Default for CostSettings {
     fn default() -> Self {
         CostSettings {
             by_roll: true,
+            counted: None,
             material_price: 6.0,
             roll_width: 630.0,
             cut_price: 0.5,
@@ -1068,10 +1077,11 @@ impl App {
         };
         let material = Material {
             name: tr("tracecut.cost_material"),
-            unit: if s.by_roll {
-                MaterialUnit::Roll
-            } else {
-                MaterialUnit::Area
+            unit: match s.counted {
+                Some(Counted::Sheet) => MaterialUnit::Sheet,
+                Some(Counted::Piece) => MaterialUnit::Piece,
+                None if s.by_roll => MaterialUnit::Roll,
+                None => MaterialUnit::Area,
             },
             price: s.material_price,
             roll_width: s.roll_width,

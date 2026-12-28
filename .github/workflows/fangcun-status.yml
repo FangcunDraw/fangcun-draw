@@ -1,0 +1,249 @@
+name: Fangcun development board
+
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/fangcun-status.yml']
+
+permissions: {}
+concurrency:
+  group: fangcun-board-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: >-
+      github.repository == 'FangcunDraw/fangcun-draw' &&
+      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      board: ${{ steps.collect.outputs.board }}
+    steps:
+      - name: Check attribution and render board without checking out PR code
+        id: collect
+        env:
+          TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import base64, collections, datetime, json, os, re, urllib.request
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          web = "https://github.com/" + repo
+          api = "https://api.github.com/repos/" + repo + "/"
+          def get(path):
+              req = urllib.request.Request(api + path, headers={
+                  "Authorization": "Bearer " + os.environ["TOKEN"],
+                  "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  return json.load(resp)
+
+          # Only API-provided numbers and validated SHAs enter URLs. Render all
+          # contributor text as inert, single-line, non-mentioning code spans.
+          def safe(value, length):
+              value = re.sub(r"[^\w /()+\-.,]", " ", value)
+              return chr(96) + (" ".join(value.split())[:length] or "?") + chr(96)
+
+          def local(iso):
+              utc = datetime.datetime.fromisoformat(iso.replace("Z", "+00:00"))
+              return (utc + datetime.timedelta(hours=8)).strftime("%m-%d %H:%M")
+
+          def belongs(run, p, peers):
+              # A head may appear on other forks with overlapping PR numbers.
+              ids = {(n["id"], n["number"]) for n in run["pull_requests"]}
+              if run["head_sha"] != p["head"]["sha"] or (p["id"], p["number"]) not in ids:
+                  return False
+              # GitHub may prune closed siblings from historical run links.
+              if len(ids) == len(peers) == 1 and run.get("head_branch") != "fix/shared-ticket-note-rows":
+                  return True
+              same_title = [x["number"] for x in peers if x["title"] == run["display_title"]]
+              return same_title == [p["number"]]
+
+          a = {"id": 11, "number": 1, "title": "first", "head": {"sha": "abc"}}
+          b = dict(a, id=12, number=2, title="second")
+          sample = {"pull_requests": [a, b], "head_sha": "abc", "display_title": "first"}
+          assert belongs(sample, a, [a, b]) and not belongs(sample, b, [a, b])
+          assert not belongs(sample, a, [a, dict(b, title="first")])
+          assert not belongs(dict(sample, head_sha="old"), a, [a])
+          assert not belongs(dict(sample, pull_requests=[b]), a, [a])
+          assert not belongs(dict(sample, pull_requests=[dict(a, id=14)]), a, [a])
+          assert not belongs(dict(sample, pull_requests=[b], head_branch="fix/shared-ticket-note-rows"), b, [b])
+          assert not re.search(r"[@|<\n]", safe("@user | <br>\n", 32))
+
+          pulls = {}
+          more = False
+          for page in (1, 2):
+              batch = get(f"pulls?state=open&sort=updated&direction=desc&per_page=100&page={page}")
+              pulls.update((p["number"], p) for p in batch)
+              if len(batch) < 100:
+                  break
+          else:
+              more = True
+
+          by_sha = collections.defaultdict(list)
+          for p in pulls.values():
+              sha = p["head"]["sha"]
+              if not re.fullmatch("[0-9a-f]{40}", sha):
+                  raise ValueError("Unexpected commit id")
+              by_sha[sha].append(p)
+
+          paths = {".github/workflows/build.yml": "构建测试",
+                   ".github/workflows/merged-work.yml": "已合入内容检查"}
+          latest = collections.defaultdict(dict)
+          def index(runs):
+              for r in sorted(runs, key=lambda r: r["id"], reverse=True):
+                  if r["event"] != "pull_request" or r["path"] not in paths:
+                      continue
+                  peers = by_sha.get(r["head_sha"], [])
+                  for p in peers:
+                      if belongs(r, p, peers):
+                          latest[p["number"]].setdefault(r["path"], r)
+
+          for page in range(1, 5):
+              batch = get(f"actions/runs?event=pull_request&per_page=100&page={page}")["workflow_runs"]
+              index(batch)
+              if len(batch) < 100 or all(len(latest[n]) == 2 for n in pulls):
+                  break
+          missing = {p["head"]["sha"] for n, p in pulls.items() if len(latest[n]) < 2}
+          for sha in sorted(missing)[:40]:
+              index(get(f"actions/runs?event=pull_request&head_sha={sha}&per_page=100")["workflow_runs"])
+
+          bad = {"failure", "timed_out", "action_required", "startup_failure"}
+          def status(checks):
+              conclusions = {r["conclusion"] for r in checks}
+              if conclusions & bad:
+                  return "失败"
+              if any(r["status"] != "completed" for r in checks):
+                  return "进行中" if any(r["status"] == "in_progress" for r in checks) else "排队中"
+              if "cancelled" in conclusions:
+                  return "已取消"
+              if len(checks) == 2 and conclusions == {"success"}:
+                  return "通过"
+              return "待核实"
+
+          done = {"status": "completed", "conclusion": "success"}
+          assert status([done, done]) == "通过" and status([done]) == "待核实"
+          assert status([done, dict(done, conclusion="cancelled")]) == "已取消"
+          assert status([dict(done, conclusion="failure"), done]) == "失败"
+
+          counts = collections.Counter()
+          rows, queue = [], []
+          for n, p in sorted(pulls.items(), reverse=True):
+              checks = list(latest[n].values())
+              state = status(checks)
+              counts[state] += 1
+              sha = p["head"]["sha"]
+              detail = f"[{state}]({web}/pull/{n}/checks)"
+              title = safe(p["title"], 42)
+              author = safe((p.get("user") or {}).get("login", "unknown"), 40)
+              target = safe(p["base"]["ref"], 32)
+              draft = "草稿 " if p["draft"] else ""
+              rows.append(f"| [{n}]({web}/pull/{n}) {draft}{title} | {author} | {target} | {sha[:10]} | {detail} |")
+              if state == "失败" and not p["draft"]:
+                  failed = []
+                  for r in checks:
+                      if r["conclusion"] not in bad:
+                          continue
+                      tag = paths[r["path"]]
+                      if r["conclusion"] != "failure":
+                          tag = "运行环境或权限"
+                      elif tag == "构建测试" and len(queue) < 24:
+                          jobs = get(f"actions/runs/{r['id']}/jobs?per_page=100")["jobs"]
+                          names = {j["name"] for j in jobs if j["conclusion"] in bad}
+                          tags = []
+                          if "test" in names:
+                              tags.append("基础测试")
+                          if any(k.startswith("app-test") for k in names):
+                              tags.append("编辑器")
+                          tag = "、".join(tags) or tag
+                      failed.append(f"[{tag}]({web}/actions/runs/{r['id']})")
+                  queue.append(f"- PR {n} · {sha} · " + " / ".join(failed))
+
+          lines = ["## 开发进度", "", f"开放 {len(rows)} 条 · " + " · ".join(
+              f"{k} {counts[k]}" for k in ("失败", "已取消", "进行中", "排队中", "通过", "待核实")),
+              "", "按最新提交核对构建与已合入内容检查。通过仅表示两项工作流成功。合并前仍要检查冲突和实际变更。"]
+          if more:
+              lines += ["", "仅展示最近更新的 200 条，列表可能不完整。"]
+          lines += ["", "### 每日桌面测试包", ""]
+          for event, kind in [("schedule", "定时"), ("workflow_dispatch", "手动")]:
+              builds = get(f"actions/workflows/build.yml/runs?event={event}&branch=main&per_page=1")["workflow_runs"]
+              if not builds:
+                  lines += [f"暂无主线{kind}构建记录。", ""]
+                  continue
+              r = builds[0]
+              artifacts = get(f"actions/runs/{r['id']}/artifacts?per_page=100")["artifacts"]
+              available = {a["name"]: a["id"] for a in artifacts if not a["expired"]}
+              run_url = f"{web}/actions/runs/{r['id']}"
+              result = r["conclusion"] or r["status"]
+              lines += [f"[最近主线{kind}构建]({run_url}) · 北京时间 {local(r['created_at'])} · {r['head_sha'][:10]} · {result}", ""]
+              for suffix, label in [("windows-x86_64", "Windows 64 位"), ("macos-arm64", "Mac 苹果芯片"), ("macos-x86_64", "Mac Intel")]:
+                  item = available.get("tracedraw-" + suffix)
+                  lines.append(f"- [{label}]({run_url}/artifacts/{item})" if item else f"- {label} 暂无有效产物")
+              lines.append("")
+          lines += ["", f"[已发布的 nightly]({web}/releases/tag/nightly) 可能早于上面的构建。安装包生成不代表实机验收。"]
+          merged = [p for p in get("pulls?state=closed&sort=updated&direction=desc&per_page=100") if p["merged_at"]]
+          lines += ["", "### 近期合并", ""]
+          for p in sorted(merged, key=lambda p: p["merged_at"], reverse=True)[:5]:
+              n = p["number"]
+              lines.append(f"- {local(p['merged_at'])} · [{n}]({web}/pull/{n}) {safe(p['title'], 48)} → {safe(p['base']['ref'], 32)}")
+
+          lines += ["", "### 待 AI 排查", "", "仅列非草稿的当前版本失败。处理前复核提交号、旧请求是否已被覆盖及失败日志。取消和缺失不自动重跑。", ""]
+          lines += queue[:40] or ["暂无符合条件的失败。"]
+          if len(queue) > 40:
+              lines.append("仅列前 40 条，其他失败见下表。")
+          lines += ["", "### 开放请求", "", "| 请求 | 作者 | 目标分支 | 提交 | 检查 |", "|---|---|---|---|---|"]
+          for i, row in enumerate(rows):
+              if len("\n".join(lines + [row]).encode()) > 58000:
+                  lines.append(f"\n还有 {len(rows) - i} 条，见[完整列表]({web}/pulls)。")
+                  break
+              lines.append(row)
+          body = "\n".join(lines)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "w") as f:
+              print(body, file=f)
+          if os.environ["GITHUB_EVENT_NAME"] != "pull_request":
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  print("board=" + base64.b64encode(body.encode()).decode(), file=f)
+
+  publish:
+    needs: report
+    if: >-
+      github.repository == 'FangcunDraw/fangcun-draw' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Refresh only the designated board
+        env:
+          BOARD: ${{ needs.report.outputs.board }}
+          TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import base64, json, os, urllib.request
+          from datetime import datetime, timedelta, timezone
+
+          url = "https://api.github.com/repos/FangcunDraw/fangcun-draw/issues/636"
+          headers = {"Authorization": "Bearer " + os.environ["TOKEN"], "Content-Type": "application/json"}
+          marker = "<!-- fangcun-status:v1 -->"
+          board = base64.b64decode(os.environ["BOARD"], validate=True).decode()
+          if not board.startswith("## 开发进度\n"):
+              raise ValueError("No valid board")
+          with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as resp:
+              issue = json.load(resp)
+              if resp.url != url or "pull_request" in issue or issue["state"] != "open" or issue["user"]["login"] != "liaoyouyue" or not (issue["body"] or "").startswith(marker):
+                  raise ValueError("Board target changed")
+          if issue["body"].partition("\n\n")[2] != board:
+              now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
+              text = f"{marker}\n上次内容变化于北京时间 {now}\n\n{board}"
+              req = urllib.request.Request(url, json.dumps({"body": text}).encode(), headers, method="PATCH")
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  if json.load(resp)["body"] != text:
+                      raise ValueError("Could not confirm board update")

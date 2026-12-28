@@ -84,6 +84,25 @@ pub(super) fn show(
     if ui.text_edit_singleline(&mut draft.order).changed() {
         draft.copied_at = None;
     }
+    if !app.settings.fc_materials.items.is_empty() {
+        crate::ui::keynav::ComboBox::from_id_salt("order_stock")
+            .width(ui.available_width())
+            .selected_text(tr("f.order.library"))
+            .show_ui(ui, |ui| {
+                for item in &app.settings.fc_materials.items {
+                    if ui
+                        .selectable_value(
+                            &mut draft.material,
+                            item.name.clone(),
+                            item.name.as_str(),
+                        )
+                        .changed()
+                    {
+                        draft.copied_at = None;
+                    }
+                }
+            });
+    }
     ui.small(tr("fc_due.hint"));
     for (label, value) in [(&material, &mut draft.material), (&due, &mut draft.due)] {
         ui.label(label.as_str());
@@ -98,6 +117,7 @@ pub(super) fn show(
             "fc_ticket.laminate",
             "fc_ticket.banner",
             "fc_ticket.board",
+            "f.order.cut",
             "fc_ticket.lightbox",
         ] {
             // A ticked template is a whole line of the notes.
@@ -173,6 +193,25 @@ pub(super) fn show(
             "production-ticket.json",
         );
     }
+    if ui
+        .add_enabled(
+            !draft.order.trim().is_empty(),
+            Ib::with_text("menu.file.export", tr("f.order.text")),
+        )
+        .clicked()
+    {
+        super::fc_print::save_text(app, text.clone(), "TXT", "txt", "production-ticket.txt");
+    }
+    if ui
+        .add_enabled(
+            !draft.order.trim().is_empty(),
+            Ib::with_text("menu.file.print", tr("f.order.preview")),
+        )
+        .clicked()
+    {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(preview_key(), text.clone()));
+    }
     let print = ui
         .add_enabled(
             !draft.order.trim().is_empty(),
@@ -181,4 +220,58 @@ pub(super) fn show(
         .clicked();
     ui.data_mut(|d| d.insert_temp(key, draft));
     print.then_some(text)
+}
+
+pub(super) fn preview_key() -> egui::Id {
+    egui::Id::new("production_ticket_preview")
+}
+
+/// The ticket is a separate drawing, leaving the source page count intact.
+pub(super) fn sheet(text: &str) -> Result<tracedraw_core::Document, String> {
+    use tracedraw_core::{
+        geometry::{Point, Size},
+        Color, Command, Engine, Fill, Shape, ShapeKind, TextSpan,
+    };
+    let mut engine = Engine::new(crate::app::App::localized_document(
+        tr("fc_ticket.title"),
+        Size::new(210.0, 297.0),
+    ));
+    let layer = engine
+        .document()
+        .pages
+        .first()
+        .and_then(|p| p.layers.first())
+        .map(|l| l.id)
+        .ok_or_else(|| tr("fc_ticket.title"))?;
+    let (title, body) = text.split_once('\n').unwrap_or((text, ""));
+    for (s, y, h, size) in [(title, 18.0, 18.0, 19.0), (body, 40.0, 239.0, 11.0)] {
+        let mut shape = Shape::new(
+            engine.new_shape_id(),
+            ShapeKind::Text {
+                spans: vec![TextSpan::new(s, "Arial", size)],
+                origin: Point::new(18.0, y),
+                frame: Some(Size::new(174.0, h)),
+                align: Default::default(),
+                para: Default::default(),
+                on_path: None,
+            },
+        );
+        shape.fill = Fill::Solid(Color::BLACK);
+        shape.stroke = None;
+        engine
+            .run(&Command::AddShape { layer, shape })
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(engine.document().clone())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn preview_has_a_title_and_a_body_on_one_a4_page() {
+        let doc = super::sheet("Order\nFC-001\nBoard").unwrap();
+        assert_eq!(doc.pages.len(), 1);
+        assert_eq!(doc.pages[0].size.width, 210.0);
+        assert_eq!(doc.pages[0].layers[0].shapes.len(), 2);
+    }
 }
