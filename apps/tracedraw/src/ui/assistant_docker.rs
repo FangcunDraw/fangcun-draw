@@ -19,6 +19,7 @@ use egui::Ui;
 pub(crate) mod comparison;
 mod history;
 mod sessions;
+mod command_categories;
 mod suggestions;
 mod timeline;
 
@@ -1154,8 +1155,6 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         );
     }
 }
-
-mod command_categories;
 
 /// Render only local data. A literal or malformed template stays editable,
 /// but neither Enter nor the submit button can build a command from it.
