@@ -1651,6 +1651,7 @@ impl App {
                         if self.ai_image.made == before {
                             self.ai_image.errors.push(tr("aiimg.unreadable_image"));
                         }
+                        self.record_image_reply(self.ai_image.made > before, LocalRate::Picture);
                         continue;
                     }
                     // The pictures go into the candidate pool (E10) and
@@ -1661,6 +1662,7 @@ impl App {
                         &mut self.ai_candidates,
                         crate::ai_image_result::ImageSource::Url,
                     );
+                    self.record_image_reply(!pictures.is_empty(), LocalRate::Picture);
                     if pictures.is_empty() {
                         self.ai_image
                             .errors
@@ -1671,10 +1673,10 @@ impl App {
                         }
                     }
                 }
-                Err(message) => self
-                    .ai_image
-                    .errors
-                    .push(crate::ai_candidates::redact_message(&message)),
+                Err(message) => {
+                    self.record_image_reply(false, LocalRate::Picture);
+                    self.ai_image.errors.push(crate::ai_candidates::redact_message(&message));
+                }
             }
         }
         if came {
@@ -2611,11 +2613,12 @@ impl App {
             let svg = result
                 .and_then(|r| crate::ai::parse_reply(self.settings.ai.provider, &r))
                 .and_then(|reply| extract_svg(&reply).ok_or_else(|| tr("aiimg.no_svg")));
-            self.record_image_reply(svg.is_ok(), LocalRate::Svg);
+            let before = self.ai_image.made;
             match svg {
                 Ok(svg) => self.ai_place_svg(&svg),
                 Err(e) => self.ai_image.errors.push(e),
             }
+            self.record_image_reply(self.ai_image.made > before, LocalRate::Svg);
             self.ai_image_finish(done);
             return;
         }
@@ -2634,7 +2637,8 @@ impl App {
         // there, with every hop of it checked before it is asked for, and
         // a refused hop leaves the pool as it was.
         if crate::ai_candidates::answer_has_link(&answer_body) {
-            self.record_image_reply(true, LocalRate::Picture);
+            // A URL is not a finished reply. The link poller counts it
+            // only when the download and image validation finish.
             let params = crate::ai_candidates::current_params(self);
             self.ai_image_start_link(answer_body.clone(), params, job);
             self.ai_image_finish(done);
@@ -4196,6 +4200,47 @@ mod tests {
         assert_eq!(app.ai_image.usage.counts.ok, 1);
         assert_eq!(app.ai_image.usage.estimated_fen, LocalRate::Picture.fen());
         assert_eq!(app.settings.connections.usage, app.ai_image.usage.counts);
+    }
+
+    #[test]
+    fn downloaded_images_are_counted_once_per_finished_reply() {
+        let mut app = ready_app(ImageProvider::OpenAi);
+        let image = png(8, 8, |_, _| [1, 2, 3, 255]);
+        for reply in [
+            Err("download failed".to_owned()),
+            Ok(vec![b"broken".to_vec()]),
+            Ok(vec![image.clone(), image]),
+        ] {
+            app.ai_image_begin(1);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let params = crate::ai_candidates::current_params(&app);
+            app.ai_image.pending_links.push(PendingLink { params, job: LinkJob::Other, rx });
+            let before = app.ai_image.usage;
+            assert!(app.ai_image_poll_links());
+            assert_eq!(before, app.ai_image.usage);
+            tx.send(reply).expect("test reply");
+            assert!(!app.ai_image_poll_links());
+        }
+        let usage = app.ai_image.usage;
+        assert_eq!((usage.counts.requests, usage.counts.ok, usage.counts.failed), (3, 1, 2));
+        assert_eq!(usage.estimated_fen, LocalRate::Picture.fen());
+    }
+
+    #[test]
+    fn only_a_usable_svg_counts_towards_the_estimate() {
+        let mut app = ready_app(ImageProvider::OpenAi);
+        for svg in ["<svg></svg>", MOCK_SVG] {
+            app.ai_image_begin(1);
+            let reply = HttpResponse {
+                status: 200,
+                body: json!({"choices": [{"message": {"content": svg}}]}).to_string(),
+                retry_after: None,
+            };
+            app.ai_image_receive(Ok(reply), Job::Svg);
+        }
+        let usage = app.ai_image.usage;
+        assert_eq!((usage.counts.ok, usage.counts.failed), (1, 1));
+        assert_eq!(usage.estimated_fen, LocalRate::Svg.fen());
     }
 
     #[test]
