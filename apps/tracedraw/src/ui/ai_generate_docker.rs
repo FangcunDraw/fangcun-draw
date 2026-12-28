@@ -989,15 +989,16 @@ fn result_chip(ui: &mut Ui, key: &str, selected: bool) -> egui::Response {
     if selected {
         text = text.strong();
     }
-    ui.add(egui::Button::new(text).small().corner_radius(9.0))
-        .widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::WidgetType::SelectableLabel,
-                true,
-                selected,
-                &name,
-            )
-        })
+    let response = ui.add(egui::Button::new(text).small().corner_radius(9.0));
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            true,
+            selected,
+            &name,
+        )
+    });
+    response
 }
 
 /// The indices of the pictures in the order they are drawn (E105):
