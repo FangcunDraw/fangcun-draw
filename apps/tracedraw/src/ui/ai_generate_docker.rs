@@ -1006,6 +1006,9 @@ fn source(app: &mut App, ui: &mut Ui, mode: Mode) {
 #[path = "ai_result_cards.rs"]
 mod result_cards;
 
+#[path = "ai_result_marks.rs"]
+mod result_marks;
+
 /// The filter and sort bar at the top of the results (E105): chips for
 /// every attempt, only the pictures made and only the failed ones, and
 /// the order the cards are drawn in. Both change the view only: the
@@ -1015,11 +1018,27 @@ fn results_filter_bar(app: &mut App, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for filter in ResultFilter::ALL {
-            let selected = app.ai_image.result_filter == filter;
+            let selected = !app.ai_result_marks.only_favorites && app.ai_image.result_filter == filter;
             let chip = result_chip(ui, filter.key(), selected);
             if chip.clicked() && !selected {
+                app.ai_result_marks.only_favorites = false;
                 app.ai_image.result_filter = filter;
             }
+        }
+        let favorites = app.ai_result_marks.only_favorites;
+        let chip = ui
+            .add(crate::ui::btn_icons::Ib::selectable(favorites, "aigen.results_favorites").small())
+            .rich_tip(tr("aigen.favorites_note"));
+        chip.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                true,
+                favorites,
+                tr("aigen.results_favorites"),
+            )
+        });
+        if chip.clicked() {
+            app.ai_result_marks.only_favorites = !favorites;
         }
         ui.separator();
         for sort in ResultSort::ALL {
@@ -1112,20 +1131,21 @@ fn failed_rows(app: &mut App, ui: &mut Ui) -> bool {
 /// orders it; what it hides stays in the data.
 fn results(app: &mut App, ui: &mut Ui) {
     use result_cards::Action;
-    if app.ai_image.results.is_empty() {
+    if app.ai_image.results.is_empty() && app.ai_result_marks.store.is_empty() {
+        app.ai_result_marks.only_favorites = false;
         return;
     }
     // The gallery keeps the parameters the pictures were made with and
     // the comparison; the panel only reads them and gives the
     // commands.
     let count = app.ai_image.results.len();
-    let filter = app.ai_image.result_filter;
     crate::ai_gallery::gallery_mut(|g| g.sync(app));
     let shown = crate::ai_gallery::gallery(|g| g.select(app.ai_image.result_index, count));
     app.ai_image.result_index = shown;
     // What the user asked for in this frame, acted on below the panel
     // (the panel itself is drawn from the state).
     let mut card = None;
+    let mut saved_edit = None;
     let mut compare_with = None;
     let mut step = 0;
     let mut enlarge = false;
@@ -1134,6 +1154,8 @@ fn results(app: &mut App, ui: &mut Ui) {
         .default_open(true)
         .show(ui, |ui| {
             results_filter_bar(app, ui);
+            let filter = app.ai_image.result_filter;
+            let favorites = app.ai_result_marks.only_favorites;
             if app.settings.ai.mock {
                 ui.label(
                     RichText::new(tr("aigen.mock_tip"))
@@ -1142,9 +1164,18 @@ fn results(app: &mut App, ui: &mut Ui) {
                 );
             }
             let order = result_order(app);
-            if filter.shows_pictures() {
+            if favorites || filter.shows_pictures() {
                 let compare = crate::ai_gallery::gallery(|g| g.compare);
-                card = result_cards::grid(app, ui, &order, shown, compare);
+                let mut live = std::collections::HashSet::new();
+                card = result_cards::marked_grid(app, ui, &order, shown, compare, &mut live);
+                if favorites || filter == ResultFilter::All || count == 0 {
+                    saved_edit = result_marks::saved(app, ui, &live);
+                }
+                // A hidden picture cannot be compared, stepped to or
+                // inserted via the detail controls in the favorites view.
+                if favorites || count == 0 {
+                    return;
+                }
                 // The picture shown large, with the picture it is
                 // compared with beside it.
                 detail(app, ui, shown, &mut compare_with, &mut step, &mut enlarge);
@@ -1164,13 +1195,29 @@ fn results(app: &mut App, ui: &mut Ui) {
                     .size(11.0),
             );
         });
+    if let Some((id, edit)) = saved_edit {
+        app.mark_result(&id, edit);
+        ui.ctx().request_repaint();
+    }
     // A card targets its own picture, even if a different one was selected.
     // The detail controls and card tools share the same dispatch below.
     let mut tool = None;
     if let Some((i, action)) = card {
-        if action == Action::Discard {
+        if let Action::Mark(edit) = action {
+            if let Some(image) = app.ai_image.results.get(i) {
+                let id = crate::ai_result_marks::picture_id(&image.png);
+                app.mark_result(&id, edit);
+                ui.ctx().request_repaint();
+            }
+        } else if action == Action::Discard {
             crate::ai_gallery::throw_away(app, i);
         } else {
+            if app.ai_result_marks.only_favorites
+                && matches!(action, Action::Select | Action::Enlarge)
+            {
+                app.ai_result_marks.only_favorites = false;
+                app.ai_image.result_filter = ResultFilter::Ok;
+            }
             app.ai_image.result_index = i;
             crate::ai_gallery::gallery_mut(|g| g.shown_changed(i));
             tool = Some(action);
@@ -1186,12 +1233,20 @@ fn results(app: &mut App, ui: &mut Ui) {
     if enlarge || tool == Some(Action::Enlarge) {
         crate::ai_gallery::gallery_mut(|g| g.enlarged = true);
     }
-    if filter.shows_pictures() && app.ai_image.result_index < app.ai_image.results.len() {
+    let favorites = app.ai_result_marks.only_favorites;
+    if favorites && crate::ai_gallery::gallery(|g| g.enlarged) {
+        close_enlarged(ui.ctx());
+    }
+    if (app.ai_image.result_filter.shows_pictures() || favorites)
+        && app.ai_image.result_index < app.ai_image.results.len()
+    {
         let can_replace = app.ai_source_bitmap().is_some() && !app.ai_image.busy();
         // Keep each button in the wrapping row. A nested enabled UI starts
         // at the remaining width and cannot move its first item to a new line.
-        let (insert, replace, make_again) = ui
-            .horizontal_wrapped(|ui| {
+        let (insert, replace, make_again) = if favorites {
+            (false, false, false)
+        } else {
+            ui.horizontal_wrapped(|ui| {
                 use crate::ui::btn_icons::Ib;
                 let idle = !app.ai_image.busy();
                 let insert = ui.add_enabled(idle, Ib::new("aigen.place_again")).clicked();
@@ -1206,7 +1261,8 @@ fn results(app: &mut App, ui: &mut Ui) {
                     .clicked();
                 (insert, replace, make_again)
             })
-            .inner;
+            .inner
+        };
         if tool == Some(Action::Download) {
             if let Some(image) = app.ai_image.results.get(app.ai_image.result_index) {
                 let png = image.png.clone();
