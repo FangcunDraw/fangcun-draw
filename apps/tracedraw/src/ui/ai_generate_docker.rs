@@ -26,6 +26,8 @@ mod mode_strip;
 mod controls;
 #[path = "ai_generation_review.rs"]
 mod review;
+#[path = "ai_panel_keys.rs"]
+mod panel_keys;
 #[path = "ai_compare.rs"]
 mod compare;
 
@@ -104,6 +106,9 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
     } else {
         app.ai_image_ready()
     };
+    if panel_keys::review_requested(app, ui) && can_generate(app, mode, ready) {
+        review::open(ui.ctx());
+    }
     // The prompt and settings scroll; the footer stays at the bottom, as
     // high as it came out last time (its lines wrap in a narrow panel, so
     // no fixed height fits: 118 points cut its last line off, #2040). In
@@ -220,6 +225,7 @@ fn prompt_meter_clamps_the_ring_without_hiding_overflow() {
 
 /// The prompt card stays above the presets in every mode.
 fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
+    ui.add(egui::Label::new(RichText::new(tr("aigen.panel_keys")).size(11.0).color(Tokens::text_dim())).wrap());
     let text_id = egui::Id::new("aigen_prompt");
     let mut card = egui::Frame::new()
         .fill(Tokens::panel())
@@ -1181,7 +1187,11 @@ fn results(app: &mut App, ui: &mut Ui) {
             if favorites || filter.shows_pictures() {
                 let compare = crate::ai_gallery::gallery(|g| g.compare);
                 let mut live = std::collections::HashSet::new();
-                card = result_cards::marked_grid(app, ui, &order, shown, compare, &mut live);
+                if !favorites {
+                    card = panel_keys::step(app, ui, &order).map(|i| (i, Action::Select));
+                }
+                let clicked = result_cards::marked_grid(app, ui, &order, shown, compare, &mut live);
+                card = clicked.or(card);
                 if favorites || filter == ResultFilter::All || count == 0 {
                     saved_edit = result_marks::saved(app, ui, &live);
                 }

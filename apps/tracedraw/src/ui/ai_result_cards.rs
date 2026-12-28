@@ -27,7 +27,7 @@ const TOOLS: [(Action, &str); 4] = [
 ];
 const DISCARD: &str = "aigen.discard";
 
-fn card_id(index: usize) -> Id {
+pub(super) fn card_id(index: usize) -> Id {
     Id::new(("aigen_result_card", index))
 }
 
@@ -163,6 +163,12 @@ fn card(
     });
     if response.gained_focus() {
         response.scroll_to_me(None);
+    }
+    if response.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter {
+            horizontal_arrows: true,
+            ..Default::default()
+        }));
     }
     let reveal = ui.rect_contains_pointer(rect)
         || response.has_focus()
@@ -511,6 +517,27 @@ mod tests {
         assert_eq!(fresh.ai_result_marks.store.rating(&rated), Some(4));
         assert!(fresh.ai_image.results.is_empty() && fresh.ai_image.sent.is_empty());
         crate::ai_gallery::reset();
+    }
+
+    #[test]
+    fn arrows_follow_display_order_and_respect_custom_bindings() {
+        let mut app = sample();
+        let ctx = crate::theme::ui_context();
+        let frame = |app: &App, events| {
+            let mut next = None;
+            draw(&ctx, 180., events, |ui| {
+                next = super::super::panel_keys::step(app, ui, &[1, 0]);
+                grid(app, ui, &[1, 0], 0, None);
+            });
+            next
+        };
+        frame(&app, vec![]);
+        ctx.memory_mut(|m| m.request_focus(card_id(1)));
+        frame(&app, vec![]);
+        assert_eq!(frame(&app, key(Key::ArrowRight)), Some(0));
+        assert_eq!(frame(&app, key(Key::ArrowLeft)), Some(1));
+        app.settings.shortcuts.push(("other".into(), "Right".into()));
+        assert_eq!(frame(&app, key(Key::ArrowRight)), None);
     }
 
     #[test]
