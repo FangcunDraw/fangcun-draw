@@ -161,12 +161,13 @@ scale is the whole drawing's (#3450,
 - Pick tool: a click selects a guideline (Shift adds or removes); a press
   and drag moves it, snapping to the grid, the page and objects; dropping
   it outside the drawing window deletes it. The move is one undo step.
-  With several guidelines selected, a drag on one of them carries the
-  others that are not locked by as much (the pressed one's snapped move;
-  a horizontal one only up and down, a vertical one only sideways), one
-  step "Move Guidelines"; a right click during the drag leaves copies
-  where it ends and the guidelines where they were ("Copy Guidelines",
-  the copies selected); dropped outside the window they all go (#376).
+  With several guidelines selected, the visible, unlocked ones follow
+  the pressed guideline's snapped movement in one "Move Guidelines" step.
+  Horizontal lines move vertically and vertical lines move horizontally.
+  Right-clicking during the drag leaves the originals in place and selects
+  the copies at the drop point. Dropping outside deletes only the guidelines
+  carried by the drag (#376). Hiding or locking the pressed guideline
+  blocks the move, rotation and further copies (#461).
 - A guideline across an unselected object (a picture, a shape, a group)
   takes the press and the click: the pointer shows the arrows across it,
   a drag moves the guideline and a click selects it, not the object
@@ -297,12 +298,16 @@ its own show and lock switches (`App::set_guide_hidden`,
 type and position, cut short with an ellipsis in a narrow panel. A click
 on the row selects the guideline on the page as before.
 
-The fields hold
-the values of the one selected guideline and follow the selection
-(`App::sync_guide_form`); a value typed in x, y or angle moves that
-guideline as soon as it is entered (Enter or leaving the field), with no
-need for Modify, which stays for a change of type and for Add's values
-(`guides::tests::typed_values_move_the_selected_guideline_and_the_panel_follows_it`).
+The fields follow the selected guideline when it moves or rotates, even
+when its row stays selected. Moving the ruler origin updates the displayed
+coordinates without moving the guideline. Dragging a new guideline from
+a ruler selects it and loads its position (`App::sync_guide_form`, #461).
+
+Enter or leaving an x, y or angle field moves the selected guideline.
+Modify confirms the change or applies a new type. Add after typing puts
+the original line back and creates a guideline at the typed position.
+The original keeps any new colour, style and name. A later lock or a
+switch between page and master guidelines cancels that restoration.
 
 From the keyboard (#2883): after a double click on a guideline (or its
 Properties) the position field (y for a horizontal guideline, x for the
@@ -351,6 +356,13 @@ properties for new objects (see `object-styles.md`), for new drawings.
 - `ui::rulers::tests::ticks_follow_the_tick_divisions_and_thin_out`
 - `ui::rulers::tests::labels_have_no_sign_and_just_enough_decimals`
 - `guides::tests::dragging_a_guide_is_one_undo_step_and_leaves_other_guides_alone`
+- `guides::tests::the_guides_card_follows_the_same_row_and_the_ruler_origin`
+- `guides::tests::a_turn_and_a_ruler_drop_update_the_card_and_its_selection`
+- `guides::tests::typed_values_move_the_selected_guideline_and_the_panel_follows_it`
+- `guides::tests::add_restores_only_the_original_line_and_respects_a_new_lock`
+- `guides::tests::add_does_not_restore_a_draft_on_the_other_guides_layer`
+- `guides::tests::a_group_drag_leaves_hidden_and_locked_guidelines_in_place`
+- `guides::tests::hiding_or_locking_during_a_drag_blocks_copies_and_release`
 - `guides::tests::dropping_a_guide_outside_the_window_deletes_it`
 - `guides::tests::locked_guides_select_but_do_not_move_or_delete`
 - `guides::tests::locked_guide_shows_no_rotation_handles`
