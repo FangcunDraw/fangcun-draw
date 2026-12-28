@@ -545,8 +545,9 @@ fn exact(key: &str) -> Option<Src> {
         "dialog.find_all" => Src::Glyph(Glyph::Find),
         "dialog.replace" | "dialog.replace_all" => Src::B(B::Swap),
         "font_list.filter_clear" | "font_manager.clear_filters" => Src::B(B::Clear),
-        "font_manager.favorites" | "font_manager.add_favorite" => Src::B(B::Star),
-        "font_manager.remove_favorite" => Src::B(B::StarOff),
+        "font_manager.favorites" | "font_manager.add_favorite"
+        | "aigen.results_favorites" | "aigen.star_result" => Src::B(B::Star),
+        "font_manager.remove_favorite" | "aigen.unstar_result" => Src::B(B::StarOff),
         "font_manager.add_font"
         | "missing_fonts.add_font"
         | "font_manager.install"

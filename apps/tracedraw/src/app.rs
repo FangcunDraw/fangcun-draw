@@ -2471,6 +2471,8 @@ pub struct App {
     pub ai_image: crate::ai_image::ImageSession,
     /// The pictures the image service made, waiting to go into the drawing.
     pub ai_candidates: crate::ai_candidates::CandidatePool,
+    /// The active drawing's private stars, ratings and gallery filter.
+    pub(crate) ai_result_marks: crate::ai_result_marks::ResultMarks,
     /// Vectorize with AI: the key typed and the request on its way.
     pub ai_vectorize: crate::ai_vectorize::VectorizeSession,
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -4465,6 +4467,7 @@ impl App {
             ai: Default::default(),
             ai_image: Default::default(),
             ai_candidates: Default::default(),
+            ai_result_marks: Default::default(),
             ai_vectorize: Default::default(),
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             bitmap_work: None,
@@ -12113,7 +12116,15 @@ impl App {
                 if ext == "cdr" {
                     crate::fit_live::adopt_imported_strokes(&mut doc);
                 }
+                // Only a native local file carries this private gallery
+                // record. Remote and imported documents keep their data.
+                let marks = tdraw_version.map(|_| {
+                    crate::ai_result_marks::ResultMarks::take_local(&mut doc)
+                });
                 self.open_document(doc, None);
+                if let Some(marks) = marks {
+                    self.ai_result_marks = marks;
+                }
                 if ext == "pmd" {
                     self.open_limits = Some(crate::i18n::tr("pmd.limits"));
                 }
@@ -12355,11 +12366,14 @@ impl App {
             self.keep_objects_open_groups();
             let fonts = tracedraw_text::fonts();
             let carried = fonts.with_carried_fonts(self.engine.document());
-            let doc = if self.tdraw_embed_fonts {
+            let mut doc = if self.tdraw_embed_fonts {
                 fonts.with_embedded_fonts(&carried)
             } else {
                 std::borrow::Cow::Borrowed(&*carried)
             };
+            if let Err(error) = self.ai_result_marks.include_in_save(&mut doc) {
+                return self.saved_to(path, Err(error));
+            }
             if progress
                 && self.save_on_worker
                 && (self.settings.progress_every_file || crate::saving::is_large(&path, &doc))

@@ -9,6 +9,7 @@ pub(super) fn reason(app: &App, mode: Mode, ready: bool) -> Option<EmptyReason> 
     let image = &app.ai_image;
     if image.busy()
         || !image.results.is_empty()
+        || !app.ai_result_marks.store.is_empty()
         || !app.ai_candidates.is_empty()
         || matches!(
             image.status,
@@ -120,4 +121,20 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> bool 
             });
     });
     true
+}
+
+#[test]
+fn empty_guide_yields_to_reopened_favorites_and_ratings() {
+    let mut app = App::headless();
+    app.ai_image.results.clear();
+    app.ai_candidates.clear();
+    app.ai_image.prompt.clear();
+    let id = crate::ai_result_marks::picture_id(b"offline example");
+    assert!(reason(&app, Mode::Create, true).is_some());
+    app.ai_result_marks.store.set_rating(&id, 4).expect("rating");
+    assert_eq!(reason(&app, Mode::Create, true), None);
+    app.ai_result_marks.store.toggle_favorite(&id).expect("star");
+    assert_eq!(reason(&app, Mode::Create, false), None);
+    app.ai_result_marks.store.clear();
+    assert!(reason(&app, Mode::Create, true).is_some());
 }

@@ -29,6 +29,8 @@ mod ai_photo;
 mod ai_progress;
 mod ai_reference_order;
 mod ai_result_actions;
+mod ai_result_favorites;
+mod ai_result_marks;
 mod ai_retry;
 mod ai_result_drop;
 mod arrowhead_library;

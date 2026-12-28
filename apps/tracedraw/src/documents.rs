@@ -42,6 +42,7 @@ pub struct DocSlot {
     pub holds: bool,
     pub engine: Engine,
     pub(crate) assistant_history: crate::assistant::history::History,
+    pub(crate) ai_result_marks: crate::ai_result_marks::ResultMarks,
     pub page: Option<PageId>,
     pub view: View,
     pub selection: Vec<ShapeId>,
@@ -96,6 +97,7 @@ impl Default for DocSlot {
             holds: false,
             engine: Engine::default(),
             assistant_history: Default::default(),
+            ai_result_marks: Default::default(),
             page: None,
             view: View::default(),
             selection: Vec::new(),
@@ -162,6 +164,7 @@ impl App {
         };
         std::mem::swap(&mut self.engine, &mut slot.engine);
         std::mem::swap(&mut self.assistant_history, &mut slot.assistant_history);
+        std::mem::swap(&mut self.ai_result_marks, &mut slot.ai_result_marks);
         std::mem::swap(&mut self.file, &mut slot.file);
         std::mem::swap(&mut self.opened_from, &mut slot.opened_from);
         std::mem::swap(&mut self.cdr_lossy_source, &mut slot.cdr_lossy_source);
@@ -360,6 +363,7 @@ impl App {
         self.add_carried_fonts(&doc.fonts);
         self.engine = Engine::new(doc);
         self.assistant_history = Default::default();
+        self.ai_result_marks = Default::default();
         self.engine
             .set_max_history(self.settings.undo_levels.max(1));
         self.engine.set_max_history_bytes(crate::app::undo_memory());
@@ -644,6 +648,7 @@ impl App {
         // The fields hold the closed window (and drawing): drop them.
         self.engine = Engine::default();
         self.assistant_history = Default::default();
+        self.ai_result_marks = Default::default();
         self.page = self.engine.document().pages[0].id;
         self.selection.clear();
         self.file = None;
@@ -987,6 +992,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).expect("temp dir");
         d
+    }
+
+    #[test]
+    fn local_native_save_restores_result_marks_in_a_fresh_app_without_an_ai_request() {
+        use crate::ai_result_marks::{picture_id, Edit};
+        let path = temp_dir("local-result-marks").join("marked.tdraw");
+        let image = image::RgbaImage::from_pixel(6, 4, image::Rgba([20, 140, 80, 255]));
+        let picture = crate::ai_image::GenImage {
+            png: crate::bitmap_fx::encode(&image).expect("sample PNG"),
+            width: 6,
+            height: 4,
+        };
+        let id = picture_id(&picture.png);
+        let mut first = App::headless();
+        first.ai_place_image(&picture, None, false);
+        first.mark_result(&id, Edit::Star);
+        first.mark_result(&id, Edit::Rate(4));
+        first.save_to(path.clone());
+        assert!(!first.engine.is_dirty(), "{}", first.status);
+        assert!(!first.doc().to_json().unwrap().contains(&id));
+        drop(first);
+        let mut reopened = App::headless();
+        reopened.open_path(path);
+        assert!(reopened.ai_image.results.is_empty());
+        assert!(reopened.ai_image.sent.is_empty());
+        assert!(reopened.ai_result_marks.store.is_favorite(&id));
+        assert_eq!(reopened.ai_result_marks.store.rating(&id), Some(4));
+        let shape = reopened.ai_result_marks.placed.get(&id).expect("placed image");
+        assert!(reopened.doc().find_shape(*shape).is_some());
+        assert!(!reopened.doc().to_json().unwrap().contains(&id));
+        assert!(!reopened.engine.is_dirty());
     }
 
     /// Save from the menus, the toolbar and the keyboard writes a large

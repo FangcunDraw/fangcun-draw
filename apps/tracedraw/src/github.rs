@@ -754,6 +754,42 @@ mod tests {
     }
 
     #[test]
+    fn saving_excludes_local_stars_and_preserves_an_existing_remote_record() {
+        use crate::ai_result_marks::{picture_id, Edit};
+        // github_send captures the request without a network call in tests.
+        let submitted = |app: &mut App| {
+            app.github_save(&form("a.tdraw")).expect("save");
+            let request = app.github.last_request.as_ref().expect("captured request");
+            let put: Value = serde_json::from_str(&request.body).expect("request JSON");
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(put["content"].as_str().expect("encoded drawing"))
+                .expect("base64");
+            let json = String::from_utf8(bytes).expect("drawing JSON");
+            tracedraw_core::Document::from_json(&json).expect("drawing")
+        };
+        let id = picture_id(b"private picture");
+        let mut app = App::headless();
+        app.mark_result(&id, Edit::Star);
+        app.mark_result(&id, Edit::Rate(4));
+        let mut copy = std::borrow::Cow::Borrowed(app.doc());
+        app.ai_result_marks.include_in_save(&mut copy).expect("local copy");
+        let local = copy.into_owned();
+        let json = local.to_json().expect("local JSON");
+        assert!(json.contains(&id));
+        assert!(!submitted(&mut app).to_json().unwrap().contains(&id));
+        assert!(app.ai_result_marks.store.is_favorite(&id));
+        assert_eq!(app.ai_result_marks.store.rating(&id), Some(4));
+
+        // If a repository already had such a property, it belongs to
+        // the remote drawing. Leave it alone on the next commit.
+        let mut other = App::headless();
+        other.github_opened(remote(), None, &json);
+        assert!(other.ai_result_marks.store.is_empty());
+        assert!(!other.can_mark_result());
+        assert_eq!(submitted(&mut other).data, local.data);
+    }
+
+    #[test]
     fn open_edit_save_and_conflict() {
         let mut app = App::headless();
         let docs = app.docs.len();

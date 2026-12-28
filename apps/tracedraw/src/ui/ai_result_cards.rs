@@ -1,6 +1,7 @@
 //! Thumbnail tools share the gallery's existing command dispatch.
-use super::texture;
+use super::{result_marks, texture};
 use crate::ai_result_actions::{ResultAction, ResultActions, ResultStatus};
+use crate::ai_result_marks::Edit;
 use crate::app::App;
 use crate::i18n::tr;
 use crate::theme::Tokens;
@@ -15,6 +16,7 @@ pub(super) enum Action {
     Download,
     Insert,
     Discard,
+    Mark(Edit),
 }
 
 const TOOLS: [(Action, &str); 4] = [
@@ -35,7 +37,7 @@ fn enabled(model: &ResultActions, tool: Action) -> bool {
         Action::Download => model.available(ResultAction::SaveAs),
         Action::Insert => !model.busy() && model.available(ResultAction::Insert),
         Action::Discard => model.available(ResultAction::Discard),
-        Action::Select | Action::Enlarge => true,
+        Action::Select | Action::Enlarge | Action::Mark(_) => true,
     }
 }
 
@@ -139,7 +141,8 @@ fn card(
     };
     let bar_h = (TOOLS.len() / columns) as f32 * pitch - GAP;
     let height = width.max(bar_h + 36.0);
-    let (_, rect) = ui.allocate_space(vec2(width, height));
+    let (_, slot) = ui.allocate_space(vec2(width, height + result_marks::height(width) + 3.0));
+    let rect = Rect::from_min_size(slot.min, vec2(width, height));
     // Capture the card before egui advances focus on Tab. Otherwise the
     // controls would vanish on the frame in which the first takes focus.
     let focus = ui.memory(|m| m.focused());
@@ -235,12 +238,13 @@ fn card(
 /// `order` lists the indices of the pictures in the order they are
 /// drawn (E105): the view the filter and sort bar chose. An index is
 /// still the list's own, so a card acts on its own picture.
-pub(super) fn grid(
+pub(super) fn marked_grid(
     app: &App,
     ui: &mut Ui,
     order: &[usize],
     shown: usize,
     compare: Option<usize>,
+    live: &mut std::collections::HashSet<String>,
 ) -> Option<(usize, Action)> {
     let available = ui.available_width();
     let count = order.len();
@@ -265,6 +269,15 @@ pub(super) fn grid(
             let Some(tex) = texture(ui.ctx(), &result.png) else {
                 continue;
             };
+            let id = result_marks::identify(ui.ctx(), &tex, &result.png);
+            live.insert(id.clone());
+            let marks = &app.ai_result_marks;
+            if marks.only_favorites && !marks.store.is_favorite(&id) {
+                continue;
+            }
+            if marks.store.contains(&id) {
+                result_marks::remember(app, ui.ctx(), &id, &tex);
+            }
             let model =
                 ResultActions::new(ResultStatus::Ready, shown == index, count > 1, true, busy);
             if let Some(action) = card(
@@ -278,9 +291,23 @@ pub(super) fn grid(
             ) {
                 selected = Some((index, action));
             }
+            if let Some(edit) = result_marks::under_card(app, ui, card_id(index), &id) {
+                selected = Some((index, Action::Mark(edit)));
+            }
         }
     });
     selected
+}
+
+#[cfg(test)]
+fn grid(
+    app: &App,
+    ui: &mut Ui,
+    order: &[usize],
+    shown: usize,
+    compare: Option<usize>,
+) -> Option<(usize, Action)> {
+    marked_grid(app, ui, order, shown, compare, &mut Default::default())
 }
 
 #[cfg(test)]
@@ -357,6 +384,133 @@ mod tests {
         );
         output.textures_delta.clear();
         output
+    }
+
+    #[test]
+    fn marks_fit_each_card_in_narrow_and_wide_grids() {
+        let app = sample();
+        for width in [180., 240., 340.] {
+            let ctx = crate::theme::ui_context();
+            draw(&ctx, width, vec![], |ui| {
+                grid(&app, ui, &[1, 0], 0, None);
+            });
+            for index in [0, 1] {
+                let id = card_id(index);
+                let card = ctx.read_response(id).expect("thumbnail").rect;
+                let mut buttons = Vec::new();
+                for n in 0..=5u8 {
+                    let button = ctx.read_response(id.with(("mark", n))).expect("mark button").rect;
+                    assert!(button.left() >= card.left() && button.right() <= card.right());
+                    assert!(button.top() > card.bottom());
+                    assert!(buttons.iter().all(|b: &Rect| !b.intersects(button)));
+                    buttons.push(button);
+                }
+            }
+        }
+        crate::ai_gallery::reset();
+    }
+
+    #[test]
+    fn starring_and_rating_a_card_immediately_filter_the_gallery_without_selecting_it() {
+        use crate::ai_result_marks::picture_id;
+        crate::i18n::with_thread_language("en", || {
+            let mut app = sample();
+            let ctx = crate::theme::ui_context();
+            ctx.enable_accesskit();
+            let before = app.ai_image.results.clone();
+            let undo = app.engine.undo_len();
+            let id = picture_id(&before[1].png);
+            let frame = |app: &mut App, events| {
+                draw(&ctx, 340., events, |ui| super::super::results(app, ui))
+            };
+            frame(&mut app, vec![]);
+            let mark = |app: &mut App, n: u8| {
+                let button = card_id(1).with(("mark", n));
+                ctx.memory_mut(|m| m.request_focus(button));
+                frame(app, key(Key::Enter));
+            };
+            mark(&mut app, 0);
+            assert!(app.ai_result_marks.store.is_favorite(&id));
+            for n in 1..=5 {
+                mark(&mut app, n);
+                assert_eq!(app.ai_result_marks.store.rating(&id), Some(n));
+            }
+            let out = frame(&mut app, vec![]);
+            let tree = out.platform_output.accesskit_update.expect("accessible results");
+            let label = tr("aigen.results_favorites");
+            let b = tree.nodes.iter().find_map(|(_, node)| {
+                (node.label() == Some(label.as_str())).then(|| node.bounds()).flatten()
+            }).expect("favorites filter");
+            let pos = egui::pos2(((b.x0 + b.x1) * 0.5) as f32, ((b.y0 + b.y1) * 0.5) as f32);
+            frame(&mut app, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(&mut app, vec![Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+            assert!(app.ai_result_marks.only_favorites);
+            frame(&mut app, vec![]);
+            assert!(ctx.read_response(card_id(0)).is_none());
+            assert!(ctx.read_response(card_id(1)).is_some());
+            mark(&mut app, 0);
+            assert!(!app.ai_result_marks.store.is_favorite(&id));
+            assert_eq!(app.ai_result_marks.store.rating(&id), Some(5));
+            assert_eq!(app.ai_image.results, before);
+            assert_eq!(app.ai_image.result_index, 0);
+            assert!(app.ai_image.sent.is_empty());
+            assert_eq!(app.engine.undo_len(), undo);
+            crate::ai_gallery::reset();
+        });
+    }
+
+    #[test]
+    fn reopened_marks_render_a_placed_thumbnail_and_an_unplaced_rating_without_a_batch() {
+        use crate::ai_result_marks::{picture_id, ResultMarks};
+        let mut app = sample();
+        let image = app.ai_image.results[0].clone();
+        let star = picture_id(&image.png);
+        let rated = picture_id(&app.ai_image.results[1].png);
+        app.ai_place_image(&image, None, false);
+        app.mark_result(&star, Edit::Star);
+        app.mark_result(&rated, Edit::Rate(4));
+        let mut copy = std::borrow::Cow::Borrowed(app.doc());
+        app.ai_result_marks.include_in_save(&mut copy).unwrap();
+        let mut doc = copy.into_owned();
+        let marks = ResultMarks::take_local(&mut doc);
+        let mut fresh = App::headless();
+        fresh.open_document(doc, None);
+        fresh.ai_result_marks = marks;
+        let ctx = crate::theme::ui_context();
+        let instance = fresh.engine.instance();
+        let control = |id: &str, n: u8| {
+            Id::new(("ai_saved_mark", instance, id)).with(("mark", n))
+        };
+        let frame = |app: &mut App, events| {
+            draw(&ctx, 180., events, |ui| super::super::results(app, ui))
+        };
+        frame(&mut fresh, vec![]);
+        assert!(ctx.read_response(control(&star, 0)).is_some());
+        assert!(ctx.read_response(control(&rated, 4)).is_some());
+        let has_preview = |id: &str| {
+            let key = Id::new(("ai_mark_preview", instance, id));
+            ctx.data(|d| d.get_temp::<egui::TextureHandle>(key).is_some())
+        };
+        assert!(has_preview(&star));
+        assert!(!has_preview(&rated));
+        fresh.ai_result_marks.only_favorites = true;
+        frame(&mut fresh, vec![]);
+        frame(&mut fresh, vec![]);
+        assert!(ctx.read_response(control(&star, 0)).is_some());
+        assert!(ctx.read_response(control(&rated, 4)).is_none());
+        ctx.memory_mut(|m| m.request_focus(control(&star, 0)));
+        frame(&mut fresh, key(Key::Enter));
+        assert!(!fresh.ai_result_marks.store.contains(&star));
+        assert_eq!(fresh.ai_result_marks.store.rating(&rated), Some(4));
+        assert!(fresh.ai_image.results.is_empty() && fresh.ai_image.sent.is_empty());
+        crate::ai_gallery::reset();
     }
 
     #[test]
