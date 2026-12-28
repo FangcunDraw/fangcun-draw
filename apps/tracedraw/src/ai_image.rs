@@ -1976,13 +1976,8 @@ impl App {
     }
 
     pub(crate) fn ai_image_begin(&mut self, total: usize) {
-        self.ai_image.generation_started = Some(web_time::Instant::now());
-        let prompt = if self.ai_image.mode == Mode::Remix {
-            &self.ai_image.remix_prompt
-        } else {
-            &self.ai_image.prompt
-        };
-        self.ai_image.queue_summary = prompt.trim().chars().take(48).collect();
+        self.ai_image.generation_started = None;
+        self.ai_image.queue_summary.clear();
         self.ai_image.progress = None;
         self.ai_image.outcome = None;
         self.ai_image.result_index = 0;
