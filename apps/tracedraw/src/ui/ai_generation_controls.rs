@@ -40,7 +40,8 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
             }
         }
     });
-    ui.add(Label::new(tr("aigen.images")).wrap());
+    let groups = app.ai_image.image_groups();
+    ui.add(Label::new(tr(if groups > 1 { "ai.compare.per_side" } else { "aigen.images" })).wrap());
     choices(ui, &mut app.ai_image.count, MAX_COUNT);
     // Concurrent sends all pictures together, including a single call
     // for a provider that can batch. Keep the user's batch size for later.
@@ -56,22 +57,26 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         let requests = if app.settings.ai.mock {
             0
         } else if let Some(prefs) = app.ai_image_prefs() {
-            plan.requests(prefs.provider, app.ai_image.source.is_some())
+            plan.requests(prefs.provider, app.ai_image.source.is_some()) * usize::from(groups)
         } else {
             0
         };
         let label = trf(
             "aigen.round_plan",
             &[
-                ("total", &plan.count.to_string()),
+                ("total", &(plan.count * groups).to_string()),
                 ("rounds", &plan.rounds.to_string()),
                 ("requests", &requests.to_string()),
             ],
         );
         ui.add(Label::new(RichText::new(label).color(Tokens::text_dim()).size(11.)).wrap());
     }
-    ui.checkbox(&mut app.ai_image.auto_place, tr("aigen.auto_place"))
-        .rich_tip(tr("aigen.auto_place_tip"));
+    if groups > 1 {
+        ui.add(Label::new(tr("ai.compare.preview")).wrap());
+    } else {
+        ui.checkbox(&mut app.ai_image.auto_place, tr("aigen.auto_place"))
+            .rich_tip(tr("aigen.auto_place_tip"));
+    }
     seed_row(app, ui);
     if app.settings.ai.mock {
         ui.add(
