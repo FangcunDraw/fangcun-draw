@@ -8193,6 +8193,7 @@ docker.page_row_desc = "A página atual. Clique para mostrar ou ocultar as camad
 docker.expand_row = "Expandir ou recolher"
 docker.expand_row_desc = "Mostra ou oculta o que está dentro."
 docker.layer_row_desc = "Clique para torná-la a camada ativa. Clique duas vezes para renomear; clique com o botão direito para mais."
+docker.layer_drag_expand = "Hold a dragged object over a closed group or layer to open it. Press Esc to cancel."
 docker.batch_objects = "Objects: {n}"
 docker.batch_layers = "Layers: {n}"
 docker.batch_locked = "Marked for unlock: {n}"
