@@ -129,10 +129,12 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut App) {
             .unwrap_or((15.0, 300.0));
         ui.small(tr("f.grommet.select"));
         ui.horizontal_wrapped(|ui| {
-            ui.label(tr("f.grommet.margin"));
-            ui.add(egui::DragValue::new(&mut setup.0).range(0.0..=1000.0));
-            ui.label(tr("f.grommet.spacing"));
-            ui.add(egui::DragValue::new(&mut setup.1).range(1.0..=10000.0));
+            let margin = ui.label(tr("f.grommet.margin"));
+            ui.add(egui::DragValue::new(&mut setup.0).range(0.0..=1000.0))
+                .labelled_by(margin.id);
+            let spacing = ui.label(tr("f.grommet.spacing"));
+            ui.add(egui::DragValue::new(&mut setup.1).range(1.0..=10000.0))
+                .labelled_by(spacing.id);
         });
         ui.horizontal_wrapped(|ui| {
             for (clear, icon, label) in [

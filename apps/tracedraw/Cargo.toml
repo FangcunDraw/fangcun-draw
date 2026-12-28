@@ -222,3 +222,7 @@ assets = [
     { source = "../../assets/icon/tracedraw-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/tracedraw.png", mode = "644" },
     { source = "../../README.md", dest = "/usr/share/doc/tracedraw/README", mode = "644", doc = true },
 ]
+
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))'.dependencies.eframe]
+workspace = true
+features = ["accesskit"]

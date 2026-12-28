@@ -223,10 +223,10 @@ fn edit(app: &mut App, ui: &mut Ui, item: &SettingsItem) -> bool {
         }
         return false;
     }
-    ui.add(egui::Label::new(label.clone()).wrap());
+    let caption = ui.add(egui::Label::new(label.clone()).wrap());
     let s = &mut app.settings;
     let width = ui.available_width().min(250.);
-    let combo = || ComboBox::from_id_salt("value").width(width).truncate();
+    let combo = || ComboBox::from_id_salt("value").named(item.label_i18n).width(width).truncate();
     match key {
         "show_welcome_on_start" => {
             let mut startup = s.startup;
@@ -267,6 +267,7 @@ fn edit(app: &mut App, ui: &mut Ui, item: &SettingsItem) -> bool {
             ui.horizontal_wrapped(|ui| {
                 for (axis, value) in [("X", &mut app.duplicate_offset.x), ("Y", &mut app.duplicate_offset.y)] {
                     ui.add(egui::DragValue::new(value).speed(0.1).prefix(format!("{axis} ")).suffix(" mm"))
+                        .labelled_by(caption.id)
                         .rich_tip(format!("{label} {axis}"));
                 }
             });
@@ -302,6 +303,7 @@ fn edit(app: &mut App, ui: &mut Ui, item: &SettingsItem) -> bool {
             // Opening the catalogue must never clamp an untouched setting.
             let enabled = key != "splash_seconds" || s.show_splash;
             ui.add_enabled(enabled, value.clamp_existing_to_range(false))
+                .labelled_by(caption.id)
                 .rich_tip(label.clone())
                 .rich_disabled_tip(label);
         }
@@ -323,7 +325,7 @@ fn navigation(state: &mut State, ui: &mut Ui, stacked: bool) {
     let selected = state.nav.selected_category();
     if state.query.trim().is_empty() && stacked {
         let label = tr(selected.i18n_key());
-        ComboBox::from_id_salt("quick_category")
+        ComboBox::from_id_salt("quick_category").named("options.command_category")
             .width(ui.available_width()).truncate().selected_text(label.clone())
             .show_ui(ui, |ui| {
                 for category in SettingsCategory::ALL {
