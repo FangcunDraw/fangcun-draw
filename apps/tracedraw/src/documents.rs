@@ -747,15 +747,110 @@ impl App {
             .collect()
     }
 
+    pub(crate) fn close_question_busy(&self) -> bool {
+        self.pending_close.is_some() || matches!(self.dialog, crate::ui::dialogs::Dialog::Recover(_))
+    }
+
+    pub(crate) fn ask_before_close(&mut self, trigger: crate::unsaved_changes_guard::Trigger) {
+        use crate::ui::dialogs::Dialog;
+        use crate::unsaved_changes_guard::{UnsavedChangesGuard, decide};
+        let Some(drawing) = self.docs.get(self.active_doc).map(|slot| slot.drawing) else {
+            return;
+        };
+        if self.pending_close.is_some()
+            || !decide(self.engine.is_dirty(), trigger, matches!(self.dialog, Dialog::Recover(_)))
+                .raises_prompt()
+        {
+            return;
+        }
+        let question = crate::i18n::trf("dialog.save_changes_to", &[("name", &self.document_name())])
+            .replace(char::is_control, " ");
+        let mut guard = UnsavedChangesGuard::new();
+        if guard.ask(trigger, "", &question).is_ok() {
+            self.pending_close = Some((drawing, guard));
+            self.dialog = Dialog::ConfirmClose;
+        } else {
+            self.after_close_question(false);
+        }
+    }
+
+    /// Never apply a pending answer to a different drawing.
+    pub(crate) fn close_target_matches(&self) -> bool {
+        self.pending_close.as_ref().is_some_and(|(drawing, _)| {
+            self.docs.get(self.active_doc).is_some_and(|slot| slot.drawing == *drawing)
+        })
+    }
+
+    pub(crate) fn answer_close_question(&mut self, choice: crate::unsaved_changes_guard::Choice) {
+        use crate::unsaved_changes_guard::Choice;
+        if !self.close_target_matches()
+            || !self.pending_close.as_mut().is_some_and(|(_, guard)| guard.choose(choice).is_ok())
+        {
+            self.after_close_question(false);
+            return;
+        }
+        self.dialog = crate::ui::dialogs::Dialog::None;
+        if choice == Choice::Save {
+            self.save_showing_progress(false);
+        }
+        self.finish_close_answer();
+    }
+
+    /// A picker, an overwrite question or a worker may outlive the first frame.
+    /// Only release the original drawing once the save actually marked it clean.
+    pub(crate) fn finish_close_answer(&mut self) {
+        use crate::ui::dialogs::Dialog;
+        use crate::unsaved_changes_guard::{Choice, GuardState, ResolveStep};
+        let Some((_, guard)) = &self.pending_close else {
+            return;
+        };
+        if !self.close_target_matches() {
+            if matches!(self.dialog, Dialog::ConfirmClose) {
+                self.dialog = Dialog::None;
+            }
+            self.after_close_question(false);
+            return;
+        }
+        let GuardState::Resolving { choice, .. } = guard.state() else {
+            if !matches!(self.dialog, Dialog::ConfirmClose) {
+                self.after_close_question(false);
+            }
+            return;
+        };
+        if !matches!(self.dialog, Dialog::None)
+            || (choice == Choice::Save && (self.saving.is_some() || self.github.busy()))
+        {
+            return;
+        }
+        let saved = !self.engine.is_dirty();
+        let step = self.pending_close.as_mut().and_then(|(_, guard)| guard.resolve(saved).ok());
+        match step {
+            Some(ResolveStep::Done(action)) if action.proceeds() => {
+                self.close_active_document();
+                self.after_close_question(true);
+            }
+            Some(ResolveStep::SaveFailed) => self.dialog = Dialog::ConfirmClose,
+            _ => self.after_close_question(false),
+        }
+    }
+
     /// Window > Close All: close every drawing, stopping at each one with
     /// unsaved changes to ask (the question continues the run).
     pub fn close_all_documents(&mut self) {
+        use crate::unsaved_changes_guard::Trigger;
+        if self.close_question_busy() {
+            return;
+        }
         self.closing_all = true;
         while self.has_document() {
             // One of several windows of a drawing closes without asking.
             if self.engine.is_dirty() && !self.has_twin(self.active_doc) {
                 self.show_welcome = false;
-                self.dialog = crate::ui::dialogs::Dialog::ConfirmClose;
+                self.ask_before_close(if self.quit_after_closing {
+                    Trigger::QuitApplication
+                } else {
+                    Trigger::CloseWindow
+                });
                 return;
             }
             self.close_active_document();
@@ -770,6 +865,9 @@ impl App {
     /// File > Exit and the window's close button: ask about every drawing
     /// with unsaved changes, then quit.
     pub fn request_exit(&mut self) {
+        if self.close_question_busy() {
+            return;
+        }
         if self.dirty_documents().is_empty() {
             self.quit_now = true;
             return;
@@ -780,6 +878,7 @@ impl App {
 
     /// The Save / Don't Save / Cancel question was answered.
     pub fn after_close_question(&mut self, closed: bool) {
+        self.pending_close = None;
         if closed && self.closing_all {
             self.close_all_documents();
         } else if !closed {
@@ -1334,6 +1433,52 @@ mod tests {
         // Closing again with nothing open is harmless.
         app.close_active_document();
         app.switch_document(3);
+    }
+
+    #[test]
+    fn saving_on_close_waits_for_the_picker_and_does_not_discard_on_failure() {
+        use crate::ui::dialogs::Dialog;
+        use crate::unsaved_changes_guard::Choice;
+        let mut app = App::headless();
+        app.settings.system_save_dialog = false;
+        app.file = None;
+        add_rect(&mut app);
+        app.request_exit();
+        app.answer_close_question(Choice::Save);
+        assert!(matches!(app.dialog, Dialog::SaveAs(_)));
+        app.request_exit();
+        app.finish_close_answer();
+        assert!(matches!(app.dialog, Dialog::SaveAs(_)));
+        app.dialog = Dialog::None;
+        app.finish_close_answer();
+        assert!(app.engine.is_dirty() && matches!(app.dialog, Dialog::ConfirmClose));
+        assert!(!app.quit_now);
+        app.answer_close_question(Choice::Save);
+        app.engine.mark_saved();
+        app.dialog = Dialog::None;
+        app.finish_close_answer();
+        assert!(app.quit_now && !app.has_document());
+    }
+
+    #[test]
+    fn close_never_overrides_recovery_or_discards_a_different_drawing() {
+        use crate::ui::dialogs::Dialog;
+        use crate::unsaved_changes_guard::Choice;
+        let mut app = App::headless();
+        add_rect(&mut app);
+        app.dialog = Dialog::Recover(Vec::new());
+        app.close_document();
+        app.request_exit();
+        assert!(matches!(app.dialog, Dialog::Recover(_)));
+        assert!(app.pending_close.is_none() && !app.quit_now);
+        app.dialog = Dialog::None;
+        app.close_document();
+        app.open_document(Document::new("Other", Size::new(50.0, 50.0)), None);
+        add_rect(&mut app);
+        app.answer_close_question(Choice::Discard);
+        assert!(app.engine.is_dirty());
+        assert_eq!(app.dirty_documents().len(), 2);
+        assert!(app.pending_close.is_none());
     }
 
     #[test]

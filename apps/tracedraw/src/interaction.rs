@@ -6522,6 +6522,12 @@ impl App {
                 return;
             }
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                if matches!(self.dialog, crate::ui::dialogs::Dialog::ConfirmClose) {
+                    ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+                    self.dialog = crate::ui::dialogs::Dialog::None;
+                    self.answer_close_question(crate::unsaved_changes_guard::Choice::Cancel);
+                    return;
+                }
                 self.dialog = crate::ui::dialogs::Dialog::None;
                 // A dialog opened from another one (Edit Line Style from
                 // the Outline Pen dialog) goes back to it, as its Close
