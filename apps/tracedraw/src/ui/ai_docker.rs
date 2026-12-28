@@ -271,7 +271,7 @@ pub fn connection(app: &mut App, ui: &mut Ui) {
     let choices = app.ai_model_choices();
     let image_models = app.ai_image_listed_models().to_vec();
     let hidden = app.ai_models_hidden();
-    let enabled = app.ai_features_on();
+    let can_refresh = app.ai_features_on() && !app.ai.busy();
     let mut fetch = false;
     let prefs = &mut app.settings.ai;
     let anthropic = prefs.provider == Provider::Anthropic;
@@ -286,7 +286,7 @@ pub fn connection(app: &mut App, ui: &mut Ui) {
             ui.add(
                 egui::TextEdit::singleline(&mut prefs.model)
                     .hint_text(model_hint)
-                    .desired_width(w - LIST_BUTTON_W),
+                    .desired_width((w - 2.0 * LIST_BUTTON_W).max(24.0)),
             )
             .rich_tip(crate::ui::tips::pair("ai.model", "ai.model_tip"));
             ui.menu_button("\u{23F7}", |ui| {
@@ -296,25 +296,23 @@ pub fn connection(app: &mut App, ui: &mut Ui) {
                         ui.close();
                     }
                 }
-                if !choices.is_empty() {
+                if hidden && !choices.is_empty() {
                     ui.separator();
                 }
                 // The models that cannot draw stay out unless asked for.
                 if hidden {
                     ui.checkbox(&mut app.ai.show_all_models, tr("ai.show_all_models"));
                 }
-                if ui
-                    .add_enabled(enabled, crate::ui::btn_icons::Ib::new("ai.refresh_models"))
-                    .clicked()
-                {
-                    fetch = true;
-                    ui.close();
-                }
             })
             .response
             .rich_tip(crate::ui::tips::pair("ai.model", "ai.model_list_tip"));
+            fetch = ui.add_enabled(can_refresh, crate::ui::btn_icons::Ib::with_text("ai.refresh_models", "").small())
+                .rich_tip(tr("ai.refresh_models")).clicked();
         });
     });
+    if let Some(last) = app.ai.last_models_refresh {
+        ui.small(trf("ai.models_updated", &[("ago", &crate::ui::time_text::ago_text(last.elapsed().as_secs()))]));
+    }
     rows.row(ui, &tr("ai.key"), |ui, w| {
         // Separate undo histories so a past key cannot reappear on a new host.
         let key_id = ui.make_persistent_id(("ai_service_key", prefs.provider.key(), &prefs.endpoint));

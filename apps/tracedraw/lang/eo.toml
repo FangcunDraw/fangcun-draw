@@ -142,6 +142,7 @@ ai.provider = "Servo:" # mt
 ai.provider_anthropic = "Anthropic (API Messages)"
 ai.provider_openai_compatible = "Kongrua kun OpenAI (chat completions)" # mt
 ai.refresh_models = "Serĉi la modelojn de la servo" # mt
+ai.models_updated = "Models refreshed {ago}"
 ai.show_all_models = "Montri ĉiujn modelojn listigitajn de la servo" # mt
 ai.remember_key = "Memori la ŝlosilon en ĉi tiu komputilo" # mt
 ai.request = "Kion desegni aŭ ŝanĝi:" # mt
