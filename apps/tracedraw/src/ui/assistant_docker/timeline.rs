@@ -46,7 +46,7 @@ fn render(app: &App, ui: &mut Ui, action: &mut Option<feedback::Change>) {
 }
 
 fn draw_turn(ui: &mut Ui, turn: &Turn, app: &App, action: &mut Option<feedback::Change>) {
-    let rows = turn.rows(app);
+    let (rows, full_reply) = turn.rows_with_reply(app);
     let mut current = true;
     for entry in rows.entries() {
         match entry {
@@ -84,7 +84,7 @@ fn draw_turn(ui: &mut Ui, turn: &Turn, app: &App, action: &mut Option<feedback::
                     let key = ui.make_persistent_id(("expanded", *id));
                     message_text(ui, key, message);
                     if *role != Role::User {
-                        feedback::buttons(app, ui, &turn.feedback_id, message, action);
+                        feedback::buttons(app, ui, &turn.feedback_id, &full_reply, action);
                         elapsed(ui, "assistant.timeline_reads", turn.elapsed);
                         if let Some(time) = turn.applied {
                             elapsed(ui, "assistant.timeline_writes", time);

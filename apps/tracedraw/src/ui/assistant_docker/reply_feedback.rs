@@ -34,6 +34,10 @@ pub(super) fn clear_button(app: &App, ui: &mut Ui, action: &mut Option<Change>) 
     }
 }
 
+fn copy_reply(ui: &Ui, text: &str) {
+    ui.ctx().copy_text(text.to_owned());
+}
+
 pub(super) fn buttons(app: &App, ui: &mut Ui, id: &str, text: &str, action: &mut Option<Change>) {
     let vote = app
         .settings
@@ -47,7 +51,7 @@ pub(super) fn buttons(app: &App, ui: &mut Ui, id: &str, text: &str, action: &mut
             .rich_tip(tr("menu.edit.copy"))
             .clicked()
         {
-            ui.ctx().copy_text(text.to_owned());
+            copy_reply(ui, text);
         }
         for (up, icon, key) in [
             (true, "assistant.clarify_font_grow", "assistant.reply_up"),
@@ -71,6 +75,21 @@ pub(super) fn buttons(app: &App, ui: &mut Ui, id: &str, text: &str, action: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_preserves_long_multiline_replies() {
+        let text = " one
+ two  "
+            .repeat(80);
+        let ctx = crate::theme::ui_context();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| copy_reply(ui, &text));
+        out.textures_delta.clear();
+        assert!(out
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(t) if t == &text)));
+    }
 
     #[test]
     fn votes_round_trip_change_undo_and_clear() {
