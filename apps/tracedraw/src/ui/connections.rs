@@ -1172,16 +1172,24 @@ mod render_tests {
             true,
             LocalRate::Picture,
         );
-        for width in [180.0, 240.0, 340.0] {
-            let ctx = crate::theme::ui_context();
-            let shown = draw_texts(&mut app, width, &ctx, usage_meter);
-            assert!(shown.contains(&trf("conn.usage_session", &[("amount", "0.10")])));
-            let saved = trf(
-                "conn.usage_saved",
-                &[("all", "2"), ("ok", "1"), ("failed", "1")],
-            );
-            assert!(shown.contains(&saved));
-            assert!(shown.contains(&tr("conn.usage_note")));
+        for lang in ["en", "zh-CN", "zh-TW"] {
+            crate::i18n::with_thread_language(lang, || {
+                for width in [180.0, 240.0, 340.0] {
+                    let ctx = crate::theme::ui_context();
+                    let shown = draw_texts(&mut app, width, &ctx, |app, ui| {
+                        let bounds = ui.max_rect();
+                        usage_meter(app, ui);
+                        assert!(ui.min_rect().right() <= bounds.right() + 1.0);
+                    });
+                    assert!(shown.contains(&trf("conn.usage_session", &[("amount", "0.10")])));
+                    let saved = trf(
+                        "conn.usage_saved",
+                        &[("all", "2"), ("ok", "1"), ("failed", "1")],
+                    );
+                    assert!(shown.contains(&saved));
+                    assert!(shown.contains(&tr("conn.usage_note")));
+                }
+            });
         }
         assert_eq!(yuan(1), "0.01");
         assert_eq!(yuan(105), "1.05");
