@@ -5,6 +5,7 @@ use super::{
     ImageGenMode, ImagePrefs, ImageProvider, ImageSession, Job, MAX_COUNT,
 };
 use crate::assistant::provider::Secret;
+use crate::ai_model_compare::Side;
 use crate::generation_controls::{GenerationControls, GenerationMode};
 use crate::i18n::tr;
 
@@ -75,6 +76,7 @@ pub(super) struct PictureRequest {
 
 pub(super) struct Order {
     plan: Plan,
+    groups: u8,
     request: Option<PictureRequest>,
     session_key: Option<Secret>,
     instance: u64,
@@ -125,7 +127,7 @@ impl ImageSession {
         let Some(request) = &order.request else {
             return;
         };
-        let batch = order.plan.batch(order.round.saturating_sub(1));
+        let batch = order.plan.batch(order.round.saturating_sub(1)) / order.groups;
         let per_request =
             if picture_requests(request.prefs.provider, request.reference.is_some(), batch) == 1 {
                 batch
@@ -202,21 +204,32 @@ impl App {
             self.ai_image.status = super::ImageStatus::Failed(tr("aigen.invalid_count"));
             return;
         };
+        let groups = if panel { self.ai_image.image_groups() } else { 1 };
         let requests = request.as_ref().map_or(usize::from(plan.count), |r| {
             plan.requests(r.prefs.provider, r.reference.is_some())
-        });
+        }) * usize::from(groups);
+        // Requests are per model. Progress, partial results and the guard
+        // before the next paid round count both groups together.
+        let plan = Plan {
+            count: plan.count * groups,
+            per_round: plan.per_round * groups,
+            ..plan
+        };
         if plan.count == plan.rounds * plan.per_round {
             self.begin_picture_rounds(requests, plan.rounds, plan.per_round);
         } else {
             self.begin_pictures(requests, plan.count);
         }
-        self.ai_image.results.clear();
-        self.ai_candidates.clear();
+        if groups == 1 {
+            self.ai_image.results.clear();
+            self.ai_candidates.clear();
+        }
         let mut order = Order {
             plan,
+            groups,
             session_key: request
                 .as_ref()
-                .filter(|_| plan.rounds > 1)
+                .filter(|_| plan.rounds > 1 || groups > 1)
                 .map(|_| Secret::new(self.ai.key.clone())),
             request,
             instance: self.engine.instance(),
@@ -237,40 +250,63 @@ impl App {
     }
 
     fn send_create_round(&mut self, order: &mut Order, vector: bool) {
-        let batch = order.plan.batch(order.round);
+        let batch = order.plan.batch(order.round) / order.groups;
         order.queued = false;
         order.round += 1;
-        if let Some(r) = &order.request {
+        for side in Side::ALL.into_iter().take(usize::from(order.groups)) {
+            let side = (order.groups > 1).then_some(side);
+            order.submitted += self.send_create_group(order.request.as_ref(), batch, vector, side);
+        }
+    }
+
+    fn send_create_group(
+        &mut self,
+        request: Option<&PictureRequest>,
+        batch: u8,
+        vector: bool,
+        side: Option<Side>,
+    ) -> usize {
+        let job = || side.map_or(Job::Generate { vector }, Job::Compare);
+        if let Some(r) = request {
+            let mut prefs = r.prefs.clone();
+            let size = if let Some(side) = side {
+                let Some(run) = self.ai_image.compare.last.as_ref() else { return 0 };
+                let Ok(approved) = run.session.start(side) else { return 0 };
+                prefs.model = approved.model().to_owned();
+                run.size(side).clone()
+            } else {
+                r.size.clone()
+            };
             let requests = picture_requests(r.prefs.provider, r.reference.is_some(), batch);
             for _ in 0..requests {
                 let http = match &r.reference {
                     Some(png) => build_reference_sized(
-                        &r.prefs,
+                        &prefs,
                         &self.ai.key,
                         &r.prompt,
                         png,
                         r.aspect,
-                        Some(&r.size),
+                        Some(&size),
                         r.seed,
                     ),
                     None => build_generate_sized(
-                        &r.prefs,
+                        &prefs,
                         &self.ai.key,
                         &r.prompt,
                         r.aspect,
                         batch,
-                        Some(&r.size),
+                        Some(&size),
                         r.seed,
                     ),
                 };
-                self.ai_image_send(http, Job::Generate { vector });
+                self.ai_image_send(http, job());
             }
-            order.submitted += requests;
+            requests
         } else {
             for _ in 0..batch {
-                self.ai_image_send(Self::mock_request(), Job::Generate { vector });
+                self.ai_image_send(Self::mock_request(), job());
             }
-            order.submitted += usize::from(batch);
+            usize::from(batch)
         }
     }
 
@@ -282,6 +318,7 @@ impl App {
             || self.engine.instance() != order.instance
             || self.page != order.page
             || self.settings.ai.mock != order.request.is_none()
+            || (order.queued && order.groups > 1 && self.comparison_blocker().is_some())
             || order
                 .request
                 .as_ref()
@@ -351,6 +388,167 @@ mod tests {
         app.ai_image.gen_mode = ImageGenMode::Sequential;
         app.ai_image.per_round = 2;
         app
+    }
+
+    #[test]
+    fn paired_rounds_share_the_prompt_and_keep_separate_picture_budgets() {
+        let mut app = ready(ImageProvider::OpenAi);
+        app.settings.ai.image_model = "gpt-image-1".to_owned();
+        app.ai_image.prompt = "Paper boats\n\nDusk".to_owned();
+        app.ai_image.auto_place = true;
+        app.ai_image.toggle_comparison();
+        app.sync_comparison();
+        let other = app.ai_image.compare.b.model.clone();
+        let original = app.doc().all_layers().map(|l| l.shapes.len()).sum::<usize>();
+        app.generate_from_panel();
+        assert_eq!(app.ai_image.sent.len(), 2);
+        assert_eq!(app.ai_image.progress.as_ref().expect("progress").total(), 6);
+        assert!(!app.continue_comparison(Side::A));
+        assert!(!app.poll_ai_image());
+        let submitted: Vec<Value> = app.ai_image.sent.iter().map(|http| {
+            serde_json::from_str(&http.body).expect("request body")
+        }).collect();
+        assert_eq!(submitted.len(), 4);
+        for (pair, expected) in submitted.chunks_exact(2).zip([2, 1]) {
+            assert_eq!(pair[0]["model"], "gpt-image-1");
+            assert_eq!(pair[1]["model"], other);
+            for request in pair {
+                assert_eq!(request["n"], expected);
+                assert_eq!(request["prompt"], "Paper boats\n\nDusk");
+            }
+        }
+        assert_eq!(app.ai_image.status, ImageStatus::Done(6));
+        assert!(app.ai_image.results.is_empty());
+        assert!(app.ai_candidates.is_empty());
+        let run = app.ai_image.compare.last.as_ref().expect("pair");
+        let before_a = run.session.side(Side::A).clone();
+        assert_eq!(before_a.result_count(), 3);
+        assert_eq!(run.session.side(Side::B).result_count(), 3);
+        app.ai_image.prompt = "Another draft".to_owned();
+        assert!(app.continue_comparison(Side::B));
+        assert_eq!(app.settings.ai.image_model, other);
+        assert_eq!(app.ai_image.prompt, "Paper boats\n\nDusk");
+        assert_eq!(app.ai_image.results.len(), 3);
+        assert!(!app.ai_image.comparing());
+        app.ai_image.toggle_comparison();
+        app.sync_comparison();
+        let run = app.ai_image.compare.last.as_ref().expect("preserved pair");
+        assert_eq!(run.session.chosen(), Some(Side::B));
+        assert_eq!(run.session.side(Side::A), &before_a);
+        assert_eq!(app.ai_image.compare.a.model, "gpt-image-1");
+        assert!(app.continue_comparison(Side::A));
+        assert_eq!(app.settings.ai.image_model, "gpt-image-1");
+        assert_eq!(app.ai_image.sent.len(), 4);
+        assert_eq!(app.doc().all_layers().map(|l| l.shapes.len()).sum::<usize>(), original);
+        assert!(app.ai_image.auto_place);
+    }
+
+    #[test]
+    fn paired_orders_reject_invalid_models_and_stale_credentials_before_sending() {
+        let mut app = ready(ImageProvider::OpenAi);
+        app.settings.ai.image_model = "gpt-image-1".to_owned();
+        app.ai_image.toggle_comparison();
+        app.sync_comparison();
+        let b = app.ai_image.compare.b.model.clone();
+        for invalid in ["gpt-image-1", "missing", "bad\nname"] {
+            app.ai_image.compare.b.model = invalid.to_owned();
+            app.generate_from_panel();
+            assert!(app.ai_image.sent.is_empty() && !app.ai_image.busy());
+        }
+        app.ai_image.compare.b.model = b;
+        app.ai_image.compare.b.resolution = super::super::ImageResolution::K4;
+        app.generate_from_panel();
+        assert!(app.ai_image.sent.is_empty());
+        app.ai_image.compare.b.resolution = super::super::ImageResolution::K1;
+        app.ai.key.clear();
+        app.generate_from_panel();
+        assert!(app.ai_image.sent.is_empty());
+        app.ai.key = "fake".to_owned();
+        app.generate_from_panel();
+        assert_eq!(app.ai_image.sent.len(), 2);
+        app.ai.key.clear();
+        assert!(!app.poll_ai_image());
+        assert!(!app.continue_comparison(Side::A));
+        assert_eq!(app.ai_image.sent.len(), 2);
+        assert!(app.ai_image.outcome.expect("cancelled order").cancelled);
+    }
+
+    #[test]
+    fn a_failed_partner_stops_later_rounds_and_keeps_the_successful_side() {
+        let mut app = ready(ImageProvider::OpenAi);
+        app.settings.ai.image_model = "gpt-image-1".to_owned();
+        app.ai_image.fake = Some(|http| {
+            if http.body.contains("gpt-image-1-mini") {
+                Ok(HttpResponse { status: 400, body: "{}".to_owned(), retry_after: None })
+            } else {
+                reply(http)
+            }
+        });
+        app.ai_image.toggle_comparison();
+        app.sync_comparison();
+        app.generate_from_panel();
+        assert!(!app.poll_ai_image());
+        assert_eq!(app.ai_image.sent.len(), 2);
+        assert_eq!(app.ai_image.outcome.expect("partial").done, 2);
+        assert!(!app.continue_comparison(Side::B));
+        assert!(app.continue_comparison(Side::A));
+        assert_eq!(app.ai_image.results.len(), 2);
+    }
+
+    #[test]
+    fn comparison_labels_use_the_actual_sizes_and_stop_at_a_changed_model_list() {
+        let mut app = ready(ImageProvider::OpenAi);
+        app.settings.ai.image_model = "gpt-image-1".to_owned();
+        app.ai_image.models_scope = app.ai_image_prefs().map(|p| (p.provider, p.endpoint()));
+        app.ai_image.models = vec!["gpt-image-1".into(), "gpt-image-2".into()];
+        app.ai_image.count = 1;
+        app.ai_image.aspect = Aspect::Square;
+        app.ai_image.toggle_comparison();
+        app.sync_comparison();
+        app.ai_image.compare.b.resolution = super::super::ImageResolution::K2;
+        app.generate_from_panel();
+        let run = app.ai_image.compare.last.as_ref().expect("paired results");
+        assert!(run.different_sizes);
+        for (side, http) in Side::ALL.into_iter().zip(&app.ai_image.sent) {
+            let body: Value = serde_json::from_str(&http.body).expect("body");
+            assert_eq!(run.session.side(side).param("aigen.resolution"), body["size"].as_str());
+        }
+        app.ai_image.models.pop();
+        assert!(!app.continue_comparison(Side::B));
+        app.generate_from_panel();
+        assert_eq!(app.ai_image.sent.len(), 2);
+        assert!(app.continue_comparison(Side::A));
+    }
+
+    #[test]
+    fn downloaded_comparison_pictures_keep_their_side_when_b_arrives_first() {
+        use crate::ai_image::{LinkJob, PendingLink};
+        let mut app = ready(ImageProvider::OpenAi);
+        app.ai_image.auto_place = true;
+        app.ai_image.toggle_comparison();
+        app.sync_comparison();
+        app.prepare_comparison().expect("approved pair");
+        app.ai_image_begin(2);
+        let (a_tx, a_rx) = std::sync::mpsc::channel();
+        let (b_tx, b_rx) = std::sync::mpsc::channel();
+        for (side, rx) in [(Side::A, a_rx), (Side::B, b_rx)] {
+            let params = crate::ai_candidates::current_params(&app);
+            app.ai_image.pending_links.push(PendingLink {
+                params,
+                job: LinkJob::Compare(side),
+                rx,
+            });
+        }
+        b_tx.send(Ok(vec![png()])).expect("first reply");
+        assert!(app.ai_image_poll_links());
+        let run = app.ai_image.compare.last.as_ref().expect("results");
+        assert_eq!(run.session.side(Side::A).result_count(), 0);
+        assert_eq!(run.session.side(Side::B).result_count(), 1);
+        a_tx.send(Ok(vec![png()])).expect("last reply");
+        assert!(!app.ai_image_poll_links());
+        assert_eq!(app.ai_image.status, ImageStatus::Done(2));
+        assert!(app.ai_image.results.is_empty() && app.ai_candidates.is_empty());
+        assert!(app.ai_image.sent.is_empty());
     }
 
     #[test]
