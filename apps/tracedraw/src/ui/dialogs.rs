@@ -5958,7 +5958,15 @@ fn export_preview_box(app: &App, ui: &mut Ui, st: &ExportState, size: egui::Vec2
     let id = egui::Id::new("export_preview");
     let contrast_id = id.with("high_contrast");
     let mut high_contrast = ui.data(|d| d.get_temp::<bool>(contrast_id)).unwrap_or_default();
-    if ui.checkbox(&mut high_contrast, tr("options.theme_high_contrast")).changed() {
+    if ui
+        .checkbox(&mut high_contrast, tr("options.theme_high_contrast"))
+        .rich_tip(format!(
+            "{} · {}",
+            tr("dialog.preview"),
+            tr("options.theme_high_contrast")
+        ))
+        .changed()
+    {
         ui.data_mut(|d| d.insert_temp(contrast_id, high_contrast));
     }
     let key = export_preview_key(app, st);
