@@ -324,6 +324,8 @@ pub struct CostSettings {
     /// The material is sold by the running metre of a roll (else by the
     /// square metre).
     pub by_roll: bool,
+    /// Counted stock overrides the legacy area or roll switch.
+    pub counted: Option<Counted>,
     /// Price per square metre, or per running metre of roll.
     pub material_price: f64,
     /// Width of the roll (mm).
@@ -340,12 +342,24 @@ pub struct CostSettings {
     pub reserve: f64,
     pub copies: u32,
     pub currency: String,
+    pub customer_quote: bool,
+    pub order_fee: f64,
+    pub markup_percent: f64,
+    pub minimum_charge: f64,
+    pub quote_tiers: [(u32, f64); 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Counted {
+    Sheet,
+    Piece,
 }
 
 impl Default for CostSettings {
     fn default() -> Self {
         CostSettings {
             by_roll: true,
+            counted: None,
             material_price: 6.0,
             roll_width: 630.0,
             cut_price: 0.5,
@@ -355,8 +369,23 @@ impl Default for CostSettings {
             reserve: 5.0,
             copies: 1,
             currency: String::new(),
+            customer_quote: false,
+            order_fee: 0.0,
+            markup_percent: 0.0,
+            minimum_charge: 0.0,
+            quote_tiers: [(0, 0.0); 2],
         }
     }
+}
+
+/// A customer estimate's figures for the order desk, in the currency's
+/// units: what the customer pays and what the shop spends to make it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Deal {
+    pub total: f64,
+    /// The engine's cost plus the order fee.
+    pub base: f64,
+    pub currency: String,
 }
 
 /// A result to read: lines for the window, the first one for the status
@@ -364,6 +393,11 @@ impl Default for CostSettings {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Report {
     pub lines: Vec<String>,
+    /// Only the customer-facing estimate may supply clipboard text.
+    pub customer_text: Option<String>,
+    pub internal: Option<String>,
+    /// Set by a customer estimate only.
+    pub deal: Option<Deal>,
 }
 
 /// An area in the document's units, squared.
@@ -958,6 +992,9 @@ impl App {
         let m = measure::measure(&outlines);
         let u = self.units;
         Report {
+            customer_text: None,
+            internal: None,
+            deal: None,
             lines: vec![
                 trf("tracecut.measure_length", &[("v", &fmt_len(u, m.length))]),
                 trf("tracecut.measure_area", &[("v", &fmt_area(u, m.area))]),
@@ -1001,6 +1038,9 @@ impl App {
         let est = time::estimate(job.measurement.length, &job.travel, &s.profile());
         let u = self.units;
         let report = Report {
+            customer_text: None,
+            internal: None,
+            deal: None,
             lines: vec![
                 trf("tracecut.time_total", &[("t", &fmt_time(est.total_s))]),
                 trf(
@@ -1037,10 +1077,11 @@ impl App {
         };
         let material = Material {
             name: tr("tracecut.cost_material"),
-            unit: if s.by_roll {
-                MaterialUnit::Roll
-            } else {
-                MaterialUnit::Area
+            unit: match s.counted {
+                Some(Counted::Sheet) => MaterialUnit::Sheet,
+                Some(Counted::Piece) => MaterialUnit::Piece,
+                None if s.by_roll => MaterialUnit::Roll,
+                None => MaterialUnit::Area,
             },
             price: s.material_price,
             roll_width: s.roll_width,
@@ -1067,6 +1108,44 @@ impl App {
             ..Default::default()
         };
         let r = cost::cost(&q, Some(&material), &services, &spec);
+        if s.customer_quote {
+            if outlines.is_empty() || !r.total.is_finite() {
+                return Report { lines: vec![tr("tracecut.quote_empty")], customer_text: None, internal: None, deal: None, };
+            }
+            // The cost engine already accounts for copies. Charge the setup fee once.
+            let copies = s.copies.clamp(1, cost::MAX_COPIES);
+            let Some(quote) = crate::fc_pricing::quote(
+                r.total, s.order_fee, s.markup_percent, s.minimum_charge, copies, s.quote_tiers,
+            ) else {
+                return Report { lines: vec![tr("fc_price.invalid")], customer_text: None, internal: None, deal: None, };
+            };
+            let currency = s.currency.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut lines = vec![
+                trf("tracecut.quote_total", &[("v", &fmt_money(quote.total, &currency))]),
+                trf("tracecut.quote_count", &[("n", &copies.to_string())]),
+                trf("tracecut.quote_unit", &[("v", &fmt_money(quote.average, &currency))]),
+            ];
+            // Freeze the public text before adding any internal figures.
+            let text = format!("{}
+{}", tr("tracecut.quote_mode"), lines.join("
+"));
+            if quote.discount > 0.0 {
+                lines.push(format!("{} {:.2}%", tr("fc_price.applied"), quote.discount));
+            }
+            let margin = quote.margin.map(|m| format!("{m:.2}%")).unwrap_or_else(|| "–".into());
+            let internal = format!("{} {} · {} {}", tr("fc_price.profit"),
+                fmt_money(quote.profit, &currency), tr("fc_price.margin"), margin);
+            return Report {
+                lines,
+                customer_text: Some(text),
+                internal: Some(internal),
+                deal: Some(Deal {
+                    total: quote.total,
+                    base: r.total + s.order_fee,
+                    currency,
+                }),
+            };
+        }
         let unit = |u: cost::QtyUnit| match u {
             cost::QtyUnit::SquareMetre => "m²",
             cost::QtyUnit::Metre => "m",
@@ -1087,7 +1166,7 @@ impl App {
                 fmt_money(l.amount, &s.currency)
             ));
         }
-        Report { lines }
+        Report { lines, customer_text: None, internal: None, deal: None, }
     }
 }
 

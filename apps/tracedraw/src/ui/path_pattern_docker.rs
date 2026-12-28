@@ -190,7 +190,7 @@ pub fn path_pattern(app: &mut App, ui: &mut Ui) {
         ui.label(
             egui::RichText::new(tr("path_pattern.too_tight"))
                 .small()
-                .color(egui::Color32::from_rgb(0xC0, 0x60, 0x00)),
+                .color(crate::theme::Tokens::warning()),
         );
     }
     section(ui, Some(&tr("path_pattern.pattern")));

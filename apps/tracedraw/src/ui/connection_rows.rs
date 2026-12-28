@@ -1,7 +1,8 @@
 //! E71. Display only localised outcomes and bounded diagnostics, never raw replies.
 use super::{
     accent_ink, capability_declared, capability_reason, card, error_ink, notice, ok_ink,
-    paint_chevron, pill, tile, tr, trf, App, CheckCapability as Cap, Id, Outcome, Tokens, Ui,
+    paint_chevron, tile, tr, trf, App, BannerVariant, CheckCapability as Cap, Id, Outcome,
+    PillStatus, StatusPill, Tokens, Ui,
 };
 use crate::assistant::capability_check::Failure;
 use crate::connection_result::{
@@ -128,7 +129,7 @@ fn render_row(
                     .color(Tokens::text()),
             );
             if let Some(ms) = row.elapsed_ms() {
-                let elapsed = trf("conn.cap_elapsed", &[("ms", &ms.to_string())]);
+                let elapsed = crate::ui::time_text::duration_secs_text(ms as f64 / 1000.);
                 ui.label(RichText::new(elapsed).size(11.0).color(Tokens::text_dim()));
             }
         });
@@ -152,15 +153,15 @@ fn render_row(
             notice(
                 ui,
                 &tr("conn.cap_unsupported_not_declared"),
-                Tokens::text_dim(),
+                BannerVariant::Note,
             );
         }
         if let Some(reason) = row.reason() {
-            notice(ui, reason, error_ink());
+            notice(ui, reason, BannerVariant::Error);
         }
         if open {
             if let Some(detail) = row.detail() {
-                notice(ui, detail, accent_ink());
+                notice(ui, detail, BannerVariant::Info);
             }
         }
     });
@@ -185,19 +186,20 @@ pub(super) fn show(app: &App, ui: &mut Ui) -> Option<Cap> {
                     .color(accent_ink()),
             );
             let passed = view.counts().success();
-            let ink = if passed == Cap::ALL.len() {
-                ok_ink()
+            let (status, ink) = if passed == Cap::ALL.len() {
+                (PillStatus::Ok, ok_ink())
             } else {
-                Tokens::text_dim()
+                (PillStatus::Off, Tokens::text_dim())
             };
-            pill(ui, &format!("{passed}/{}", Cap::ALL.len()), ink);
+            let text = format!("{passed}/{}", Cap::ALL.len());
+            StatusPill::show(ui, status, &text, ink, false);
         });
         for key in ["conn.cap_hint", "conn.cap_note"] {
             ui.label(RichText::new(tr(key)).color(Tokens::text_dim()).size(11.0));
         }
         filter(ui, &mut view);
         if view.is_empty(view.filter()) {
-            notice(ui, &tr("conn.cap_no_match"), Tokens::text_dim());
+            notice(ui, &tr("conn.cap_no_match"), BannerVariant::Note);
         }
         let can_start = app.ai_features_on() && !panel.busy();
         let mut toggle = None;

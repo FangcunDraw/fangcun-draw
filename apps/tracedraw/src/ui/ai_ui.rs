@@ -10,9 +10,7 @@ use crate::theme::Tokens;
 use crate::ui::dialogs::{Dialog, OptionsPage};
 use crate::ui::options::{grid, row_label};
 use crate::ui::tips::RichTip;
-use egui::{Color32, RichText, Ui};
-const OK: Color32 = Color32::from_rgb(0x2E, 0x7D, 0x32);
-const ERROR: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
+use egui::{RichText, Ui};
 
 /// Which AI service a part of the interface needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,15 +49,8 @@ pub fn banner(app: &mut App, ui: &mut Ui, need: Need) -> bool {
     let Some(text) = banner_text(app, need) else {
         return false;
     };
-    let dark = crate::theme::theme().is_dark();
-    let (fill, line) = if dark {
-        (
-            Color32::from_rgb(0x1C, 0x33, 0x4A),
-            Color32::from_rgb(0x3D, 0x7A, 0xB8),
-        )
-    } else {
-        (Color32::from_rgb(0xE8, 0xF2, 0xFC), Tokens::ACCENT)
-    };
+    let line = Tokens::info();
+    let fill = Tokens::panel().lerp_to_gamma(line, 0.08);
     egui::Frame::new()
         .fill(fill)
         .stroke(egui::Stroke::new(1.0, line))
@@ -98,7 +89,7 @@ fn dim(ui: &mut Ui, key: &str) {
 
 fn state_line(ui: &mut Ui, ready: bool) {
     if ready {
-        ui.label(RichText::new(tr("aiui.ready")).color(OK));
+        ui.label(RichText::new(tr("aiui.ready")).color(Tokens::success()));
     } else {
         ui.label(RichText::new(tr("aiui.not_ready")).color(Tokens::text_dim()));
     }
@@ -199,18 +190,18 @@ pub fn service_page(app: &mut App, ui: &mut Ui) {
             crate::ai::AiStatus::Listed(n) => {
                 ui.label(
                     RichText::new(crate::i18n::trf("aiui.test_ok", &[("n", &n.to_string())]))
-                        .color(OK),
+                        .color(Tokens::success()),
                 );
             }
             crate::ai::AiStatus::Failed(e) => {
-                ui.label(RichText::new(e.as_str()).color(ERROR));
+                ui.label(RichText::new(e.as_str()).color(Tokens::error()));
             }
             _ => {}
         }
     });
     if app.settings.ai.can_make_pictures() {
         if let crate::ai_image::ImageStatus::Failed(e) = &app.ai_image.status {
-            ui.label(RichText::new(e.as_str()).color(ERROR));
+            ui.label(RichText::new(e.as_str()).color(Tokens::error()));
         }
     }
     service_state(app, ui);
@@ -299,7 +290,7 @@ fn vectorize_section(app: &mut App, ui: &mut Ui) {
         .rich_tip(crate::ui::tips::pair("aivec.replace", "aivec.replace_tip"));
     match &app.ai_vectorize.status {
         crate::ai_vectorize::VectorizeStatus::Failed(e) => {
-            ui.label(RichText::new(e.as_str()).color(ERROR));
+            ui.label(RichText::new(e.as_str()).color(Tokens::error()));
         }
         crate::ai_vectorize::VectorizeStatus::Waiting => {
             ui.spinner();
