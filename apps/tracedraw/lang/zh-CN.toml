@@ -4132,6 +4132,7 @@ options.refresh_dictionaries = "重新读取" # mt
 options.rendering_resolution = "渲染分辨率:"
 options.reset_panel_widths = "重置面板宽度"
 ui.reset_layout = "重置窗口布局"
+ui.reset_layout_tip = "将面板位置和宽度恢复为默认值，并恢复当前工作区的默认工具栏。"
 ui.reset_layout_done = "窗口布局已恢复默认"
 options.reset_panel_widths_tip = "恢复工具箱及所有停靠面板的默认宽度。"
 options.panel_width_drag = "拖动调整宽度，双击恢复默认。"
