@@ -4578,7 +4578,9 @@ fn reset_panel_widths(app: &mut App, ui: &mut Ui) -> egui::Response {
 /// windows, the image mode's panels) from the appearance page; the
 /// status line reports it.
 fn reset_window_layout(app: &mut App, ui: &mut Ui) -> egui::Response {
-    let reset = ui.ibutton("ui.reset_layout");
+    let reset = ui
+        .ibutton("ui.reset_layout")
+        .rich_tip(tr("ui.reset_layout_tip"));
     if reset.clicked() {
         app.reset_window_layout();
         ui.ctx().request_repaint();

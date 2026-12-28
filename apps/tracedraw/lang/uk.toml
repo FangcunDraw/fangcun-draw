@@ -3694,6 +3694,7 @@ options.refresh_dictionaries = "Прочитати знову" # mt
 options.rendering_resolution = "Rendering resolution:" # review
 options.reset_panel_widths = "Reset panel widths"
 ui.reset_layout = "Reset window layout"
+ui.reset_layout_tip = "Відновлює типове розташування й ширину панелей та панелі інструментів цього робочого простору."
 ui.reset_layout_done = "The window layout is back to how it starts"
 options.reset_panel_widths_tip = "Restore the toolbox and all docked panels to their default widths."
 options.panel_width_drag = "Drag to resize. Double-click to reset this width."
