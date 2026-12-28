@@ -64,11 +64,12 @@ mod tests {
         let restored: crate::settings::Settings = serde_json::from_str(&json).expect("settings");
         assert_eq!(&restored.recent_panel_colors, colors);
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut frame = ctx.run_ui(Default::default(), |ui| {
             ui.set_width(120.0);
             show(&mut app, ui);
             assert!(ui.min_rect().width() <= 120.5);
             assert!(ui.min_rect().height() > 40.0);
         });
+        frame.textures_delta.clear();
     }
 }
