@@ -1719,9 +1719,9 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
             );
         }
     }
+    progress::queue(app, ui);
     if app.ai_image.busy() {
         progress::show(app, ui);
-        progress::queue(app, ui);
         // The service was busy: the request is about to go again.
         if let Some(note) = app.ai_image.retry_note() {
             notice_frame(Tokens::text_dim()).show(ui, |ui| {

@@ -10,7 +10,9 @@ const SEGMENT_HEIGHT: f32 = 6.0;
 #[path = "ai_generation_queue.rs"]
 mod generation_queue;
 
-pub(super) fn queue(app: &mut App, ui: &mut Ui) { generation_queue::show(app, ui); }
+pub(super) fn queue(app: &mut App, ui: &mut Ui) {
+    generation_queue::show(app, ui);
+}
 
 pub(super) fn show(app: &mut App, ui: &mut Ui) {
     if !app.ai_image.busy() {

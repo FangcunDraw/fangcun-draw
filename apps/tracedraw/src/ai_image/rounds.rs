@@ -115,6 +115,15 @@ impl ImageSession {
         ))
     }
 
+    // Keep the in-flight batch intact. finish_round will no longer enqueue another.
+    pub(crate) fn stop_after_current_round(&mut self) {
+        if let Some(order) = &mut self.order {
+            if !order.queued {
+                order.plan.rounds = order.round;
+            }
+        }
+    }
+
     pub(super) fn round_queued(&self) -> bool {
         self.order.as_ref().is_some_and(|o| o.queued)
     }
@@ -388,6 +397,26 @@ mod tests {
         app.ai_image.gen_mode = ImageGenMode::Sequential;
         app.ai_image.per_round = 2;
         app
+    }
+
+    #[test]
+    fn stopping_future_rounds_keeps_the_current_request() {
+        let mut app = ready(ImageProvider::OpenAi);
+        app.ai_image.fake = Some(|_| {
+            Ok(HttpResponse {
+                status: 503,
+                body: String::new(),
+                retry_after: None,
+            })
+        });
+        app.ai_image.fake_wait = std::time::Duration::from_secs(600);
+        app.generate_from_panel();
+        assert!(app.poll_ai_image());
+        assert_eq!(app.ai_image.current_round(), Some((1, 2, false)));
+        app.ai_image.stop_after_current_round();
+        assert_eq!(app.ai_image.current_round(), Some((1, 1, false)));
+        assert!(app.ai_image.retry_note().is_some());
+        assert_eq!(app.ai_image.sent.len(), 1);
     }
 
     #[test]
