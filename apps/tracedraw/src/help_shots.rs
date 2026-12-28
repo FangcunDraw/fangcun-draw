@@ -416,6 +416,7 @@ fn shots() -> Vec<(String, Shot, bool)> {
             Dialog::PdfPassword(crate::ui::pdf_password::PdfPasswordState {
                 path: "brochure.pdf".into(),
                 import: false,
+                open_read: None,
                 password: String::new(),
                 wrong: false,
                 focused_once: true,
