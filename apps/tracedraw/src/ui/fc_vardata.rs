@@ -88,7 +88,7 @@ fn preview(app: &App, table: &Table, index: usize) -> Preview {
     if let Some(row) = table.rows.get(index) {
         for (i, h) in table.headers.iter().enumerate() {
             let value = row.get(i).map(String::as_str).unwrap_or_default();
-            out.mapping.push(format!("{{{h}}} → {value}"));
+            out.mapping.push(format!("{{{h}}} -> {value}"));
         }
         for page in &app.doc().pages {
             for layer in &page.layers {
@@ -107,7 +107,7 @@ struct Records {
 }
 
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
-    ui.collapsing(tr("f.vardata.title"), |ui| {
+    let response = ui.collapsing(tr("f.vardata.title"), |ui| {
         let key = ui.id().with(app.engine.instance());
         ui.small(tr("f.vardata.hint"));
         if ui
@@ -145,13 +145,19 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         let n = state.table.rows.len();
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(state.index > 0, egui::Button::new(tr("f.vardata.prev")))
+                .add_enabled(
+                    state.index > 0,
+                    Ib::with_text("aigen.gallery_previous", tr("f.vardata.prev")),
+                )
                 .clicked()
             {
                 state.index = state.index.saturating_sub(1);
             }
             if ui
-                .add_enabled(state.index + 1 < n, egui::Button::new(tr("f.vardata.next")))
+                .add_enabled(
+                    state.index + 1 < n,
+                    Ib::with_text("aigen.gallery_next", tr("f.vardata.next")),
+                )
                 .clicked()
             {
                 state.index += 1;
@@ -198,6 +204,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.data_mut(|d| d.insert_temp(key, state));
     });
+    response
+        .header_response
+        .rich_tip(crate::ui::tips::pair("f.vardata.title", "f.vardata.hint"));
 }
 
 #[cfg(test)]

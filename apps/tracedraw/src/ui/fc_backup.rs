@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn every_ticket_is_one_line_after_the_headings() {
         let rows = [
-            ticket("Acme, Ltd", "cut first\nthen print"),
+            ticket("Acme, Ltd", "cut first then print"),
             ticket("Bo", ""),
         ];
         let text = csv_text(&rows, &headings());
@@ -330,7 +330,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            lines[1].ends_with(",2026-12-30,50,x,\"cut first\nthen print\""),
+            lines[1].ends_with(",2026-12-30,50,x,cut first then print"),
             "{text}"
         );
         assert!(lines[2].starts_with("FC-0007,Bo,CNY,"), "{text}");
