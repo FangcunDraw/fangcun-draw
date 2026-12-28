@@ -1819,10 +1819,18 @@ pub fn guidelines_docker(app: &mut App, ui: &mut Ui) {
     // guideline selected), and every unlocked guideline of the page at
     // once (the locked ones stay).
     ui.horizontal_wrapped(|ui| {
-        if ui.ibutton("guides.add_h").clicked() {
+        if ui
+            .ibutton("guides.add_h")
+            .rich_tip(tr("guides.add_h"))
+            .clicked()
+        {
             app.add_quick_guide(true);
         }
-        if ui.ibutton("guides.add_v").clicked() {
+        if ui
+            .ibutton("guides.add_v")
+            .rich_tip(tr("guides.add_v"))
+            .clicked()
+        {
             app.add_quick_guide(false);
         }
         let unlocked = app.page_guides().iter().any(|g| !g.locked);
