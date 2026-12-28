@@ -245,7 +245,7 @@ pub(super) fn show(
         // Its last material is gone.
         lib.category.clear();
     }
-    crate::ui::keynav::ComboBox::from_id_salt("fc_materials_category")
+    crate::ui::keynav::ComboBox::from_id_salt("fc_materials_category").named("fc_mat.category")
         .selected_text(if lib.category.is_empty() {
             tr("fc_mat.all")
         } else {
@@ -260,7 +260,7 @@ pub(super) fn show(
     let filter = lib.category.clone();
 
     if !lib.items.is_empty() {
-        crate::ui::keynav::ComboBox::from_id_salt("fc_materials")
+        crate::ui::keynav::ComboBox::from_id_salt("fc_materials").named("fc_mat.name")
             .selected_text(
                 lib.items
                     .iter()

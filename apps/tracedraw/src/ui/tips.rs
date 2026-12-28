@@ -240,3 +240,10 @@ mod tests {
         assert_eq!(parts("No such button here").1, None);
     }
 }
+
+/// Give a glyph the same spoken action as its visible tooltip.
+pub fn named_small(ui: &mut egui::Ui, glyph: &str, name: String) -> egui::Response {
+    let response = ui.small_button(glyph);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), &name));
+    response.rich_tip(name)
+}

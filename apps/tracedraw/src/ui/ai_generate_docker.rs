@@ -37,9 +37,7 @@ fn heading(ui: &mut Ui, key: &str, reset: bool) -> bool {
         ui.label(RichText::new(tr(key)).strong());
         if reset {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                pressed = ui
-                    .small_button("\u{21BA}")
-                    .rich_tip(tr("aigen.reset"))
+                pressed = crate::ui::tips::named_small(ui, "\u{21BA}", tr("aigen.reset"))
                     .clicked();
             });
         }
@@ -409,8 +407,8 @@ fn model_row(app: &mut App, ui: &mut Ui, svg: bool) {
         let list = app.ai_image_model_choices();
         // From the right: the ? button, then the list in the room left.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.small_button("?").rich_tip(model_note(&current));
-            crate::ui::keynav::ComboBox::from_id_salt("aigen_model")
+            crate::ui::tips::named_small(ui, "?", model_note(&current));
+            crate::ui::keynav::ComboBox::from_id_salt("aigen_model").named("ai.model")
                 .width(ui.available_width())
                 .truncate()
                 .selected_text(current.clone())
@@ -467,7 +465,7 @@ fn aspect_row(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.label(tr("aigen.aspect"));
         let current = app.ai_image.aspect;
-        crate::ui::keynav::ComboBox::from_id_salt("aigen_aspect")
+        crate::ui::keynav::ComboBox::from_id_salt("aigen_aspect").named("aigen.aspect")
             .width((ui.available_width() - 8.0).max(60.0))
             .truncate()
             .selected_text(tr(current.key()))
@@ -539,9 +537,7 @@ fn reference_materials(app: &mut App, ui: &mut Ui) {
                     let scale = 46.0 / sz.x.max(sz.y).max(1.0);
                     ui.vertical(|ui| {
                         ui.add(egui::Image::new((tex.id(), sz * scale)));
-                        if ui
-                            .small_button("\u{00D7}")
-                            .on_hover_text(tr("aigen.remove_reference"))
+                        if crate::ui::tips::named_small(ui, "\u{00D7}", tr("aigen.remove_reference"))
                             .clicked()
                         {
                             remove = Some(i);
@@ -593,7 +589,7 @@ fn provider_row(app: &mut App, ui: &mut Ui) {
         .unwrap_or(ImageProvider::Gemini);
     let width = (ui.available_width() - 2.0).max(40.0);
     ui.add_enabled_ui(!app.ai_image.busy(), |ui| {
-        crate::ui::keynav::ComboBox::from_id_salt("aigen_provider")
+        crate::ui::keynav::ComboBox::from_id_salt("aigen_provider").named("aigen.provider")
             .width(width)
             .truncate()
             .selected_text(tr(current.key()))
@@ -630,7 +626,7 @@ fn size_row(app: &mut App, ui: &mut Ui) {
     ui.add(egui::Label::new(RichText::new(tr("aigen.size")).strong()).wrap());
     let current = app.ai_image.aspect;
     let width = (ui.available_width() - 2.0).max(40.0);
-    crate::ui::keynav::ComboBox::from_id_salt("aigen_aspect")
+    crate::ui::keynav::ComboBox::from_id_salt("aigen_aspect").named("aigen.aspect")
         .width(width)
         .truncate()
         .selected_text(tr(current.key()))
@@ -648,7 +644,7 @@ fn size_row(app: &mut App, ui: &mut Ui) {
         });
     let resolution = app.ai_image.resolution;
     let prefs = app.ai_image_prefs();
-    crate::ui::keynav::ComboBox::from_id_salt("aigen_resolution")
+    crate::ui::keynav::ComboBox::from_id_salt("aigen_resolution").named("dialog.resolution")
         .width(width)
         .truncate()
         .selected_text(tr(resolution.key()))
@@ -806,8 +802,8 @@ fn body(app: &mut App, ui: &mut Ui, mode: Mode, svg: bool) {
     }
     if !svg {
         ui.horizontal_wrapped(|ui| {
-            ui.label(tr("aigen.images"));
-            ui.add(crate::ui::field::NumField::new(&mut app.ai_image.count).range(1..=MAX_COUNT));
+            let count_label = ui.label(tr("aigen.images"));
+            ui.add(crate::ui::field::NumField::new(&mut app.ai_image.count).range(1..=MAX_COUNT)).labelled_by(count_label.id);
             ui.checkbox(&mut app.ai_image.auto_place, tr("aigen.auto_place"))
                 .rich_tip(tr("aigen.auto_place_tip"));
         });
@@ -815,9 +811,7 @@ fn body(app: &mut App, ui: &mut Ui, mode: Mode, svg: bool) {
     // Style and palette fold away to make room for the results.
     let folded = app.ai_image.folded;
     ui.vertical_centered(|ui| {
-        if ui
-            .small_button(if folded { "\u{23F7}" } else { "\u{23F6}" })
-            .rich_tip(tr(if folded { "aigen.unfold" } else { "aigen.fold" }))
+        if crate::ui::tips::named_small(ui, if folded { "\u{23F7}" } else { "\u{23F6}" }, tr(if folded { "aigen.unfold" } else { "aigen.fold" }))
             .clicked()
         {
             app.ai_image.folded = !folded;
@@ -931,16 +925,12 @@ fn source(app: &mut App, ui: &mut Ui, mode: Mode) {
     ui.vertical_centered(|ui| {
         ui.horizontal(|ui| {
             ui.add_space((ui.available_width() - 64.0).max(0.0) / 2.0);
-            if ui
-                .small_button("\u{2B1C}")
-                .rich_tip(tr("aigen.use_selection"))
+            if crate::ui::tips::named_small(ui, "\u{2B1C}", tr("aigen.use_selection"))
                 .clicked()
             {
                 app.ai_source_from_selection();
             }
-            if ui
-                .small_button("\u{1F4C2}")
-                .rich_tip(tr("aigen.import_source"))
+            if crate::ui::tips::named_small(ui, "\u{1F4C2}", tr("aigen.import_source"))
                 .clicked()
             {
                 app.ai_source_from_file();

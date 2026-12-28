@@ -1172,11 +1172,12 @@ fn variable_preview(app: &mut App, ui: &mut Ui) -> bool {
     }
     if app.assistant_panel.input.contains("{n}") {
         ui.horizontal_wrapped(|ui| {
-            ui.label(tr("assistant.variable_count"));
+            let caption = ui.label(tr("assistant.variable_count"));
             let mut count = app.assistant_panel.variable_count.unwrap_or(DEFAULT_N);
             let edit = egui::DragValue::new(&mut count).range(1..=usize::MAX);
             if ui
                 .add_sized([76.0, 28.0], edit)
+                .labelled_by(caption.id)
                 .rich_tip(tr("assistant.variable_help"))
                 .changed()
             {

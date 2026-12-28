@@ -71,10 +71,10 @@ pub fn ai_bar(app: &mut App, ui: &mut Ui) {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(4.0);
-            if ui.small_button("x").rich_tip(tr("ai.hide_bar")).clicked() {
+            if crate::ui::tips::named_small(ui, "x", tr("ai.hide_bar")).clicked() {
                 app.settings.ai.show_bar = false;
             }
-            if ui.small_button("...").rich_tip(tr("ai.settings")).clicked() {
+            if crate::ui::tips::named_small(ui, "...", tr("ai.settings")).clicked() {
                 app.open_ai_drawing();
             }
             if let Some((text, colour)) = state(app) {
@@ -95,7 +95,7 @@ fn model_list(app: &mut App, ui: &mut Ui) {
     let choices = app.ai_model_choices();
     let hidden = app.ai_models_hidden();
     let mut fetch = false;
-    crate::ui::keynav::ComboBox::from_id_salt("ai_bar_model")
+    crate::ui::keynav::ComboBox::from_id_salt("ai_bar_model").named("ai.model")
         .selected_text(RichText::new(current.clone()).size(12.0))
         .width(MODEL_W)
         .show_ui(ui, |ui| {
