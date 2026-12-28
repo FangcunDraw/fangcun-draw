@@ -8,7 +8,7 @@ use crate::ui::btn_icons::Ib;
 use egui::Ui;
 
 // A visible prefix survives the v1 preset JSON round trip.
-const ICONS: [&str; 4] = ["★", "◆", "●", "→"];
+const ICONS: [&str; 4] = ["[*]", "<>", "(o)", "->"];
 
 #[derive(Clone, Default)]
 struct Draft {
@@ -210,7 +210,7 @@ mod tests {
             save(&mut list, &example()),
             Ok(PresetNotice::Saved { replaced: false })
         );
-        assert_eq!(list[0].name, "★ Move");
+        assert_eq!(list[0].name, "[*] Move");
         assert_eq!(list[0].category, "Layout");
         assert_eq!(list[0].instruction, "Move {selection} by {mm} mm");
         let mut edit = Draft::load(&list[0]);
@@ -222,7 +222,7 @@ mod tests {
             Ok(PresetNotice::Saved { replaced: true })
         );
         assert_eq!(list.len(), 1);
-        assert_eq!(list[0].name, "★ Repeat");
+        assert_eq!(list[0].name, "[*] Repeat");
         assert_eq!(list[0].instruction, "Repeat {n}");
     }
 
