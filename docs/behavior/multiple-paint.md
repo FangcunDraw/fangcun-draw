@@ -5,17 +5,22 @@ An object can carry further fills and outlines over its own
 
 ## Properties docker
 
-- Fill section: under the fill's editor, each further fill as "Fill 2",
-  "Fill 3"... with the same editor and a cross that removes it; Add Fill
-  puts a copy of the fill on top, to change. Add Fill shows only while
-  the object has a fill: its first fill comes from the fill kinds above
-  (#487).
-- Outline section: the same for outlines ("Outline 2"..., Add Outline,
-  a copy of the outline). Add Outline shows only while the object has
-  an outline: the Outline box gives it its first one, so the box and
-  the button never offer the same thing (#487).
-- The changes apply to every selected object (they all get the same
-  further fills and outlines), one undo step each ("Fills and Outlines").
+- In Fill and Outline, choose a numbered row to open its editor. The
+  swatch and name form one keyboard target. Each arrow moves one place.
+  Add Fill and Add Outline copy the object's primary paint and select
+  the new row. These buttons appear only when the primary paint exists.
+- Remove on the primary row clears that paint. The other rows keep
+  their paint and order. Use the regular editor to restore the primary
+  paint. Remove on a further row deletes that entry.
+- Grow, Move and Blur travel with a further fill. At the primary boundary,
+  the first extra slot keeps its look because the primary has none.
+- To edit the list together, select individual objects with the same
+  number of further rows and the same presence of the primary paint.
+  Add requires a primary paint on every target. Group, clip, table and
+  symbol containers retain the regular primary editor.
+- Each object contributes its own paint to an addition. Editing a further
+  fill changes only the fields edited, including Grow, Move and Blur.
+  The other stack stays intact. A change takes one undo step.
 - The palette, the Fill tool and the other fill and outline tools still
   set the object's own fill and outline.
 
@@ -29,6 +34,7 @@ files keep the object's own fill and outline only.
 
 ## Checks
 
+- `ui::dockers::paint::tests` (see [E78](../fangcun/e78-fill-stroke.md))
 - `document::tests::further_fills_and_outlines_draw_in_layers` (core)
 - `tests::further_fills_and_outlines_paint_over_the_first` (render)
 - `ui::dockers::tests::properties_sections_open_close_and_jump`
