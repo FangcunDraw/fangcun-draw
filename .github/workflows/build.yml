@@ -75,47 +75,141 @@ jobs:
       - run: cargo test --workspace --exclude tracedraw
       - run: cargo clippy --workspace --exclude tracedraw -- -D warnings
 
-  # The editor's own tests (the tracedraw crate), on their own so the
-  # other checks do not wait for them. They need the window system's
-  # libraries to build, not a display.
-  # The editor's tests run in four shards side by side (every fourth test
-  # by name each), so the run takes about a quarter of the time. The job
-  # called app-test, the check the branch rules ask for, passes when all
-  # four shards pass.
-  app-test-shard:
+  # Compile the editor suite once for this exact checkout. Public runs
+  # share it only within this run. Private copies keep per-shard builds
+  # without uploading any additional artifacts.
+  app-test-build:
+    if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.compile.outputs.digest }}
+      workspace: ${{ github.workspace }}
+    env: &editor-profile
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_TEST_INCREMENTAL: "false"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+        with: &editor-cache
+          key: app-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - &editor-libraries
+        name: Linux system libraries
+        shell: bash
+        run: |
+          packages=(pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+                    libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgtk-3-dev)
+          for package in "${packages[@]}"; do
+            if [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null) != 'install ok installed' ]]; then
+              sudo apt-get update
+              sudo apt-get install -y "${packages[@]}"
+              break
+            fi
+          done
+      - name: Compile editor tests
+        id: compile
+        shell: bash
+        env:
+          BUILD_BINS: "true"
+        run: &compile-editor |
+          # Let Cargo schedule the library and binary targets together.
+          targets=(--lib)
+          if [[ "${BUILD_BINS:-}" == true ]]; then targets+=(--bins); fi
+          cargo test -p tracedraw "${targets[@]}" --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/build.jsonl"
+          # Only accept the library test executable from this invocation.
+          suite=$(jq -ers '
+            [.[] | select(.reason == "compiler-artifact" and .profile.test
+              and .target.name == "tracedraw" and .target.kind == ["lib"]
+              and .executable != null) | .executable]
+            | if length == 1 then .[0] else error("expected one editor test executable") end
+          ' "$RUNNER_TEMP/build.jsonl")
+          install -Dm 700 "$suite" "$RUNNER_TEMP/editor-bundle/editor-tests"
+          echo "digest=$(sha256sum "$RUNNER_TEMP/editor-bundle/editor-tests" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - run: cargo test -p tracedraw --bins
+      - name: Share the test executable with this run's shards
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: editor-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/editor-bundle/editor-tests
+          compression-level: 1
+          retention-days: 1
+          if-no-files-found: error
+
+  app-test-shard:
+    needs: app-test-build
+    if: >-
+      ${{ !cancelled() && (needs.app-test-build.result == 'success' ||
+      needs.app-test-build.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env: *editor-profile
     strategy:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@1.97.0
-      - uses: Swatinem/rust-cache@v2
+      - *editor-libraries
+      - if: needs.app-test-build.result == 'skipped'
+        uses: dtolnay/rust-toolchain@1.97.0
+      - if: needs.app-test-build.result == 'skipped'
+        uses: Swatinem/rust-cache@v2
+        with: *editor-cache
+      - name: Compile without sharing on private repositories
+        if: needs.app-test-build.result == 'skipped'
+        shell: bash
+        run: *compile-editor
+      - name: Check the build identity before downloading
+        if: needs.app-test-build.result == 'success'
+        env:
+          ARTIFACT: ${{ needs.app-test-build.outputs.artifact }}
+          BUILD_ROOT: ${{ needs.app-test-build.outputs.workspace }}
+        run: |
+          test -n "$ARTIFACT"
+          # Some fixtures are located through the compiled CARGO_MANIFEST_DIR.
+          test "$BUILD_ROOT" = "$GITHUB_WORKSPACE"
+      - if: needs.app-test-build.result == 'success'
+        uses: actions/download-artifact@v4
         with:
-          key: app-test
-      - name: Linux system libraries
+          artifact-ids: ${{ needs.app-test-build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/editor-bundle
+      - name: Verify the shared executable
+        if: needs.app-test-build.result == 'success'
+        working-directory: ${{ runner.temp }}/editor-bundle
+        env:
+          EXPECTED: ${{ needs.app-test-build.outputs.digest }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
-            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgtk-3-dev
+          test "${#EXPECTED}" = 64
+          echo "$EXPECTED  editor-tests" | sha256sum --check --strict
+          chmod 700 editor-tests
       - name: Tests of this shard
+        working-directory: apps/tracedraw
+        shell: bash
         run: |
-          cargo test -p tracedraw --lib --no-run
-          cargo test -p tracedraw --lib -- --list --format terse | sed -n 's/: test$//p' | sort > "$RUNNER_TEMP/all.txt"
+          suite="$RUNNER_TEMP/editor-bundle/editor-tests"
+          "$suite" --list --format terse | sed -n 's/: test$//p' | LC_ALL=C sort > "$RUNNER_TEMP/all.txt"
           awk -v s=${{ matrix.shard }} 'NR % 4 == s' "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/mine.txt"
           echo "shard ${{ matrix.shard }}: $(wc -l < "$RUNNER_TEMP/mine.txt") of $(wc -l < "$RUNNER_TEMP/all.txt") tests"
           test -s "$RUNNER_TEMP/mine.txt"
-          xargs -a "$RUNNER_TEMP/mine.txt" cargo test -p tracedraw --lib -- --exact
-      - if: matrix.shard == 0
+          xargs -d '\n' -a "$RUNNER_TEMP/mine.txt" "$suite" --exact
+      - if: needs.app-test-build.result == 'skipped' && matrix.shard == 0
         run: cargo test -p tracedraw --bins
 
   app-test:
-    needs: app-test-shard
+    needs: [app-test-build, app-test-shard]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.app-test-shard.result }}" = success
+      - run: |
+          test "${{ needs.app-test-build.result }}" = "${{ github.event.repository.visibility == 'public' && 'success' || 'skipped' }}"
+          test "${{ needs.app-test-shard.result }}" = success
 
   build:
     needs: test
