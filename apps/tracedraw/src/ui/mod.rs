@@ -13,6 +13,7 @@ pub mod ai_docker;
 pub mod ai_generate_docker;
 mod panel_header;
 pub mod ai_reference_order_ui;
+mod ai_result_drag;
 pub mod ai_ui;
 pub mod align_docker;
 pub mod assistant_docker;
@@ -635,6 +636,7 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
         );
     }
     if !app.fullscreen_preview {
+        ai_result_drag::cancel_on_escape(&ctx);
         keynav::frame(&ctx, app.shortcut_editor.capture.is_some());
         app.keyboard(&ctx);
     }
@@ -1932,6 +1934,7 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
     crop_bar::canvas_buttons(app, ui, canvas_rect);
     opentype_popup::canvas_button(app, ui, canvas_rect);
     canvas::draw_docker_preview(app, &painter);
+    ai_result_drag::canvas(app, &response, &painter);
     crate::step_repeat::draw_preview(app, &painter);
     canvas::draw_live_guides(app, &painter, canvas_rect);
     canvas::draw_snap_mark(app, &painter);

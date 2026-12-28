@@ -4,7 +4,7 @@ use crate::ai_result_actions::{ResultAction, ResultActions, ResultStatus};
 use crate::app::App;
 use crate::i18n::tr;
 use crate::theme::Tokens;
-use crate::ui::{btn_icons, tips::RichTip};
+use crate::ui::{ai_result_drag, btn_icons, tips::RichTip};
 use egui::{vec2, Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +124,7 @@ fn card(
     width: f32,
     model: ResultActions,
     compared: bool,
+    source: (&App, usize),
 ) -> Option<Action> {
     const PAD: f32 = 5.0;
     const GAP: f32 = 2.0;
@@ -142,9 +143,13 @@ fn card(
     // Capture the card before egui advances focus on Tab. Otherwise the
     // controls would vanish on the frame in which the first takes focus.
     let focus = ui.memory(|m| m.focused());
-    let response = ui
-        .interact(rect, id, Sense::click())
-        .rich_tip_with(|| tr("aigen.candidate_note"));
+    let draggable = enabled(&model, Action::Insert) && ai_result_drag::supported(ui);
+    let (sense, tip) = if draggable {
+        (Sense::click_and_drag(), "aigen.drag_result")
+    } else {
+        (Sense::click(), "aigen.candidate_note")
+    };
+    let response = ui.interact(rect, id, sense).rich_tip_with(|| tr(tip));
     response.widget_info(|| {
         WidgetInfo::selected(
             WidgetType::SelectableLabel,
@@ -197,6 +202,14 @@ fn card(
         }
     }
     let cross = Rect::from_min_size(rect.right_top() + vec2(-27.0, PAD), Vec2::splat(22.0));
+    // A click-only overlay can leave its parent in charge of a drag.
+    // Reserve those hit boxes even after the pointer has left the card.
+    if draggable && response.drag_started_by(egui::PointerButton::Primary) {
+        let origin = ui.input(|i| i.pointer.press_origin());
+        if origin.is_some_and(|p| !cross.contains(p) && p.y < rect.bottom() - PAD - bar_h) {
+            ai_result_drag::start(source.0, source.1, tex.id(), &response);
+        }
+    }
     if button(ui, cross, id, DISCARD, enabled(&model, Action::Discard)) {
         hit = Some(Action::Discard);
     }
@@ -261,6 +274,7 @@ pub(super) fn grid(
                 width,
                 model,
                 compare == Some(index),
+                (app, index),
             ) {
                 selected = Some((index, action));
             }
@@ -554,6 +568,120 @@ mod tests {
             assert!(app.ai_image.sent.is_empty() && app.ai_image.busy());
         }
         app.ai_image_cancel();
+        crate::ai_gallery::reset();
+    }
+
+    #[test]
+    fn dragging_a_thumbnail_previews_the_right_picture_and_only_release_adds_it() {
+        use tracedraw_core::{Point, ShapeKind};
+
+        for width in [180., 240., 340.] {
+            let mut app = sample();
+            let ctx = crate::theme::ui_context();
+            let canvas = Rect::from_min_size(egui::pos2(width + 10., 0.), vec2(650., 800.));
+            app.canvas_rect = canvas;
+            app.view.fit(app.page_rect(), canvas);
+            app.snap.off = true;
+            let frame = |app: &mut App, events| {
+                draw(&ctx, width + 700., events, |ui| {
+                    ai_result_drag::cancel_on_escape(&ctx);
+                    let panel = Rect::from_min_size(Pos2::ZERO, vec2(width, 800.));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(panel), |ui| {
+                        // The first card on screen is the second source picture.
+                        grid(app, ui, &[1, 0], 0, None);
+                        assert!(ui.min_rect().right() <= width + 0.5);
+                    });
+                    let response = ui.interact(canvas, Id::new("drop_test"), Sense::click_and_drag());
+                    ai_result_drag::canvas(app, &response, &ui.painter_at(canvas));
+                })
+            };
+            frame(&mut app, vec![]);
+            let source = ctx.read_response(card_id(1)).unwrap().rect.left_top() + vec2(12., 12.);
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let texture = texture(&ctx, &app.ai_image.results[1].png).unwrap().id();
+            let preview = |out: &egui::FullOutput| {
+                out.shapes.iter().find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Mesh(m)
+                        if m.texture_id == texture && canvas.contains(m.calc_bounds().center()) =>
+                    {
+                        Some(m.calc_bounds())
+                    }
+                    _ => None,
+                })
+            };
+            let undo = app.engine.undo_len();
+            let size = app.page_size();
+            let at = |x: f64, y: f64| Point::new(size.width * x, size.height * (1.0 - y));
+            let first = app.view.to_screen(at(0.02, 0.03));
+            let last = app.view.to_screen(at(0.13, 0.14));
+            let begin = |app: &mut App| {
+                frame(app, vec![Event::PointerMoved(source)]);
+                frame(app, vec![button(source, true)]);
+                frame(app, vec![Event::PointerMoved(first)])
+            };
+            let ghost = preview(&begin(&mut app)).expect("preview over drawing");
+            assert!(ghost.min.distance(first) < 0.01);
+            let moved = frame(&mut app, vec![Event::PointerMoved(last)]);
+            let ghost = preview(&moved).expect("preview followed the pointer");
+            assert!(ghost.min.distance(last) < 0.01);
+            assert!(app.selection.is_empty());
+            assert_eq!(app.engine.undo_len(), undo);
+            let released = frame(&mut app, vec![button(last, false)]);
+            assert!(preview(&released).is_none());
+            assert_eq!(app.engine.undo_len(), undo + 1);
+            assert_eq!(app.selection.len(), 1);
+            let id = app.selection[0];
+            let shape = app.doc().find_shape(id).expect("inserted bitmap");
+            let ShapeKind::Bitmap { rect, png, .. } = &shape.kind else {
+                panic!("a drop should place a bitmap");
+            };
+            assert_eq!(png.as_ref(), app.ai_image.results[1].png.as_slice());
+            assert_eq!(app.view.rect_to_screen(*rect), ghost);
+
+            // Escape takes the preview back and leaves the earlier selection.
+            assert!(preview(&begin(&mut app)).is_some());
+            let cancelled = frame(&mut app, key(Key::Escape));
+            assert!(preview(&cancelled).is_none());
+            frame(&mut app, vec![button(first, false)]);
+            assert_eq!(app.selection, vec![id]);
+            assert_eq!(app.engine.undo_len(), undo + 1);
+            // A release back over the panel does not use the last valid position.
+            assert!(preview(&begin(&mut app)).is_some());
+            frame(&mut app, vec![Event::PointerMoved(source)]);
+            frame(&mut app, vec![button(source, false)]);
+            assert_eq!(app.engine.undo_len(), undo + 1);
+            app.engine.undo().expect("undo the only insertion");
+            assert_eq!(app.engine.undo_len(), undo);
+            assert!(app.doc().find_shape(id).is_none());
+            assert!(app.ai_image.sent.is_empty());
+        }
+        crate::ai_gallery::reset();
+    }
+
+    #[test]
+    fn phone_sheet_keeps_the_insert_button_and_does_not_capture_drags() {
+        let mut app = sample();
+        let ctx = crate::theme::ui_context();
+        let frame = |app: &mut App, events| {
+            draw(&ctx, 180., events, |ui| super::super::results(app, ui));
+        };
+        let phone = crate::ui::phone::phone();
+        crate::ui::phone::set_phone(true);
+        frame(&mut app, vec![]);
+        let card = ctx.read_response(card_id(1)).expect("phone result");
+        let before = app.engine.undo_len();
+        let button = card_id(1).with("aigen.place_again");
+        ctx.memory_mut(|m| m.request_focus(button));
+        frame(&mut app, key(Key::Enter));
+        crate::ui::phone::set_phone(phone);
+        assert!(card.sense.senses_click() && !card.sense.senses_drag());
+        assert_eq!(app.engine.undo_len(), before + 1);
+        assert_eq!(app.ai_image.result_index, 1);
         crate::ai_gallery::reset();
     }
 
