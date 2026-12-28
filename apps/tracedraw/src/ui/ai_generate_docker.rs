@@ -218,8 +218,12 @@ fn prompt_meter_clamps_the_ring_without_hiding_overflow() {
     assert_eq!(prompt_fraction(MAX_PROMPT + 1), 1.0);
 }
 
+#[path = "ai_prompt_preview.rs"]
+mod prompt_preview;
+
 /// The prompt card stays above the presets in every mode.
 fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
+    prompt_preview::preview(app, ui, mode);
     let text_id = egui::Id::new("aigen_prompt");
     let mut card = egui::Frame::new()
         .fill(Tokens::panel())
