@@ -21,6 +21,8 @@ mod mode_strip;
 
 #[path = "ai_generation_controls.rs"]
 mod controls;
+#[path = "ai_generation_review.rs"]
+mod review;
 
 #[path = "ai_generation_progress.rs"]
 mod progress;
@@ -153,6 +155,7 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
     if !together {
         measured = footer(app, ui, mode, ready);
     }
+    review::show(app, ui, ready && mock == app.settings.ai.mock);
     if (measured - footer_h).abs() > 0.5 {
         ui.data_mut(|d| d.insert_temp(footer_key, measured));
         // Reserving the old height after a resize can clip the primary
@@ -1387,7 +1390,7 @@ fn image_failure_notice(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) {
         };
         ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(can_retry, action("↻", "macros.retry")).clicked() {
-                app.generate_from_panel();
+                review::open(ui.ctx());
                 ui.ctx().request_repaint();
             }
             if ui.add(action("⚙", "aiui.set_up")).clicked() {
@@ -1478,7 +1481,7 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
             .wrap()
             .min_size(Vec2::new(ui.available_width(), height));
         if ui.add_enabled(can, button).clicked() {
-            app.generate_from_panel();
+            review::open(ui.ctx());
             ui.ctx().request_repaint();
         }
     }
