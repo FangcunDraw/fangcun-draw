@@ -1863,6 +1863,8 @@ mod tests {
             app.add_page();
         }
         app.canvas_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        // add_page selects the last page. Start the press sequence on the first.
+        app.goto_page(0);
         app.set_page_view(crate::settings::PageView::Grid);
         let boxes = app.grid_boxes();
         // The headless app starts with one page, and three more make
