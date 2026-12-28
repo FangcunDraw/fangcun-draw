@@ -6471,6 +6471,7 @@ aigen.results_sort_new = "Newest first"
 aigen.results_sort_size = "Largest first"
 aigen.results_none = "Nothing matches this view."
 aigen.place_again = "Chèn vào bản vẽ"
+aigen.drag_result = "Drag onto the canvas to insert this picture. Press Esc to cancel, or click to select." # review
 aigen.privacy = "Tạo sẽ gửi lời nhắc (và để phối lại hoặc xóa nền, ảnh đã chọn) tới dịch vụ AI được thiết lập trong Công cụ > Tùy chọn > AI > Dịch vụ, bằng khóa của bạn. Không có gì được gửi trước khi bạn nhấn Tạo."
 aigen.mock = "Offline mock"
 aigen.mock_tip = "Generate fixed-seed sample pictures without a network connection or key. Results are labelled as mocks and must not be mistaken for real paid results."

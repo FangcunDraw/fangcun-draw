@@ -6334,6 +6334,7 @@ aigen.results_sort_new = "Newest first"
 aigen.results_sort_size = "Largest first"
 aigen.results_none = "Nothing matches this view."
 aigen.place_again = "Sisipkan ke dalam gambar" # mt
+aigen.drag_result = "Drag onto the canvas to insert this picture. Press Esc to cancel, or click to select." # review
 aigen.privacy = "Generate sends the prompt (and, to remix or remove a background, the selected picture) to the image service set up in Tools > Options > AI, with your key. Nothing is sent before you press Generate."
 aigen.mock = "Offline mock"
 aigen.mock_tip = "Generate fixed-seed sample pictures without a network connection or key. Results are labelled as mocks and must not be mistaken for real paid results."
