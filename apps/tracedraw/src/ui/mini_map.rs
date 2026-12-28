@@ -156,12 +156,12 @@ pub(crate) fn mini_map(app: &mut App, ui: &mut Ui, canvas: ERect) {
 
             // The fold button, on the panel's top right corner, above
             // everything drawn on the map.
-            let fold = ERect::from_min_size(
+            let fold_rect = ERect::from_min_size(
                 Pos2::new(panel.max.x - FOLD - 2.0, panel.min.y + 2.0),
                 Vec2::splat(FOLD),
             );
-            let fold = ui.interact(fold, egui::Id::new("mini_map_fold"), Sense::click());
-            paint_fold_arrow(&ui.painter_at(fold), fold.center(), false);
+            let fold = ui.interact(fold_rect, egui::Id::new("mini_map_fold"), Sense::click());
+            paint_fold_arrow(&ui.painter_at(fold_rect), fold_rect.center(), false);
             let fold = fold.rich_tip(crate::i18n::tr("ui.minimap_collapse"));
             if fold.clicked() {
                 app.settings.mini_map_collapsed = true;
