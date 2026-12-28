@@ -224,6 +224,7 @@ mod layer_batch;
 mod last_style;
 mod layer_filter;
 pub mod layer_tree;
+mod layer_drag_expand;
 mod lens;
 mod live_fill_pick;
 mod live_guides;
