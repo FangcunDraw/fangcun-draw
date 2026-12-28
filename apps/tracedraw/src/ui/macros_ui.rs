@@ -1776,7 +1776,7 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
                         if !p.warnings.is_empty() {
                             ui.label(
                                 RichText::new("!")
-                                    .color(Color32::from_rgb(0xC0, 0x80, 0x00))
+                                    .color(Tokens::warning())
                                     .strong(),
                             )
                             .rich_tip(p.warnings.join("\n"));
@@ -2459,19 +2459,16 @@ fn editor(app: &mut App, ctx: &Context) {
     }
 }
 
-/// The colour of a compatibility level.
-fn level_color(l: crate::macro_convert::Level) -> Color32 {
-    use crate::macro_convert::Level;
-    match l {
-        Level::Ok => Color32::from_rgb(46, 160, 67),
-        Level::Warn => Color32::from_rgb(210, 153, 34),
-        Level::Error => Color32::from_rgb(207, 34, 46),
-    }
-}
-
 fn level_dot(ui: &mut Ui, l: crate::macro_convert::Level) {
+    use crate::macro_convert::Level;
+    use crate::ui::panel_components::PillStatus;
+    let status = match l {
+        Level::Ok => PillStatus::Ok,
+        Level::Warn => PillStatus::Warn,
+        Level::Error => PillStatus::Error,
+    };
     let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-    ui.painter().circle_filled(r.center(), 4.5, level_color(l));
+    status.paint_marker(ui.painter(), r.center(), 4.5, status.status_ink());
 }
 
 /// The compatibility panel: each macro with its colour, then the issues;
@@ -2660,6 +2657,35 @@ fn code_area(ui: &mut Ui, ed: &mut crate::macros::Editor) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn semantic_status_macro_levels_have_distinct_high_contrast_shapes() {
+        use crate::macro_convert::Level;
+        use crate::theme::{self, Theme};
+        let before = theme::theme();
+        let ctx = theme::ui_context();
+        for palette in Theme::ALL {
+            theme::set_theme(palette);
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                for level in [Level::Ok, Level::Warn, Level::Error] {
+                    level_dot(ui, level);
+                }
+            });
+            out.textures_delta.clear();
+            let marks: Vec<_> = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Circle(_) => Some("circle"),
+                egui::Shape::Path(_) => Some("triangle"),
+                egui::Shape::LineSegment { .. } => Some("stroke"),
+                _ => None,
+            }).collect();
+            if palette == Theme::HighContrast {
+                assert_eq!(marks, ["circle", "triangle", "stroke", "stroke"]);
+            } else {
+                assert_eq!(marks, ["circle"; 3], "{palette:?}");
+            }
+        }
+        theme::set_theme(before);
+    }
 
     #[test]
     fn message_box_buttons_answer_vba_values() {

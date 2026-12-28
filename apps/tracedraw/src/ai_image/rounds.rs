@@ -69,6 +69,8 @@ pub(super) struct PictureRequest {
     pub(super) reference: Option<Vec<u8>>,
     pub(super) aspect: Aspect,
     pub(super) size: SizePlan,
+    /// The random seed of the run (#419); None asks nothing about it.
+    pub(super) seed: Option<u64>,
 }
 
 pub(super) struct Order {
@@ -249,6 +251,7 @@ impl App {
                         png,
                         r.aspect,
                         Some(&r.size),
+                        r.seed,
                     ),
                     None => build_generate_sized(
                         &r.prefs,
@@ -257,6 +260,7 @@ impl App {
                         r.aspect,
                         batch,
                         Some(&r.size),
+                        r.seed,
                     ),
                 };
                 self.ai_image_send(http, Job::Generate { vector });

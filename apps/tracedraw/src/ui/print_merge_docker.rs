@@ -885,6 +885,7 @@ fn anchor_grid(ui: &mut Ui, anchor: &mut u8) {
 }
 
 pub fn print_merge(app: &mut App, ui: &mut Ui) {
+    super::fc_vardata::show(app, ui);
     if let Some(dir) = crate::files::take_picked("print-merge-folder") {
         if let Some(st) = app.merge_state.as_mut() {
             st.pictures = Some(dir);

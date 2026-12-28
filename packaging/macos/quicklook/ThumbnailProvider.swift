@@ -7,11 +7,26 @@ import Foundation
 import QuickLookThumbnailing
 
 class ThumbnailProvider: QLThumbnailProvider {
+    // Size and read the same open file. A growing file cannot make the
+    // read exceed the limit, and a short read is not a complete drawing.
+    private func thumbnailInput(_ url: URL) throws -> (Data, UInt64)? {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let length = try file.seekToEnd()
+        let count = tracedraw_ql_read_size(length)
+        guard count > 0 else { return nil }
+        try file.seek(toOffset: 0)
+        guard let data = try file.read(upToCount: count), data.count == count else {
+            return nil
+        }
+        return (data, length)
+    }
+
     override func provideThumbnail(
         for request: QLFileThumbnailRequest,
         _ handler: @escaping (QLThumbnailReply?, Error?) -> Void
     ) {
-        guard let data = try? Data(contentsOf: request.fileURL, options: .mappedIfSafe) else {
+        guard let (data, fileSize) = try? thumbnailInput(request.fileURL) else {
             handler(nil, nil)
             return
         }
@@ -22,7 +37,7 @@ class ThumbnailProvider: QLThumbnailProvider {
         var height: UInt32 = 0
         let pixels = data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> UnsafeMutablePointer<UInt8>? in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
-            return tracedraw_ql_thumbnail(base, raw.count, side, &width, &height)
+            return tracedraw_ql_file_thumbnail(base, raw.count, fileSize, side, &width, &height)
         }
         guard let px = pixels, width > 0, height > 0 else {
             handler(nil, nil)

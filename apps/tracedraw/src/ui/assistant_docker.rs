@@ -194,13 +194,13 @@ fn body<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     add(ui)
 }
 
-/// The ink a badge uses: the accent when all is well, the warning
+/// The ink a badge uses: success when all is well, the warning
 /// colour when something needs attention and the dim text colour when
 /// the badge has nothing to report.
-fn badge_ink(ui: &Ui, tone: BadgeTone) -> egui::Color32 {
+fn badge_ink(tone: BadgeTone) -> egui::Color32 {
     match tone {
-        BadgeTone::Good => Tokens::ACCENT,
-        BadgeTone::Warn => ui.visuals().warn_fg_color,
+        BadgeTone::Good => Tokens::success(),
+        BadgeTone::Warn => Tokens::warning(),
         BadgeTone::Idle => Tokens::text_dim(),
     }
 }
@@ -218,7 +218,7 @@ const HEADER_CHROME: f32 = 4.0 + 14.0 + 7.0 * 3.0;
 /// The text is measured first and cut short when the panel is narrow,
 /// so the badge never pushes the section's controls out of the panel.
 fn badge_chip(ui: &mut Ui, badge: &Badge, room: f32) {
-    let ink = badge_ink(ui, badge.tone);
+    let ink = badge_ink(badge.tone);
     let font = egui::FontId::proportional(11.5);
     let measured = ui
         .painter()
@@ -279,7 +279,7 @@ fn shorten(text: &str, room: f32, font: &egui::FontId, ui: &Ui) -> String {
 /// way first, so a narrow panel shortens the badge and never cuts off
 /// the chevron.
 fn collapsible_header(ui: &mut Ui, title: &str, badge: &Badge, open: bool) {
-    let ink = badge_ink(ui, badge.tone);
+    let ink = badge_ink(badge.tone);
     let title_font = crate::theme::bold(13.5);
     let badge_font = egui::FontId::proportional(11.5);
     let width = ui.available_width();
@@ -386,16 +386,6 @@ fn section_in(
 fn dot(ui: &mut Ui, color: egui::Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
     ui.painter().circle_filled(rect.center(), 3.5, color);
-}
-
-/// A rounded, tinted notice bar with a coloured dot.
-fn banner(ui: &mut Ui, tone: egui::Color32, text: impl Into<egui::WidgetText>) {
-    let variant = if tone == ui.visuals().warn_fg_color {
-        BannerVariant::Warning
-    } else {
-        BannerVariant::Info
-    };
-    HintBanner::show(ui, variant, tone, text);
 }
 
 /// A rounded inset box for a value, a hint or an empty state.
@@ -628,14 +618,12 @@ fn hero_chip(ui: &mut Ui, label: &str, value: &str) {
     });
 }
 
-/// The hero's edit-readiness badge: white pill, coloured dot and the
+/// The hero's edit-readiness badge: panel pill, coloured dot and the
 /// guard headline.
 fn hero_status(ui: &mut Ui, ready: bool, text: &str) {
-    let accent = Tokens::ACCENT;
-    let warn = ui.visuals().warn_fg_color;
-    let marker = if ready { accent } else { warn };
+    let marker = if ready { Tokens::success() } else { Tokens::warning() };
     egui::Frame::new()
-        .fill(Tokens::PAGE)
+        .fill(Tokens::field())
         .stroke(egui::Stroke::new(1.0, with_alpha(marker, 140)))
         .corner_radius(9.0)
         .inner_margin(egui::Margin::symmetric(10, 6))
@@ -647,7 +635,7 @@ fn hero_status(ui: &mut Ui, ready: bool, text: &str) {
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(text)
-                            .color(accent)
+                            .color(marker)
                             .font(crate::theme::bold(11.5)),
                     )
                     .wrap(),
@@ -786,24 +774,31 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
         if !idle || !app.assistant_panel.input.contains(['{', '}']) {
             ui.add_space(6.0);
             let text = panel_input::status_text(app);
-            let warn = ui.visuals().warn_fg_color;
             match status {
-                PanelStatus::NeedsClarification
-                | PanelStatus::PreviewStale
-                | PanelStatus::Failed => {
-                    banner(
+                PanelStatus::NeedsClarification | PanelStatus::PreviewStale | PanelStatus::Failed => {
+                    let (variant, ink) = if matches!(status, PanelStatus::Failed) {
+                        (BannerVariant::Error, Tokens::error())
+                    } else {
+                        (BannerVariant::Warning, Tokens::warning())
+                    };
+                    HintBanner::show(
                         ui,
-                        warn,
+                        variant,
+                        ink,
                         egui::RichText::new(text).color(Tokens::text()).size(12.0),
                     );
                 }
                 PanelStatus::WaitingForApply { .. } | PanelStatus::Applied { .. } => {
-                    banner(
+                    let ink = if matches!(status, PanelStatus::Applied { .. }) {
+                        Tokens::success()
+                    } else {
+                        Tokens::info()
+                    };
+                    HintBanner::show(
                         ui,
-                        Tokens::ACCENT,
-                        egui::RichText::new(text)
-                            .color(crate::theme::link_color())
-                            .size(12.0),
+                        BannerVariant::Info,
+                        ink,
+                        egui::RichText::new(text).color(ink).size(12.0),
                     );
                 }
                 _ => {
@@ -1213,10 +1208,10 @@ fn variable_preview(app: &mut App, ui: &mut Ui) -> bool {
                 .size(11.5),
         );
     } else {
-        let warn = ui.visuals().warn_fg_color;
-        banner(
+        HintBanner::show(
             ui,
-            warn,
+            BannerVariant::Warning,
+            Tokens::warning(),
             egui::RichText::new(tr(key)).color(Tokens::text()).size(12.0),
         );
     }
@@ -1274,11 +1269,12 @@ fn clarification_ui(app: &mut App, ui: &mut Ui, anchor: egui::Pos2) {
             });
     } else {
         ui.add_space(6.0);
-        banner(
+        HintBanner::show(
             ui,
-            Tokens::ACCENT,
+            BannerVariant::Info,
+            Tokens::info(),
             egui::RichText::new(question)
-                .color(crate::theme::link_color())
+                .color(Tokens::info())
                 .size(11.5),
         );
         ui.add_space(6.0);
@@ -1397,18 +1393,20 @@ fn guard_section(app: &App, ui: &mut Ui) {
     let report = check_app(app, &GuardPolicy::default());
     let ready = report.can_apply();
     body(ui, |ui| {
-        let warn = ui.visuals().warn_fg_color;
+        let warn = Tokens::warning();
         if ready {
-            banner(
+            HintBanner::show(
                 ui,
-                Tokens::ACCENT,
+                BannerVariant::Info,
+                Tokens::success(),
                 egui::RichText::new(report.headline())
-                    .color(crate::theme::link_color())
+                    .color(Tokens::success())
                     .size(12.0),
             );
         } else {
-            banner(
+            HintBanner::show(
                 ui,
+                BannerVariant::Warning,
                 warn,
                 egui::RichText::new(report.headline())
                     .color(Tokens::text())
@@ -1553,10 +1551,10 @@ fn move_form(app: &mut App, ui: &mut Ui) {
                 );
             }
             Err(error) if !app.assistant_move.distance_text.trim().is_empty() => {
-                let warn = ui.visuals().warn_fg_color;
-                banner(
+                HintBanner::show(
                     ui,
-                    warn,
+                    BannerVariant::Error,
+                    Tokens::error(),
                     egui::RichText::new(tr(error.key()))
                         .color(Tokens::text())
                         .size(12.0),
@@ -1665,11 +1663,12 @@ fn proof_section(app: &mut App, ui: &mut Ui) {
         ui.add_space(8.0);
         match outcome {
             proof::ProofOutcome::Saved(saved) => {
-                banner(
+                HintBanner::show(
                     ui,
-                    Tokens::ACCENT,
+                    BannerVariant::Info,
+                    Tokens::success(),
                     egui::RichText::new(proof::saved_message(saved))
-                        .color(crate::theme::link_color())
+                        .color(Tokens::success())
                         .size(12.0),
                 );
                 if let Some(note_text) = saved.original_note() {
@@ -1682,10 +1681,10 @@ fn proof_section(app: &mut App, ui: &mut Ui) {
                                 .size(11.0),
                         );
                     } else {
-                        let warn = ui.visuals().warn_fg_color;
-                        banner(
+                        HintBanner::show(
                             ui,
-                            warn,
+                            BannerVariant::Warning,
+                            Tokens::warning(),
                             egui::RichText::new(note_text)
                                 .color(Tokens::text())
                                 .size(11.5),
@@ -1694,10 +1693,10 @@ fn proof_section(app: &mut App, ui: &mut Ui) {
                 }
             }
             proof::ProofOutcome::Failed(error) => {
-                let warn = ui.visuals().warn_fg_color;
-                banner(
+                HintBanner::show(
                     ui,
-                    warn,
+                    BannerVariant::Error,
+                    Tokens::error(),
                     egui::RichText::new(error.message())
                         .color(Tokens::text())
                         .size(12.0),
@@ -3326,7 +3325,7 @@ fn ui_pr371_shots() {
                     selected = !selected;
                 }
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("filter_chip"), chip.rect));
-                HintBanner::plain(ui, BannerVariant::Info, crate::theme::link_color(),
+                HintBanner::plain(ui, BannerVariant::Info, Tokens::info(),
                     &tr("assistant.guard_empty_selection"));
                 assert!(ui.min_rect().right() <= width + 1., "{:?}", ui.min_rect());
             });

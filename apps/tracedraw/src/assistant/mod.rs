@@ -56,6 +56,7 @@
 pub mod batch;
 pub mod batch_edit;
 pub mod egress;
+pub mod error_notes;
 pub mod bitmap_return_guard;
 pub mod capability_check;
 pub mod capability_panel;

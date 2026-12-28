@@ -7759,7 +7759,8 @@ fn eraser_page(app: &mut App, ui: &mut Ui) {
 
 fn global_general_page(app: &mut App, ui: &mut Ui) {
     let adv = advanced(app);
-    grid("global").show(ui, |ui| {
+    // Right-aligned labels must not inherit the previous language's column width.
+    grid(&format!("global-{}", crate::i18n::shown_language())).show(ui, |ui| {
         row_label(ui, &tr("options.language"));
         let current = crate::i18n::language();
         let name = crate::i18n::LANGUAGES
