@@ -72,14 +72,20 @@ it from [[menu.window > menu.window.dockers]].
 ![The Guidelines panel](../../img/pages-layout-guidelines-and-grid-guidelines-docker.png)
 
 1. [[guides.show]] and [[guides.snap]] turn guidelines on and snapping to them.
-2. Choose the [[guides.type]]: horizontal, vertical or angled.
-3. Type the position ([[guides.x]], [[guides.y]], and the [[guides.angle]] for
+2. [[guides.add_h]] and [[guides.add_v]] add a horizontal or vertical
+   guideline through the middle of the page in one click, and
+   [[guides.delete_all]] deletes every guideline of the page but the locked
+   ones. Every change is one undo step.
+3. Choose the [[guides.type]]: horizontal, vertical or angled.
+4. Type the position ([[guides.x]], [[guides.y]], and the [[guides.angle]] for
    an angled one), counted from the ruler origin.
-4. Click [[guides.add]] to add a guideline, or select one in the list and
+5. Click [[guides.add]] to add a guideline, or select one in the list and
    click [[guides.modify]] to move it.
 
 The list shows the page's guidelines of that type (<kbd>Ctrl</kbd>+click to
-select several). [[guides.delete]], [[guides.lock]] and [[guides.unlock]] act
+select several). Each row has the guideline's colour, its own show and lock
+switches and a delete button; the text shows where it is and cuts off when
+the panel is narrow. [[guides.delete]], [[guides.lock]] and [[guides.unlock]] act
 on the selected ones, and [[guides.color]] and [[guides.style]]
 ([[guides.style_solid]], [[guides.style_dashed]], [[guides.style_dotted]] or
 [[guides.style_dash_dot]]) change their look.
