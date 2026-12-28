@@ -271,7 +271,7 @@ pub fn save_custom(
         .iter_mut()
         .find(|saved| saved.name.trim() == preset.name.as_str())
     {
-        *saved = preset;
+        *saved = Preset { pinned: saved.pinned, ..preset };
         return Ok(PresetNotice::Saved { replaced: true });
     }
     if presets.len() >= MAX_CUSTOM_PRESETS {
@@ -410,7 +410,7 @@ pub fn merge_import(
             .iter_mut()
             .find(|saved| saved.name.trim() == preset.name.as_str())
         {
-            *saved = preset;
+            *saved = Preset { pinned: saved.pinned, ..preset };
             replaced += 1;
         } else {
             merged.push(preset);
@@ -453,7 +453,7 @@ pub fn builtin_matches(builtin: &Builtin, filter: Option<&str>) -> bool {
 pub fn matches_filter(preset: &Preset, filter: Option<&str>) -> bool {
     match filter {
         None => true,
-        Some(category) if category == "__pinned__" => preset.pinned,
+        Some(PINNED) => preset.pinned,
         Some(category) => preset.category_label() == category,
     }
 }
@@ -488,15 +488,32 @@ pub fn categories(presets: &[Preset]) -> Vec<String> {
     out
 }
 
-pub fn reorder_categories(presets: &mut Vec<Preset>, from: &str, to: &str) -> bool {
-    if from == to { return false; }
-    let order = categories(presets);
-    let Some(fi) = order.iter().position(|c| c == from) else { return false; };
-    let Some(ti) = order.iter().position(|c| c == to) else { return false; };
-    let mut order = order; let category = order.remove(fi); order.insert(ti, category);
-    let mut output = Vec::with_capacity(presets.len());
-    for category in order { output.extend(presets.iter().filter(|p| p.category_label() == category).cloned()); }
-    if *presets == output { return false; } *presets = output; true
+// Control characters are rejected by category validation.
+pub(crate) const PINNED: &str = "\0pinned";
+
+pub(crate) fn move_command(
+    list: &mut [Preset],
+    before: &Preset,
+    category: &str,
+) -> Option<(Preset, Preset)> {
+    if before.category_label() == category {
+        return None;
+    }
+    let item = list.iter_mut().find(|item| **item == *before)?;
+    let mut after = before.clone();
+    after.category = category.to_owned();
+    after.validate().ok()?;
+    *item = after.clone();
+    Some((before.clone(), after))
+}
+
+pub(crate) fn undo_move(list: &mut [Preset], change: (Preset, Preset)) -> bool {
+    let (before, after) = change;
+    let Some(item) = list.iter_mut().find(|item| **item == after) else {
+        return false;
+    };
+    *item = before;
+    true
 }
 
 #[cfg(test)]
@@ -509,7 +526,25 @@ mod tests {
             name: name.to_string(),
             category: category.to_string(),
             instruction: instruction.to_string(),
+            pinned: false,
         }
+    }
+
+    #[test]
+    fn moving_and_undoing_preserve_pins_and_never_overwrite_edits() {
+        let mut list = vec![sample("A", "one", "up")];
+        assert_eq!(toggle_pinned(&mut list, "A"), Some(true));
+        let original = list[0].clone();
+        let change = move_command(&mut list, &original, "two").unwrap();
+        assert!(matches_filter(&list[0], Some(PINNED)));
+        assert!(matches_filter(&list[0], Some("two")));
+        assert!(undo_move(&mut list, change));
+        assert_eq!(list[0], original);
+        let change = move_command(&mut list, &original, "two").unwrap();
+        save_custom(&mut list, "A", "two", "down").unwrap();
+        assert!(!undo_move(&mut list, change));
+        assert!(list[0].pinned);
+        assert_eq!(list[0].instruction, "down");
     }
 
     #[test]

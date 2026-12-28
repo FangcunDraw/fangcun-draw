@@ -909,51 +909,13 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         .assistant_panel
         .preset_filter
         .as_deref()
-        .is_some_and(|chosen| chosen != "__pinned__" && !categories.iter().any(|c| c.as_str() == chosen))
+        .is_some_and(|chosen| chosen != presets::PINNED && !categories.iter().any(|c| c.as_str() == chosen))
     {
         app.assistant_panel.preset_filter = None;
     }
     let filter = app.assistant_panel.preset_filter.clone();
-    // The category rail collapses naturally into a wrapped icon-like row in
-    // narrow dockers, keeping the command list usable from 180 px upward.
-    ui.horizontal_wrapped(|ui| {
-        let all_key = "preset.category_all";
-        if TagChip::filter(ui, all_key, &tr(all_key), filter.is_none()).clicked() {
-            app.assistant_panel.preset_filter = None;
-        }
-        if TagChip::filter(ui, "preset.category_custom", "★", filter.as_deref() == Some("__pinned__"))
-            .on_hover_text("Pinned commands")
-            .clicked()
-        {
-            app.assistant_panel.preset_filter = Some("__pinned__".to_string());
-        }
-        for category in &categories {
-            let on = filter.as_deref() == Some(category.as_str());
-            let response = TagChip::filter(ui, "preset.category", category, on);
-            if response.clicked() { app.assistant_panel.preset_filter = Some(category.clone()); }
-            response.dnd_set_drag_payload(category.clone());
-            if response.dnd_hover_payload::<String>().is_some() {
-                let rect = response.rect;
-                ui.painter().line_segment([egui::pos2(rect.left(), rect.top()), egui::pos2(rect.left(), rect.bottom())], egui::Stroke::new(2.0, Tokens::accent()));
-            }
-            if let Some(from) = response.dnd_release_payload::<String>() {
-                if from.as_str() != category {
-                    let previous = app.settings.assistant_presets.clone();
-                    if presets::reorder_categories(&mut app.settings.assistant_presets, &from, category) {
-                        app.assistant_panel.preset_order_undo = Some(previous); app.save_settings();
-                    }
-                }
-            }
-        }
-        if let Some(previous) = app.assistant_panel.preset_order_undo.as_ref() {
-            if ui.button(tr("preset.undo")).clicked() {
-                app.settings.assistant_presets = previous.clone(); app.assistant_panel.preset_order_undo = None; app.save_settings();
-            }
-        }
-    });
+    command_categories::show(app, ui, &categories, filter.as_deref());
 
-    // The presets themselves: the built-ins first, then the saved ones
-    // whose fields are valid, each in its category filter.
     let mut pending_builtin: Option<Builtin> = None;
     let mut pending_custom: Option<Preset> = None;
     let mut pending_delete: Option<String> = None;
@@ -987,11 +949,12 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         .filter(|preset| preset.validate().is_ok())
         .cloned()
         .collect();
-    let shown: Vec<Preset> = saved
+    let mut shown: Vec<Preset> = saved
         .iter()
         .filter(|preset| presets::matches_filter(preset, filter.as_deref()))
         .cloned()
         .collect();
+    shown.sort_by_key(|p| !p.pinned);
     let mut import_clicked = shown.is_empty()
         && super::empty_state::EmptyState::Presets.show(ui, true);
     for preset in &shown {
@@ -1008,8 +971,7 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
                     .color(Tokens::text_dim())
                     .size(11.0),
             );
-            let pin_label = if preset.pinned { "★" } else { "☆" };
-            if ui.button(pin_label).on_hover_text("Toggle pinned command").clicked() {
+            if command_categories::actions(ui, preset) {
                 pending_pin = Some(preset.name.clone());
             }
             let delete_key = "preset.delete";
@@ -1192,6 +1154,8 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         );
     }
 }
+
+mod command_categories;
 
 /// Render only local data. A literal or malformed template stays editable,
 /// but neither Enter nor the submit button can build a command from it.
