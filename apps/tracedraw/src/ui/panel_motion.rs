@@ -79,12 +79,22 @@ pub(super) fn arrow_points(amount: f32, center: egui::Pos2, size: f32) -> Vec<eg
 
 /// The persistent slot owns the transition, not the newly selected tab.
 pub(super) fn switch(ui: &mut Ui, slot: Id, front: DockerTab) {
+    transition(ui, slot.with("panel_switch"), front);
+}
+
+/// Fade the new list in place after an insertion or removal. No stale
+/// row remains interactive, even on the first frame after a deletion.
+pub(super) fn rows(ui: &mut Ui, owner: Id, count: usize) {
+    transition(ui, owner.with("row_count"), count);
+}
+
+fn transition<T: Copy + Eq + Send + Sync + 'static>(ui: &mut Ui, slot: Id, front: T) {
     let time = now(ui);
     let (value, running) = ui.data_mut(|d| {
         let mode = d
             .get_temp::<MotionMode>(Id::new("panel_motion_mode"))
             .unwrap_or(MotionMode::Instant);
-        let (last, a) = d.get_temp_mut_or_insert_with(slot.with("panel_switch"), || {
+        let (last, a) = d.get_temp_mut_or_insert_with(slot, || {
             (front, PanelAnimation::at_rest(true))
         });
         if *last != front {
@@ -106,6 +116,33 @@ pub(super) fn switch(ui: &mut Ui, slot: Id, front: DockerTab) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn list_changes_fade_at_the_final_size_and_respect_reduced_motion() {
+        let ctx = crate::theme::ui_context();
+        let frame = |time, count, mode| {
+            let mut state = None;
+            let mut out = ctx.run_ui(egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            }, |ui| {
+                ui.data_mut(|d| d.insert_temp(Id::new("panel_motion_mode"), mode));
+                rows(ui, Id::new("paint_rows"), count);
+                let rect = ui.allocate_exact_size(egui::vec2(180., 28.), egui::Sense::click()).0;
+                state = Some((ui.opacity(), rect));
+            });
+            out.textures_delta.clear();
+            state.unwrap()
+        };
+        let (opacity, rect) = frame(0., 1, MotionMode::Full);
+        assert_eq!(opacity, 1.);
+        let added = frame(0.2, 2, MotionMode::Full);
+        assert!(added.0 < 1.);
+        assert_eq!(added.1, rect);
+        assert_eq!(frame(0.4, 2, MotionMode::Full), (1., rect));
+        assert!(frame(0.5, 1, MotionMode::Full).0 < 1.);
+        assert_eq!(frame(0.52, 1, MotionMode::Reduced), (1., rect));
+    }
+
     #[test]
     fn stacked_pages_keep_independent_transitions() {
         let ctx = crate::theme::ui_context();
