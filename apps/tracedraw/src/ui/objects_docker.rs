@@ -4296,7 +4296,7 @@ fn deletable_layer(app: &App) -> Option<LayerId> {
 /// The bar's Delete: the selected objects, else the active layer.
 pub fn delete_current(app: &mut App) {
     if !app.selection.is_empty() {
-        app.delete_selection();
+        crate::ui::dialogs::delete_or_confirm(app);
     } else if let Some(layer) = deletable_layer(app) {
         delete_layer(app, layer);
     }

@@ -5339,6 +5339,8 @@ fn menu_or_tool_name(app: &App, id: &str) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
+pub(super) mod overview;
+
 /// One row of the command list: a menu command or a toolbox tool.
 #[derive(Debug, Clone)]
 struct CommandItem {

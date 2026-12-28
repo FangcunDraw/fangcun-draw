@@ -1027,11 +1027,12 @@ pub(crate) fn apply_page_tab_action(app: &mut App, action: PageTabAction) {
             if app.settings.page_tabs_multi_select && app.picked_pages.len() > 1 =>
         {
             let picked = app.picked_pages.clone();
-            app.delete_picked_pages(&picked);
+            crate::ui::dialogs::confirm_pages(app, picked, None, false);
         }
         PageTabAction::Delete => {
             if app.doc().pages.len() > 1 {
-                app.delete_page();
+                let page = app.page;
+                crate::ui::dialogs::confirm_pages(app, vec![page], None, false);
             }
         }
         PageTabAction::SwitchOrientation => {
@@ -1369,8 +1370,14 @@ mod tests {
         app.undo();
         let back: Vec<_> = app.doc().pages.iter().map(|p| p.id).collect();
         assert_eq!(back, ids, "one undo puts them back");
-        // Delete Page in the tab menu deletes all three.
+        // The default choice cancels without losing the picked tabs.
         apply_page_tab_action(&mut app, A::Delete);
+        crate::ui::answer_removal(&mut app, false);
+        assert_eq!(app.picked_pages, picked);
+        assert_eq!(app.doc().pages.len(), 5);
+        // Confirming Delete Page in the tab menu deletes all three.
+        apply_page_tab_action(&mut app, A::Delete);
+        crate::ui::answer_removal(&mut app, true);
         let left: Vec<_> = app.doc().pages.iter().map(|p| p.id).collect();
         assert_eq!(left, vec![ids[0], ids[3]]);
         assert_eq!(app.page, ids[3]);
@@ -1415,6 +1422,8 @@ mod tests {
         let t = app.page_size();
         assert!((s.width - t.height).abs() < 1e-9 && (s.height - t.width).abs() < 1e-9);
         apply_page_tab_action(&mut app, A::Delete);
+        assert_eq!(app.doc().pages.len(), 4);
+        crate::ui::answer_removal(&mut app, true);
         assert_eq!(app.doc().pages.len(), 3);
         apply_page_tab_action(&mut app, A::Rename);
         assert!(matches!(app.dialog, Dialog::RenamePage { .. }));
@@ -1422,6 +1431,7 @@ mod tests {
         let mut one = App::headless();
         apply_page_tab_action(&mut one, A::Delete);
         assert_eq!(one.doc().pages.len(), 1);
+        assert!(matches!(one.dialog, Dialog::None));
     }
 
     fn frame(ctx: &egui::Context, f: impl FnOnce(&mut egui::Ui)) {

@@ -63,7 +63,7 @@ pub fn dialog_topic(d: &Dialog, options: OptionsPage) -> &'static str {
         }
         Dialog::MultipagePages { .. } => "pages-layout/multipage-view#choose-pages",
         Dialog::InsertPage { .. } => "pages-layout/pages#insert-page",
-        Dialog::DeletePage { .. } => "pages-layout/pages#delete-page",
+        Dialog::DeletePage { .. } | Dialog::ConfirmRemoval(_) => "pages-layout/pages#delete-page",
         Dialog::DuplicatePage { .. } => "pages-layout/pages#duplicate-page",
         Dialog::PageSize { .. } => "pages-layout/pages#page-size",
         Dialog::ObjectSize { .. } => "objects/transforming#transformations-docker",
