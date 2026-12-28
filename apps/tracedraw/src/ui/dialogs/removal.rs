@@ -48,8 +48,11 @@ impl Removal {
 }
 
 pub(crate) fn delete_or_confirm(app: &mut App) {
+    let Ok(page) = app.doc().page(app.page) else {
+        return;
+    };
     // A single-object deletion remains the regular editing command.
-    if let Some(page) = app.doc().page(app.page).filter(|_| app.selection.len() > 1) {
+    if app.selection.len() > 1 {
         let selected: std::collections::HashSet<_> = app.selection.iter().copied().collect();
         let mut shapes = page.layers.iter().flat_map(|l| &l.shapes).peekable();
         if shapes.peek().is_some() && shapes.all(|s| selected.contains(&s.id)) {
@@ -102,6 +105,38 @@ pub(crate) fn confirm_pages(
         Target::Tabs(ids)
     };
     Removal::ask(app, target, "dialog.delete_page", body);
+}
+
+#[test]
+fn clearing_a_page_requires_a_valid_page_and_the_reviewed_selection() {
+    use crate::tools::Tool;
+    use tracedraw_core::Point;
+
+    let mut app = App::headless();
+    app.tool = Tool::Rectangle;
+    app.create_box_shape(Point::new(10., 10.), Point::new(20., 20.));
+    let first = app.selection[0];
+    app.create_box_shape(Point::new(30., 10.), Point::new(40., 20.));
+    let second = app.selection[0];
+    app.select(vec![first, second]);
+
+    let page = app.page;
+    app.page = PageId(u64::MAX);
+    delete_or_confirm(&mut app);
+    app.page = page;
+    assert!(app.doc().find_shape(first).is_some());
+    assert!(app.doc().find_shape(second).is_some());
+
+    delete_or_confirm(&mut app);
+    let Dialog::ConfirmRemoval(request) = app.dialog.clone() else {
+        panic!("clearing both shapes should require confirmation");
+    };
+    app.select(vec![first]);
+    request.apply(&mut app);
+    assert!(app.doc().find_shape(first).is_some());
+    delete_or_confirm(&mut app);
+    assert!(app.doc().find_shape(first).is_none());
+    assert!(app.doc().find_shape(second).is_some());
 }
 
 #[test]
