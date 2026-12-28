@@ -929,8 +929,25 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         }
         for category in &categories {
             let on = filter.as_deref() == Some(category.as_str());
-            if TagChip::filter(ui, "preset.category", category, on).clicked() {
-                app.assistant_panel.preset_filter = Some(category.clone());
+            let response = TagChip::filter(ui, "preset.category", category, on);
+            if response.clicked() { app.assistant_panel.preset_filter = Some(category.clone()); }
+            response.dnd_set_drag_payload(category.clone());
+            if response.dnd_hover_payload::<String>().is_some() {
+                let rect = response.rect;
+                ui.painter().line_segment([egui::pos2(rect.left(), rect.top()), egui::pos2(rect.left(), rect.bottom())], egui::Stroke::new(2.0, Tokens::accent()));
+            }
+            if let Some(from) = response.dnd_release_payload::<String>() {
+                if from.as_str() != category {
+                    let previous = app.settings.assistant_presets.clone();
+                    if presets::reorder_categories(&mut app.settings.assistant_presets, &from, category) {
+                        app.assistant_panel.preset_order_undo = Some(previous); app.save_settings();
+                    }
+                }
+            }
+        }
+        if let Some(previous) = app.assistant_panel.preset_order_undo.as_ref() {
+            if ui.button(tr("preset.undo")).clicked() {
+                app.settings.assistant_presets = previous.clone(); app.assistant_panel.preset_order_undo = None; app.save_settings();
             }
         }
     });

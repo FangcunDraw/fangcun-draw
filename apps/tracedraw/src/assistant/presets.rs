@@ -488,6 +488,17 @@ pub fn categories(presets: &[Preset]) -> Vec<String> {
     out
 }
 
+pub fn reorder_categories(presets: &mut Vec<Preset>, from: &str, to: &str) -> bool {
+    if from == to { return false; }
+    let order = categories(presets);
+    let Some(fi) = order.iter().position(|c| c == from) else { return false; };
+    let Some(ti) = order.iter().position(|c| c == to) else { return false; };
+    let mut order = order; let category = order.remove(fi); order.insert(ti, category);
+    let mut output = Vec::with_capacity(presets.len());
+    for category in order { output.extend(presets.iter().filter(|p| p.category_label() == category).cloned()); }
+    if *presets == output { return false; } *presets = output; true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

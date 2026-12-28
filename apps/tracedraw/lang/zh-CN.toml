@@ -15791,3 +15791,5 @@ gallery_debug.ok = "已保存"
 gallery_debug.busy = "同步中"
 gallery_debug.warn = "空间不足"
 gallery_debug.error = "打开失败"
+
+preset.undo = "Undo category order"

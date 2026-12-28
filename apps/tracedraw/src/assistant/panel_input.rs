@@ -1041,6 +1041,7 @@ pub struct PanelState {
     pub folded_sections: crate::assistant::sections::FoldState,
     /// The preset being renamed, while its new name is typed (E11).
     pub preset_renaming: Option<String>,
+    pub preset_order_undo: Option<Vec<crate::assistant::presets::Preset>>,
     pub(crate) conversation: conversation::Conversation,
     next_plan_id: u64,
 }
