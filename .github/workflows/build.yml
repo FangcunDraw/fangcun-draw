@@ -106,6 +106,10 @@ jobs:
           done
       - name: Compile editor tests
         id: compile
+        # Optimize the two test invocations together, keeping the same test profile,
+        # assertions, overflow checks and cache restore settings.
+        env: &editor_test_profile
+          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
         shell: bash
         run: |
           cargo test -p tracedraw --lib --bins --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/build.jsonl"
@@ -128,52 +132,88 @@ jobs:
           import subprocess
           import time
           from concurrent.futures import ThreadPoolExecutor
+          from contextlib import nullcontext
           from pathlib import Path
+          from threading import Lock
 
           suite = os.environ["SUITE"]
           listing = subprocess.check_output([suite, "--list", "--format", "terse"], text=True)
           names = sorted(line[:-6] for line in listing.splitlines() if line.endswith(": test"))
           if len(names) < 4 or len(names) != len(set(names)):
               raise SystemExit("Incomplete or duplicate editor test list")
-          # Preserve the old one-based NR % 4 split. Keep independent processes
-          # and temp directories, with at most two suites sharing the CPU budget.
-          cores = len(os.sched_getaffinity(0))
-          workers = 2 if cores >= 4 else 1
-          threads = cores // workers
 
-          def run_shard(index):
-              tests = names[(index - 1) % 4::4]
-              folder = Path(os.environ["RUNNER_TEMP"]) / f"editor-shard-{index}"
+          # Keep the one-based NR % 4 groups for accounting. These names are
+          # scheduling hints only. New and renamed tests always enter the queue.
+          slow = [
+              "ui::tests::every_tool_survives_pointer_input",
+              "ui::menus::tests::every_menu_item_runs_without_panicking",
+              "ui::tip_audit::every_bar_docker_dialog_and_options_control_has_a_tip",
+              "trace_preview::tests::ok_places_the_trace_the_preview_shows",
+              "trace_bench::trace_quality_benchmark",
+              "ui::tip_audit::an_options_control_shows_one_tip",
+              "pick_drag_tests::the_trace_dialog_rests_once_the_trace_is_in",
+          ]
+          shards = [names[(i - 1) % 4::4] for i in range(4)]
+          batches = [(i, [name]) for name in slow for i, shard in enumerate(shards) if name in shard]
+          for i, shard in enumerate(shards):
+              display = [name for name in shard if name.startswith("x11_")]
+              if display:
+                  batches.append((i, display))
+              rest = [name for name in shard if name not in slow and not name.startswith("x11_")]
+              # Stripe each batch across modules to spread out other expensive UI tests.
+              count = (len(rest) + 255) // 256
+              batches.extend((i, rest[n::count]) for n in range(count))
+          for i, shard in enumerate(shards):
+              planned = sorted(t for j, batch in batches if i == j for t in batch)
+              if not shard or planned != shard:
+                  raise SystemExit(f"Missing or duplicate tests in shard {i}")
+
+          # One harness thread per slot. Serialize X11 batches across processes.
+          workers = min(4, len(os.sched_getaffinity(0)))
+          display_lock = Lock()
+
+          def run_batch(item):
+              number, (index, tests) = item
+              folder = Path(os.environ["RUNNER_TEMP"]) / f"editor-shard-{index}-{number}"
               folder.mkdir()
-              start = time.monotonic()
-              print(f"Shard {index}: {len(tests)} of {len(names)} tests, {threads} threads", flush=True)
-              with (folder / "results.txt").open("w") as log:
-                  result = subprocess.run(
-                      [suite, "--exact", "--format", "pretty", "--color", "never",
-                       f"--test-threads={threads}", *tests],
-                      env=dict(os.environ, TMPDIR=str(folder)),
-                      stdout=log, stderr=subprocess.STDOUT,
-                  )
+              label = tests[0] if len(tests) == 1 else f"batch {number}"
+              with display_lock if tests[0].startswith("x11_") else nullcontext():
+                  start = time.monotonic()
+                  print(f"Shard {index}: {label}, {len(tests)} tests", flush=True)
+                  with (folder / "results.txt").open("w") as log:
+                      result = subprocess.run(
+                          [suite, "--exact", "--format", "pretty", "--color", "never",
+                           "--test-threads=1", *tests],
+                          env=dict(os.environ, TMPDIR=str(folder)),
+                          stdout=log, stderr=subprocess.STDOUT,
+                      )
               output = (folder / "results.txt").read_text(errors="replace")
               totals = re.search(r"^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored;", output, re.M)
               ok = result.returncode == 0 and totals and sum(map(int, totals.groups())) == len(tests)
               seconds = round(time.monotonic() - start)
-              print(f"Shard {index}: {'passed' if ok else 'failed or incomplete'} in {seconds}s", flush=True)
-              return index, len(tests), bool(ok), seconds, output
+              print(f"Shard {index}: {label} {'passed' if ok else 'failed or incomplete'} in {seconds}s", flush=True)
+              return index, label, bool(ok), seconds, output
 
+          started = time.monotonic()
           with ThreadPoolExecutor(max_workers=workers) as pool:
-              results = list(pool.map(run_shard, range(4)))
+              results = list(pool.map(run_batch, enumerate(batches)))
+          elapsed = round(time.monotonic() - started)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              print(f"### Editor suite ({len(names)} tests)", file=summary)
-              for index, count, ok, seconds, output in results:
+              print(f"### Editor suite ({len(names)} tests, {workers} slots, {elapsed}s elapsed)", file=summary)
+              for i, shard in enumerate(shards):
+                  passed = all(ok for j, _, ok, _, _ in results if j == i)
+                  print(f"- Shard {i}: {len(shard)} tests, {'passed' if passed else 'failed or incomplete'}", file=summary)
+              for index, label, ok, seconds, output in results:
                   status = "passed" if ok else "failed or incomplete"
-                  print(f"- Shard {index}: {count} tests, {seconds}s, {status}", file=summary)
-                  print(f"::group::Shard {index} ({status})")
+                  if label in slow:
+                      print(f"- {label}: {seconds}s, {status}", file=summary)
+                  print(f"::group::Shard {index} {label} ({status}, {seconds}s)")
                   print(output)
                   print("::endgroup::")
           if not all(row[2] for row in results):
               raise SystemExit("Editor tests failed or the executed counts did not match the list")
       - name: Run editor binary tests
+        env: *editor_test_profile
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: cargo test -p tracedraw --bins --no-fail-fast
 
