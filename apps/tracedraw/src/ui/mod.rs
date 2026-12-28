@@ -51,6 +51,7 @@ pub mod cursors;
 pub mod curve_edit;
 pub mod defaults_dialog;
 pub mod detached;
+mod mini_map;
 pub mod dialogs;
 mod imposition_wizard;
 pub mod dimension_bar;
@@ -1869,6 +1870,31 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
             }
         }
     }
+    // The Grid page view: a press on another page's box makes it
+    // current before the tool sees the press, as a press on a page of
+    // the Multipage View does (E151 #467).
+    if two_fingers.is_none()
+        && !app.multipage
+        && !app.page_batch.picking
+        && app.active_plugin_canvas_tool().is_none()
+    {
+        let press = ui.input(|i| {
+            i.pointer
+                .primary_pressed()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        });
+        let on_canvas = |s: &egui::Pos2| {
+            canvas_rect.contains(*s)
+                && ui
+                    .ctx()
+                    .layer_id_at(*s)
+                    .is_none_or(|l| l == response.layer_id)
+        };
+        if let Some(s) = press.filter(on_canvas) {
+            app.grid_view_press(s);
+        }
+    }
     if two_fingers.is_none()
         && !rulers::ruler_drag(app, ui)
         && !app.comments_pointer(&response)
@@ -1926,6 +1952,8 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
     // Scrollbars, document navigator, page tabs, Navigator button.
     window_bars::window_bars(app, ui, full, canvas_rect, ruler);
     help_strip::draw(app, ui, canvas_rect);
+    // The mini map in the canvas's bottom right corner (E147).
+    mini_map::mini_map(app, ui, canvas_rect);
 
     if app.show_rulers {
         rulers::rulers(app, ui, full);

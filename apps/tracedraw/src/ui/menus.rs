@@ -7300,6 +7300,12 @@ fn window_menu(app: &mut App, ui: &mut Ui) {
     });
     sep(ui);
     sub_hinted(ui, "menu.window.dockers", |ui| panels_menu(app, ui));
+    // E161: the panels and their widths back as at the first start, at
+    // once; the status line says it is done. The Window menu shares the
+    // button's text.
+    if item(ui, "ui.reset_layout", "", true) {
+        app.reset_window_layout();
+    }
     // The Objects panel folded to the selection's layers, or to its
     // layers alone, with keys of one's own (#5800).
     if item(ui, "menu.window.collapse_layer", "", !app.selection.is_empty()) {
