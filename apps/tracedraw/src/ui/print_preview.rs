@@ -2295,9 +2295,25 @@ pub struct InlinePreview {
     key: String,
     sheets: Document,
     pub sheet: usize,
-    /// The picture of a sheet: its index, the pixels per millimetre it
-    /// was drawn at, the texture.
-    texture: Option<(usize, u32, egui::TextureHandle)>,
+    high_contrast: bool,
+    texture: Option<(InlineTextureKey, egui::TextureHandle)>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct InlineTextureKey {
+    sheet: usize,
+    pixels_per_mm: u32,
+    high_contrast: bool,
+}
+
+impl InlinePreview {
+    fn texture_key(&self, pixels_per_mm: f64) -> InlineTextureKey {
+        InlineTextureKey {
+            sheet: self.sheet,
+            pixels_per_mm: (pixels_per_mm * 1000.0).round() as u32,
+            high_contrast: self.high_contrast,
+        }
+    }
 }
 
 /// The size of the Print dialog's preview, points.
@@ -2326,6 +2342,8 @@ pub fn inline_preview(app: &mut App, ui: &mut Ui, st: &PrintState) {
     let n = ip.sheets.pages.len();
     ip.sheet = ip.sheet.min(n.saturating_sub(1));
     ui.vertical(|ui| {
+        ui.checkbox(&mut ip.high_contrast, tr("options.theme_high_contrast"))
+            .rich_tip(tr("print.inline_preview_desc"));
         let width = ui.available_width().min(INLINE_SIZE.x);
         let size = egui::vec2(width, width * INLINE_SIZE.y / INLINE_SIZE.x);
         let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -2340,25 +2358,25 @@ pub fn inline_preview(app: &mut App, ui: &mut Ui, st: &PrintState) {
             let sheet = egui::Rect::from_center_size(area.center(), egui::vec2(w, h));
             let ppp = ui.ctx().pixels_per_point();
             let px = (zoom * f64::from(ppp)).max(0.05);
-            let px_key = (px * 1000.0).round() as u32;
+            let texture_key = ip.texture_key(px);
             if ip
                 .texture
                 .as_ref()
-                .is_none_or(|(i, k, _)| *i != ip.sheet || *k != px_key)
+                .is_none_or(|(key, _)| *key != texture_key)
             {
                 let whole =
                     tracedraw_core::geometry::Rect::new(0.0, 0.0, size.width, size.height);
                 ip.texture = render_part(page, whole, px).map(|img| {
                     let tex = ui.ctx().load_texture(
                         "print_inline_preview",
-                        img,
+                        preview_contrast(img, ip.high_contrast),
                         egui::TextureOptions::LINEAR,
                     );
-                    (ip.sheet, px_key, tex)
+                    (texture_key, tex)
                 });
             }
             painter.rect_filled(sheet, 0.0, egui::Color32::WHITE);
-            if let Some((_, _, tex)) = &ip.texture {
+            if let Some((_, tex)) = &ip.texture {
                 painter.image(
                     tex.id(),
                     sheet,
@@ -2400,8 +2418,20 @@ pub fn inline_preview(app: &mut App, ui: &mut Ui, st: &PrintState) {
     app.print_inline = Some(ip);
 }
 
-/// The part `part` (mm, y up) of the sheet as a bitmap of `px_per_mm`
-/// pixels per millimetre on white paper.
+#[cfg(test)]
+#[test]
+fn inline_preview_contrast_changes_the_texture_key() {
+    let mut preview = InlinePreview::default();
+    let color = preview.texture_key(2.0);
+    assert!(!color.high_contrast);
+    preview.high_contrast = true;
+    let contrast = preview.texture_key(2.0);
+    assert_ne!(color, contrast);
+    assert_eq!(color.sheet, contrast.sheet);
+    assert_eq!(color.pixels_per_mm, contrast.pixels_per_mm);
+}
+
+/// Convert the preview pixels to black or white when high contrast is enabled.
 pub(super) fn preview_contrast(mut image: egui::ColorImage, enabled: bool) -> egui::ColorImage {
     if enabled {
         for pixel in &mut image.pixels {
@@ -2428,6 +2458,8 @@ fn high_contrast_preview_uses_paper_white_and_preserves_default_pixels() {
     assert_eq!(preview_contrast(image, true).pixels, [Color32::BLACK, Color32::WHITE, Color32::WHITE]);
 }
 
+/// The part `part` (mm, y up) of the sheet as a bitmap of `px_per_mm`
+/// pixels per millimetre on white paper.
 fn render_part(
     page: &tracedraw_core::document::Page,
     part: tracedraw_core::geometry::Rect,
