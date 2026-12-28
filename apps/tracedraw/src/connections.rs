@@ -506,6 +506,8 @@ mod tests {
         // Settings written before E136 carry no usage at all.
         let bare: Connections = serde_json::from_str(r#"{"text":{},"image":{}}"#).unwrap();
         assert_eq!(bare.usage, Usage::default());
+    }
+
     fn bookmarked() -> Connection {
         let mut conn = ready(Connection::default());
         conn.name = "Planner".into();
