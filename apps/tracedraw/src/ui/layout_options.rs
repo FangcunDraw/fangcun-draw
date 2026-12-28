@@ -1572,8 +1572,10 @@ pub(crate) fn guide_text(app: &App, g: &Guide) -> String {
     }
 }
 
-/// A selectable list of the page's guidelines (only those of `kind` when
-/// given). Clicking selects the guideline on the page too.
+/// A list of the page's guidelines (only those of `kind` when given),
+/// one management row each: its colour, its own show and lock switches
+/// and delete button, and its type and position. A click on the row
+/// selects the guideline on the page too.
 fn guide_list(app: &mut App, ui: &mut Ui, kind: Option<GuideKind>, height: f32) {
     let guides = app.page_guides();
     let frame = egui::Frame::new()
@@ -1595,57 +1597,154 @@ fn guide_list(app: &mut App, ui: &mut Ui, kind: Option<GuideKind>, height: f32) 
                 let kind = if grouped { None } else { kind };
                 let mut order: Vec<usize> = (0..guides.len()).collect();
                 if grouped {
-                    order.sort_by_key(|&i| GuideKind::ALL.iter().position(|k| *k == GuideKind::of(&guides[i].line)));
+                    order.sort_by_key(|&i| {
+                        GuideKind::ALL
+                            .iter()
+                            .position(|k| *k == GuideKind::of(&guides[i].line))
+                    });
                 }
                 let shown: Vec<usize> = order
                     .iter()
                     .copied()
                     .filter(|&i| kind.is_none_or(|k| k == GuideKind::of(&guides[i].line)))
                     .collect();
+                if guides.is_empty() {
+                    ui.label(
+                        egui::RichText::new(tr("guides.empty"))
+                            .color(Tokens::text_dim())
+                            .size(11.0),
+                    );
+                }
                 let mut heading: Option<GuideKind> = None;
                 for &i in &shown {
                     let g = &guides[i];
                     let gk = GuideKind::of(&g.line);
                     if grouped && heading != Some(gk) {
                         heading = Some(gk);
-                        ui.label(egui::RichText::new(tr(gk.key())).strong().color(Tokens::ACCENT));
+                        ui.label(
+                            egui::RichText::new(tr(gk.key()))
+                                .strong()
+                                .color(Tokens::ACCENT),
+                        );
                     }
-                    let selected = app.selected_guides.contains(&i);
-                    let mut text = guide_text(app, g);
-                    if kind.is_none() && !grouped {
-                        text = format!("{}  {}", tr(gk.key()), text);
-                    }
-                    if g.locked {
-                        text.push_str(&format!("  ({})", tr("guides.locked")));
-                    }
-                    let r = ui.selectable_label(selected, text);
-                    if r.clicked() {
-                        let (ctrl, shift) =
-                            ui.input(|i| (i.modifiers.command, i.modifiers.shift));
-                        // Shift+click: every guideline listed from the one
-                        // clicked last to this one (#2883).
-                        let range = shift
-                            .then(|| shift_range(&shown, &app.selected_guides, i, ctrl))
-                            .flatten();
-                        if let Some(sel) = range {
-                            app.selected_guides = sel;
-                        } else if ctrl {
-                            if selected {
-                                app.selected_guides.retain(|j| *j != i);
-                            } else {
-                                app.selected_guides.push(i);
-                            }
-                        } else {
-                            app.selected_guides = vec![i];
-                        }
-                        app.guide_rotate = None;
-                        let mut form = app.guide_form;
-                        form.load(app, &g.line);
-                        app.guide_form = form;
-                    }
+                    guide_row(app, ui, i, g, &shown, kind.is_none() && !grouped);
                 }
             });
     });
+}
+
+/// One management row of the list: its colour swatch, its own show and
+/// lock switches and delete button, then its type and position, cut
+/// short with an ellipsis when the panel is narrow. A click on the text
+/// selects the guideline on the page (Shift and Ctrl as in the list),
+/// as before. The switches work on this guideline alone, one undo step
+/// each; the delete refuses a locked one.
+fn guide_row(
+    app: &mut App,
+    ui: &mut Ui,
+    i: usize,
+    g: &Guide,
+    shown: &[usize],
+    with_kind: bool,
+) {
+    let selected = app.selected_guides.contains(&i);
+    let colour = crate::canvas::to_color32(app.guide_color(g));
+    let mut text = guide_text(app, g);
+    if with_kind {
+        text = format!("{}  {}", tr(GuideKind::of(&g.line).key()), text);
+    }
+    if g.locked {
+        text.push_str(&format!("  ({})", tr("guides.locked")));
+    }
+    let mut text = egui::RichText::new(text).size(12.0);
+    if g.hidden {
+        text = text.color(Tokens::text_dim());
+    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        let (sw, _) =
+            ui.allocate_exact_size(egui::vec2(12.0, 18.0), egui::Sense::hover());
+        ui.painter().rect_filled(
+            egui::Rect::from_center_size(sw.center(), egui::vec2(10.0, 10.0)),
+            2.0,
+            colour,
+        );
+        let eye = row_switch(ui, tr("docker.show_hide"), |ui, r| {
+            crate::ui::objects_docker::paint_eye(ui, r, !g.hidden);
+        });
+        let lock = row_switch(ui, tr("docker.lock_guides"), |ui, r| {
+            crate::ui::objects_docker::paint_padlock(
+                ui.painter(),
+                r,
+                g.locked,
+                if g.locked {
+                    Tokens::icon()
+                } else {
+                    Tokens::icon_off()
+                },
+            );
+        });
+        // The text fills the row but for the delete button at its end,
+        // and is cut short with an ellipsis when it does not fit.
+        let rest = (ui.available_width() - 21.0).max(40.0);
+        let label = ui.add_sized(
+            [rest, 18.0],
+            egui::Button::selectable(selected, text).truncate(),
+        );
+        let delete = row_switch(ui, tr("guides.row_delete_tip"), |ui, r| {
+            let cross = r.shrink(5.0);
+            let stroke = egui::Stroke::new(1.25, Tokens::text_dim());
+            ui.painter()
+                .line_segment([cross.left_top(), cross.right_bottom()], stroke);
+            ui.painter()
+                .line_segment([cross.right_top(), cross.left_bottom()], stroke);
+        });
+        if eye {
+            app.set_guide_hidden(i, !g.hidden);
+        }
+        if lock {
+            app.set_guides_locked(&[i], !g.locked);
+        }
+        if delete && !app.delete_guide(i) {
+            app.status = tr("status.guideline_locked");
+        }
+        if label.clicked() {
+            let (ctrl, shift) = ui.input(|in_| (in_.modifiers.command, in_.modifiers.shift));
+            // Shift+click: every guideline listed from the one clicked
+            // last to this one (#2883).
+            let range = shift
+                .then(|| shift_range(shown, &app.selected_guides, i, ctrl))
+                .flatten();
+            if let Some(sel) = range {
+                app.selected_guides = sel;
+            } else if ctrl {
+                if selected {
+                    app.selected_guides.retain(|j| *j != i);
+                } else {
+                    app.selected_guides.push(i);
+                }
+            } else {
+                app.selected_guides = vec![i];
+            }
+            app.guide_rotate = None;
+            let mut form = app.guide_form;
+            form.load(app, &g.line);
+            app.guide_form = form;
+        }
+    });
+}
+
+/// One small switch in a list row: `paint` draws it in the square and
+/// `tip` names it; true when clicked.
+fn row_switch(
+    ui: &mut Ui,
+    tip: String,
+    paint: impl FnOnce(&Ui, egui::Rect),
+) -> bool {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+    paint(ui, r);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip.clone()));
+    resp.rich_tip(tip).clicked()
 }
 
 /// The guidelines a Shift+click on `clicked` selects in a list showing
@@ -1713,6 +1812,44 @@ pub fn guidelines_docker(app: &mut App, ui: &mut Ui) {
             .rich_tip(tr("guides.show_tip"));
         ui.itoggle(&mut app.snap.guides, "guides.snap")
             .rich_tip(tr("guides.snap_tip"));
+    });
+    // The management card's quick actions: a horizontal or vertical line
+    // through the middle of the page in one click (one undo step, the
+    // guideline selected), and every unlocked guideline of the page at
+    // once (the locked ones stay).
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .ibutton("guides.add_h")
+            .rich_tip(tr("guides.add_h"))
+            .clicked()
+        {
+            app.add_quick_guide(true);
+        }
+        if ui
+            .ibutton("guides.add_v")
+            .rich_tip(tr("guides.add_v"))
+            .clicked()
+        {
+            app.add_quick_guide(false);
+        }
+        let unlocked = app.page_guides().iter().any(|g| !g.locked);
+        if ui
+            .add_enabled(
+                unlocked,
+                crate::ui::btn_icons::Ib::new("guides.delete_all"),
+            )
+            .rich_tip(crate::ui::tips::pair(
+                "guides.delete_all",
+                "guides.delete_all_tip",
+            ))
+            .rich_disabled_tip(crate::ui::tips::pair(
+                "guides.delete_all",
+                "guides.delete_all_tip",
+            ))
+            .clicked()
+        {
+            app.delete_all_page_guides();
+        }
     });
     ui.add_space(4.0);
     app.sync_guide_form();
@@ -2034,6 +2171,62 @@ mod tests {
         // Another page: nothing to undo there.
         steps.watch(tracedraw_core::PageId(999), false, &[]);
         assert!(steps.undo.is_empty() && steps.redo.is_empty());
+    }
+
+    /// The management card (#461): a quick Add puts a horizontal and a
+    /// vertical guideline through the middle of the page and selects
+    /// them; a row's delete takes its guideline in one undo step, a
+    /// locked one refuses; hidden, locked and the guideline's own
+    /// colour survive the document JSON, and a guideline of an older
+    /// file without them reads as unlocked and shown.
+    #[test]
+    fn the_guides_card_adds_deletes_locks_and_round_trips() {
+        let mut app = App::headless();
+        let size = app.page_size();
+        app.add_quick_guide(true);
+        assert_eq!(
+            app.page_guides()[0].line,
+            GuideLine::Horizontal {
+                y: size.height / 2.0
+            }
+        );
+        assert_eq!(app.selected_guides, vec![0]);
+        app.selected_guides.clear();
+        app.add_quick_guide(false);
+        assert_eq!(
+            app.page_guides()[1].line,
+            GuideLine::Vertical {
+                x: size.width / 2.0
+            }
+        );
+        assert_eq!(app.selected_guides, vec![1]);
+        // A row's own colour, show and lock switches.
+        let red = Color::rgb8(200, 30, 30);
+        assert!(app.edit_selected_guides("Guideline Color", |g| g.color = Some(red)));
+        app.set_guide_hidden(1, true);
+        app.set_guides_locked(&[1], true);
+        let second = &app.page_guides()[1];
+        assert!(second.hidden && second.locked && second.color == Some(red));
+        // The locked row refuses its delete; the unlocked one goes.
+        assert!(!app.delete_guide(1));
+        assert_eq!(app.page_guides().len(), 2);
+        let steps = app.engine.history_labels().0.len();
+        assert!(app.delete_guide(0));
+        assert_eq!(app.page_guides().len(), 1);
+        assert_eq!(
+            app.engine.history_labels().0.len(),
+            steps + 1,
+            "one undo step"
+        );
+        app.undo();
+        assert_eq!(app.page_guides().len(), 2);
+        // The flags and the colour survive the document JSON.
+        let json = serde_json::to_string(&app.page_guides()).expect("json");
+        let back: Vec<Guide> = serde_json::from_str(&json).expect("read back");
+        assert_eq!(back, app.page_guides());
+        let bare: Guide =
+            serde_json::from_str(r#"{"dir":"horizontal","y":12.0}"#).expect("old file");
+        assert!(!bare.locked && !bare.hidden && bare.color.is_none());
     }
 
     /// Shift+click in the guideline list (#2883).

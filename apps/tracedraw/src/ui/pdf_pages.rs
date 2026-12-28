@@ -434,51 +434,68 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PdfPagesState, close: &mut 
             &[("name", &name), ("n", &count.to_string())],
         ));
         ui.add_space(6.0);
-        ui.label(tr("pdf_pages.pages"));
-        ui.radio_value(&mut st.all, true, tr("pdf_pages.all"));
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut st.all, false, tr("pdf_pages.range"));
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut st.range)
-                    .desired_width(160.0)
-                    .id(egui::Id::new("pdf_pages_range")),
-            );
-            if field.changed() || field.gained_focus() {
-                st.all = false;
-            }
-            field.rich_tip(tr("pdf_pages.range_tip"));
-        });
-        // Each page with its size; ticking one changes the list above.
-        let chosen = st.chosen();
-        egui::ScrollArea::vertical()
-            .max_height(180.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                for (i, p) in st.pdf.pages.iter().enumerate() {
-                    let mut on = chosen.contains(&i);
-                    let label = format!(
-                        "{}: {}",
-                        trf("doc.page_n", &[("n", &(i + 1).to_string())]),
-                        size_text(app, p.size)
-                    );
-                    if ui.checkbox(&mut on, label).changed() {
-                        let mut picked: Vec<usize> =
-                            chosen.iter().copied().filter(|&k| k != i).collect();
-                        if on {
-                            picked.push(i);
-                        }
-                        st.range = page_list_text(&picked);
-                        st.all = false;
-                    }
+        let dim = |text: String| {
+            RichText::new(text)
+                .size(11.0)
+                .color(crate::theme::Tokens::text_dim())
+        };
+        crate::ui::dialogs::group(ui, &tr("ui.import_group_pages"), |ui| {
+            ui.label(dim(tr("pdf_pages.range_tip")));
+            ui.radio_value(&mut st.all, true, tr("pdf_pages.all"));
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut st.all, false, tr("pdf_pages.range"));
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut st.range)
+                        .desired_width(160.0)
+                        .id(egui::Id::new("pdf_pages_range")),
+                );
+                if field.changed() || field.gained_focus() {
+                    st.all = false;
                 }
+                field.rich_tip(tr("pdf_pages.range_tip"));
             });
+            // Each page with its size; ticking one changes the list above.
+            let chosen = st.chosen();
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for (i, p) in st.pdf.pages.iter().enumerate() {
+                        let mut on = chosen.contains(&i);
+                        let label = format!(
+                            "{}: {}",
+                            trf("doc.page_n", &[("n", &(i + 1).to_string())]),
+                            size_text(app, p.size)
+                        );
+                        if ui.checkbox(&mut on, label).changed() {
+                            let mut picked: Vec<usize> =
+                                chosen.iter().copied().filter(|&k| k != i).collect();
+                            if on {
+                                picked.push(i);
+                            }
+                            st.range = page_list_text(&picked);
+                            st.all = false;
+                        }
+                    }
+                });
+        });
+        crate::ui::dialogs::group(ui, &tr("ui.import_group_scale"), |ui| {
+            ui.label(dim(tr("pdf_pages.where")));
+            ui.radio_value(&mut st.new_pages, true, tr("pdf_pages.new_pages"))
+                .rich_tip(tr("pdf_pages.new_pages_tip"));
+            ui.radio_value(&mut st.new_pages, false, tr("pdf_pages.current_page"))
+                .rich_tip(tr("pdf_pages.current_page_tip"));
+        });
+        // What the import will bring, kept up to date while the options
+        // change, above the confirmation buttons.
         let chosen = st.chosen();
-        ui.add_space(6.0);
-        ui.label(tr("pdf_pages.where"));
-        ui.radio_value(&mut st.new_pages, true, tr("pdf_pages.new_pages"))
-            .rich_tip(tr("pdf_pages.new_pages_tip"));
-        ui.radio_value(&mut st.new_pages, false, tr("pdf_pages.current_page"))
-            .rich_tip(tr("pdf_pages.current_page_tip"));
+        ui.label(dim(trf(
+            "ui.import_summary",
+            &[
+                ("pages", &chosen.len().to_string()),
+                ("range", &page_list_text(&chosen)),
+            ],
+        )));
         if st.none_chosen && chosen.is_empty() {
             ui.label(RichText::new(tr("pdf_pages.none_chosen")).color(Tokens::error()));
         }
@@ -533,6 +550,22 @@ pub(crate) mod tests {
             chosen_pages(false, &page_list_text(&[0, 2, 3]), 4),
             [0, 2, 3]
         );
+    }
+
+    /// The page-range option: all pages whatever the range says, the
+    /// first few pages typed as 1-N, and bad input that falls back to
+    /// nothing chosen (a stray word only skips itself).
+    #[test]
+    fn page_range_option_reads_all_first_n_and_falls_back_on_bad_input() {
+        assert_eq!(chosen_pages(true, "9", 3), vec![0, 1, 2]);
+        assert_eq!(chosen_pages(true, "x", 3), vec![0, 1, 2]);
+        assert_eq!(chosen_pages(false, "1-2", 5), vec![0, 1]);
+        assert_eq!(chosen_pages(false, "1", 5), vec![0]);
+        assert!(chosen_pages(false, "x", 5).is_empty());
+        assert!(chosen_pages(false, "0", 5).is_empty());
+        assert!(chosen_pages(false, "6-9", 5).is_empty());
+        assert!(chosen_pages(false, "", 5).is_empty());
+        assert_eq!(chosen_pages(false, "1, x, 3", 5), vec![0, 2]);
     }
 
     /// A PDF of three pages of different sizes, each with as many

@@ -10904,7 +10904,7 @@ fn border_grommet_dialog(
 }
 
 /// A titled box around a group of fields.
-fn group(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+pub(crate) fn group(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .stroke(egui::Stroke::new(1.0, egui::Color32::from_gray(0xC8)))
         .inner_margin(egui::Margin::same(6))

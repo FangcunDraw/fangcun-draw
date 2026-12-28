@@ -279,11 +279,25 @@ again. With the master page's guidelines chosen they go there
 
 ### Guidelines panel
 
-Show and Snap toggles, Guideline type (horizontal, vertical, angled), the
-x, y and angle fields (counted from the ruler origin), Add and Modify, the
-list of the page's guidelines of that type (Ctrl+click selects several),
-Delete, Lock or Unlock, and the colour and style of the selected
-guidelines (the default colour when none is selected). The fields hold
+Show and Snap toggles; the quick actions of the management card: Add
+horizontal line and Add vertical line (a guideline through the middle of
+the page in one click, selected, one undo step,
+`App::add_quick_guide`) and Delete All (every unlocked guideline of the
+page, the locked ones stay, `guides.delete_all_tip`); Guideline type
+(horizontal, vertical, angled), the x, y and angle fields (counted from
+the ruler origin), Add and Modify, the list of the page's guidelines of
+that type (Ctrl+click selects several), Delete, Lock or Unlock, and the
+colour and style of the selected guidelines (the default colour when
+none is selected). An empty page says so (`guides.empty`).
+
+Every row of the list manages its guideline alone: its colour swatch,
+its own show and lock switches (`App::set_guide_hidden`,
+`App::set_guides_locked`, one undo step each) and a delete button
+(`App::delete_guide`, which refuses a locked one and says so), then its
+type and position, cut short with an ellipsis in a narrow panel. A click
+on the row selects the guideline on the page as before.
+
+The fields hold
 the values of the one selected guideline and follow the selection
 (`App::sync_guide_form`); a value typed in x, y or angle moves that
 guideline as soon as it is entered (Enter or leaving the field), with no

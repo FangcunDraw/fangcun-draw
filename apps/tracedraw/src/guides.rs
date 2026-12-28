@@ -453,6 +453,49 @@ impl App {
         self.run(Command::AddGuide { page, guide });
     }
 
+    /// The management card's quick Add: a horizontal or vertical
+    /// guideline through the middle of the page, selected, one undo
+    /// step. It only adds; nothing is moved.
+    pub fn add_quick_guide(&mut self, horizontal: bool) {
+        let size = self.page_size();
+        let line = if horizontal {
+            GuideLine::Horizontal {
+                y: size.height / 2.0,
+            }
+        } else {
+            GuideLine::Vertical {
+                x: size.width / 2.0,
+            }
+        };
+        self.guide_form_from = None;
+        self.add_guide(Guide::from(line));
+        self.selected_guides = vec![self.page_guides().len().saturating_sub(1)];
+        self.guide_rotate = None;
+        self.guide_form_for = self.selected_guides.first().copied();
+        let mut form = self.guide_form;
+        form.load(self, &line);
+        self.guide_form = form;
+    }
+
+    /// Delete one guideline of the page (or of the master page, while
+    /// those are edited) by its index in the list. False when it is not
+    /// there or is locked.
+    pub fn delete_guide(&mut self, index: usize) -> bool {
+        let guides = self.page_guides();
+        let Some(g) = guides.get(index) else {
+            return false;
+        };
+        if g.locked {
+            return false;
+        }
+        let mut rest = guides.clone();
+        rest.remove(index);
+        self.selected_guides.clear();
+        self.guide_rotate = None;
+        self.set_guides(rest, "Delete Guideline");
+        true
+    }
+
     /// Replace the page's guidelines (or the master page's, while those
     /// are edited) in one undoable step.
     pub fn set_guides(&mut self, guides: Vec<Guide>, label: &'static str) {
@@ -556,23 +599,6 @@ impl App {
             form.load(self, &g.line);
             self.guide_form = form;
         }
-    }
-
-    pub fn delete_guide(&mut self, index: usize) {
-        if self.edit_master_guides {
-            let mut guides = self.doc().master_guides.clone();
-            if index < guides.len() {
-                guides.remove(index);
-                let _ = self
-                    .engine
-                    .run_with_label(&Command::SetMasterGuides { guides }, "Delete Guideline");
-            }
-        } else {
-            let page = self.page;
-            self.run(Command::DeleteGuide { page, index });
-        }
-        self.selected_guides.clear();
-        self.guide_rotate = None;
     }
 
     /// Delete the selected guidelines that are not locked. Returns false
