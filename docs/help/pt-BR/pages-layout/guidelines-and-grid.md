@@ -70,14 +70,21 @@ O painel [[docker.guidelines]] coloca linhas-guia por coordenadas. Abra-o em
 ![O painel Linhas-guia](../../img/pages-layout-guidelines-and-grid-guidelines-docker.png)
 
 1. [[guides.show]] e [[guides.snap]] ativam as linhas-guia e o encaixe nelas.
-2. Escolha o [[guides.type]]: horizontal, vertical ou inclinada.
-3. Digite a posição ([[guides.x]], [[guides.y]], e o [[guides.angle]] para uma
+2. Use [[guides.add_h]] ou [[guides.add_v]] para inserir uma linha-guia
+   horizontal ou vertical no centro da página com um clique.
+   [[guides.delete_all]] remove todas as linhas-guia da página, exceto as
+   bloqueadas. Cada ação pode ser desfeita em um só passo.
+3. Escolha o [[guides.type]]: horizontal, vertical ou inclinada.
+4. Digite a posição ([[guides.x]], [[guides.y]], e o [[guides.angle]] para uma
    inclinada), contada a partir da origem da régua.
-4. Clique em [[guides.add]] para acrescentar uma linha-guia, ou selecione uma na
+5. Clique em [[guides.add]] para acrescentar uma linha-guia, ou selecione uma na
    lista e clique em [[guides.modify]] para movê-la.
 
 A lista mostra as linhas-guia da página desse tipo (<kbd>Ctrl</kbd>+clique para
-selecionar várias). [[guides.delete]], [[guides.lock]] e [[guides.unlock]]
+selecionar várias). Cada linha exibe a cor da linha-guia e tem controles
+para mostrá-la, bloqueá-la ou excluí-la. O texto indica a posição e é
+abreviado quando o painel fica estreito.
+[[guides.delete]], [[guides.lock]] e [[guides.unlock]]
 agem sobre as selecionadas, e [[guides.color]] e [[guides.style]]
 ([[guides.style_solid]], [[guides.style_dashed]], [[guides.style_dotted]] ou
 [[guides.style_dash_dot]]) mudam a aparência delas.
