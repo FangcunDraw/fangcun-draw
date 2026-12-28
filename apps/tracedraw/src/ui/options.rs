@@ -4574,6 +4574,20 @@ fn reset_panel_widths(app: &mut App, ui: &mut Ui) -> egui::Response {
     reset
 }
 
+/// E161: reset the whole window layout (panels, widths, floating
+/// windows, the image mode's panels) from the appearance page; the
+/// status line reports it.
+fn reset_window_layout(app: &mut App, ui: &mut Ui) -> egui::Response {
+    let reset = ui
+        .ibutton("ui.reset_layout")
+        .rich_tip(tr("ui.reset_layout_tip"));
+    if reset.clicked() {
+        app.reset_window_layout();
+        ui.ctx().request_repaint();
+    }
+    reset
+}
+
 #[test]
 fn panel_widths_reset_by_keyboard_and_cancel() {
     let mut app = App::headless();
@@ -4812,6 +4826,7 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
         layout_choices(app, ui);
     }
     reset_panel_widths(app, ui);
+    reset_window_layout(app, ui);
     let sys = crate::system_prefs::get();
     // Greyed with the reason where the system's text size cannot be read
     // (#1412): macOS has none for programs of this kind.
