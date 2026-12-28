@@ -1704,7 +1704,7 @@ fn visible_page(ui: &mut Ui, draw: impl FnOnce(&mut Ui)) {
 fn clipped_pages_do_no_work_until_revealed() {
     let ctx = egui::Context::default();
     let mut calls = 0;
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let mut out = ctx.run_ui(Default::default(), |ui| {
         let clip = ui.clip_rect();
         ui.set_clip_rect(egui::Rect::NOTHING);
         for _ in 0..100 {
@@ -1715,6 +1715,7 @@ fn clipped_pages_do_no_work_until_revealed() {
         visible_page(ui, |_| calls += 1);
         assert_eq!(calls, 1);
     });
+    out.textures_delta.clear();
 }
 
 /// The page of the docker `tab`: its own layout under the title bar.
