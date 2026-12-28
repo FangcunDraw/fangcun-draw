@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Create one isolated repair branch if there is an exact match
+        description: Create one isolated repair and submit it for review if targeted checks pass
         type: boolean
         default: false
   pull_request:
@@ -40,6 +40,67 @@ jobs:
           sparse-checkout: scripts/ci/fangcun_repair.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - name: Check review policy without a token
+        shell: python
+        run: &review_script |
+          import os
+          import sys
+          from urllib.parse import quote
+          sys.path.insert(0, os.path.abspath("scripts/ci"))
+          from fangcun_repair import (BUILD, MAIN, REPO, ROOT, RULES, SHA, api,
+                                      branch, check, eligible, latest, red, runs_for, summary)
+
+          def unchanged(p, original, verified, actual, base):
+              return (eligible(p) and p["head"]["sha"] == original and p["head"]["ref"] == base
+                      and base != "main" and verified == actual and bool(SHA.fullmatch(verified)))
+
+          def submit():
+              check(os.environ["GITHUB_REF"] == MAIN and os.environ["GITHUB_REPOSITORY"] == REPO,
+                    "Unexpected workflow ref")
+              num, rid, attempt, sha, rules = os.environ["CANDIDATE"].split(":")
+              n, child = int(num), os.environ["VERIFIED"]
+              check(n > 0 and SHA.fullmatch(sha) and SHA.fullmatch(child), "Invalid references")
+              check(rules == os.environ["CHECKED_RULES"] and all(k in RULES for k in rules.split(",")),
+                    "Unexpected test set")
+              p = api(f"pulls/{n}")
+              name, base = f"repair/pr-{n}-{sha}", p["head"]["ref"]
+              check(eligible(p) and name == branch(p), "Original pull request changed")
+              previous = api("pulls?state=all&head=" + quote(REPO.split("/")[0] + ":" + name, safe=""))
+              if previous or api("pulls?state=open&base=" + quote(base, safe="")):
+                  summary("A review already exists or was closed. No duplicate created.")
+                  return
+              run = latest(p, runs_for(p)).get(BUILD)
+              check(red(run) and run["id"] == int(rid) and run["run_attempt"] == int(attempt),
+                    "Original failure superseded")
+              sources = ", ".join("#" + str(RULES[k].source) for k in rules.split(","))
+              proof = ROOT + "/actions/runs/" + os.environ["GITHUB_RUN_ID"]
+              body = (f"Follow-up for #{n} on {sha}. Reuses {sources}.\n\n"
+                      f"[Targeted checks passed]({proof}) on {child}. "
+                      "Review the diff and run the normal PR checks before merging. "
+                      "If GitHub requests workflow approval, a maintainer must approve the run.")
+              current = api(f"pulls/{n}")
+              actual = api("git/ref/heads/" + name)["object"]["sha"]
+              check(unchanged(current, sha, child, actual, base), "Head or target moved")
+              result = api("pulls", {"head": name, "base": base, "body": body,
+                                     "title": f"Apply verified {rules.replace(',', ' and ')} repair for #{n}"})
+              check(result["head"]["sha"] == child and result["base"]["sha"] == sha
+                    and result["base"]["ref"] == base, "Review refs moved during submission")
+              summary(f"Sent [#{result['number']}]({ROOT}/pull/{result['number']}) for review against #{n}.")
+
+          if os.environ.get("SUBMIT_VERIFIED") == "yes":
+              submit()
+          else:
+              head, child, base = "a" * 40, "b" * 40, "feature/sample"
+              sample = dict(state="open", draft=False, author_association="MEMBER",
+                            head={"sha": head, "ref": base, "repo": {"full_name": REPO}},
+                            base={"ref": "main", "repo": {"full_name": REPO}})
+              check(unchanged(sample, head, child, child, base), "Expected stable pair")
+              for key, value in (("sha", child), ("ref", "main"), ("ref", "new-name")):
+                  changed = dict(sample, head=dict(sample["head"], **{key: value}))
+                  check(not unchanged(changed, head, child, child, base), "Moved source")
+              check(not unchanged(sample, head, child, head, base), "Unverified change")
+              check(not unchanged(dict(sample, state="closed"), head, child, child, base), "Closed PR")
+              print("Review policy checks passed")
       - id: inspect
         name: Test matching rules and group failed checks
         env:
@@ -112,4 +173,36 @@ jobs:
             cargo +1.97.0 test --locked -p tracedraw --lib "$case_name" -- --exact --color never | tee "$RUNNER_TEMP/result"
             grep -Fx "test $case_name ... ok" "$RUNNER_TEMP/result"
           done
-          echo "Targeted checks passed. Open the compare link in the publish summary for normal PR checks." >> "$GITHUB_STEP_SUMMARY"
+          echo "Targeted checks passed. See the submit job for the review result." >> "$GITHUB_STEP_SUMMARY"
+
+  submit:
+    needs: [scan, publish, verify]
+    if: >-
+      github.repository == 'FangcunDraw/fangcun-draw' &&
+      github.ref == 'refs/heads/main' && needs.verify.result == 'success' &&
+      needs.publish.outputs.commit != '' &&
+      (github.event_name == 'push' || github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish))
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Never load candidate code, logs or artifacts in the PR writer.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci/fangcun_repair.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Request review on the original feature branch
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUBMIT_VERIFIED: 'yes'
+          CANDIDATE: ${{ needs.scan.outputs.candidate }}
+          VERIFIED: ${{ needs.publish.outputs.commit }}
+          CHECKED_RULES: ${{ needs.publish.outputs.rules }}
+        run: *review_script
