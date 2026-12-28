@@ -1,0 +1,285 @@
+name: Fangcun safe merge
+
+on:
+  schedule:
+    - cron: '8,28,48 * * * *'
+  workflow_dispatch:
+    inputs:
+      merge:
+        description: Merge eligible pull requests (otherwise preview only)
+        type: boolean
+        default: false
+  pull_request:
+    paths: ['.github/workflows/fangcun-safe-merge.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/fangcun-safe-merge.yml']
+
+permissions: {}
+concurrency:
+  group: fangcun-safe-merge-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: >-
+      github.repository == 'FangcunDraw/fangcun-draw' &&
+      github.event.repository.visibility == 'public' &&
+      (github.event_name == 'pull_request' ||
+       (github.event_name == 'workflow_dispatch' && !inputs.merge))
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Check policy and show decisions without writing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: &policy |
+          import json
+          import os
+          import re
+          import urllib.request
+
+          REPO = "FangcunDraw/fangcun-draw"
+          API = "https://api.github.com/"
+          ROOT = API + "repos/" + REPO + "/"
+          TRUST = {"OWNER", "MEMBER", "COLLABORATOR"}
+          WRITE = os.getenv("APPLY") == "yes"
+          REQUIRED = {".github/workflows/build.yml": {"test", "app-test"},
+                      ".github/workflows/merged-work.yml": {"merged-work"}}
+          HOLD = re.compile(r"\b(wip|draft|blocked|hold|dnm|no[- ]?(auto[- ]?)?merge|do[- ]not[- ]merge|revert|duplicate)\b|勿合|暂缓|暂不|搁置|暂停|重复", re.I)
+          DOC = re.compile(r"docs/(?:[\w-]+/)*[\w-]+\.md|apps/tracedraw/lang/[\w-]+\.toml")
+          UI = re.compile(r"apps/tracedraw/src/ui/(?:panel_header|panel_style|panel_tab_row|panel_components|icon_paint|btn_icons|status|font_list|font_gallery|coach)\.rs")
+          RISK = re.compile(r"unsafe|include!|process::|std::(fs|net|env)|https?://|Command::|extern |#\[ignore|#\[allow|remove_file|\.write_all|open_url|password|token|secret", re.I)
+
+          class Hold(Exception):
+              pass
+
+          def need(condition, reason):
+              if not condition:
+                  raise Hold(reason)
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          def api(path, payload=None):
+              graph = path == "graphql"
+              method = "GET"
+              if graph:
+                  method = "POST"
+              elif payload is not None:
+                  if not WRITE or not re.fullmatch(r"pulls/[1-9][0-9]*/merge", path):
+                      raise RuntimeError("Write disabled")
+                  method = "PUT"
+              req = urllib.request.Request((API if graph else ROOT) + path, method=method,
+                  headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                           "Content-Type": "application/json", "Accept": "application/vnd.github+json"},
+                  data=None if payload is None else json.dumps(payload).encode())
+              with urllib.request.build_opener(NoRedirect).open(req, timeout=15) as res:
+                  result = json.load(res)
+                  if res.headers.get("Link", "").find('rel="next"') >= 0:
+                      raise RuntimeError("Truncated API response")
+              if graph and result.get("errors"):
+                  raise RuntimeError("Could not verify reviews")
+              return result
+
+          def report(line):
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+                  print(line, file=f)
+
+          def trusted(p):
+              h, b = p["head"], p["base"]
+              return (p["state"] == "open" and not p["draft"] and not p["auto_merge"]
+                      and b["ref"] == "main" and h["ref"] != "main"
+                      and b["repo"]["full_name"] == (h["repo"] or {}).get("full_name") == REPO
+                      and p["author_association"] in TRUST and p["user"]["type"] == "User"
+                      and re.fullmatch("[0-9a-f]{40}", h["sha"]) and not HOLD.search(p["title"])
+                      and not any(HOLD.search(label["name"]) for label in p["labels"])
+                      and not p["requested_reviewers"] and not p["requested_teams"])
+
+          def scope(files):
+              code = False
+              for f in files:
+                  path = f["filename"]
+                  need(f["status"] == "modified" and f.get("patch") and f["changes"] > 0,
+                       "new, removed, renamed or incomplete file")
+                  if DOC.fullmatch(path):
+                      continue
+                  need(UI.fullmatch(path), "manual review outside the display allowlist")
+                  code = True
+                  delta = [s for s in f["patch"].splitlines() if s.startswith(("+", "-"))]
+                  need(len(delta) == f["changes"] and not any(RISK.search(s) for s in delta)
+                       and not any(s.startswith("-") and re.search(r"test|assert|expect|panic!", s) for s in delta),
+                       "sensitive code, test removal or incomplete diff")
+              return code
+
+          def checks(p):
+              sha = p["head"]["sha"]
+              runs = api("actions/runs?event=pull_request&per_page=100&head_sha=" + sha)
+              need(runs["total_count"] == len(runs["workflow_runs"]), "incomplete run list")
+              for path, names in REQUIRED.items():
+                  run = max((x for x in runs["workflow_runs"] if x["path"] == path),
+                            key=lambda x: x["id"], default=None)
+                  need(run and run["head_sha"] == sha and run["event"] == "pull_request"
+                       and run["status"] == "completed" and run["conclusion"] == "success"
+                       and run["head_repository"]["full_name"] == REPO and len(run["pull_requests"]) == 1,
+                       "missing, ambiguous or unsuccessful CI")
+                  link = run["pull_requests"][0]
+                  need(link["id"] == p["id"] and link["number"] == p["number"] and link["base"]["ref"] == "main"
+                       and link["head"]["sha"] == sha and link["head"]["ref"] == p["head"]["ref"],
+                       "checks belong to another request")
+                  data = api(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100")
+                  jobs = data["jobs"]
+                  need(data["total_count"] == len(jobs)
+                       and all(j["status"] == "completed" and j["conclusion"] in ("success", "skipped") for j in jobs)
+                       and all([j["conclusion"] for j in jobs if j["name"] == name] == ["success"] for name in names),
+                       "required jobs not green")
+
+          QUERY = """
+          query Review($n: Int!) {
+            repository(owner:"FangcunDraw", name:"fangcun-draw") {
+              pullRequest(number:$n) {
+                state isDraft headRefOid baseRefName baseRefOid mergeStateStatus reviewDecision
+                reviewRequests(first:1) { totalCount }
+                reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } }
+                latestOpinionatedReviews(first:100) {
+                  nodes { state authorAssociation author { login __typename } commit { oid } }
+                  pageInfo { hasNextPage }
+                }
+              }
+            }
+          }
+          """
+
+          def reviews(p, base, code):
+              r = api("graphql", {"query": QUERY, "variables": {"n": p["number"]}})["data"]["repository"]["pullRequest"]
+              threads, opinions = r["reviewThreads"], r["latestOpinionatedReviews"]
+              need(r["state"] == "OPEN" and not r["isDraft"] and r["baseRefName"] == "main"
+                   and r["headRefOid"] == p["head"]["sha"] and r["baseRefOid"] == base
+                   and r["mergeStateStatus"] == "CLEAN" and r["reviewDecision"] in (None, "APPROVED")
+                   and r["reviewRequests"]["totalCount"] == 0, "state changed or review pending")
+              need(not threads["pageInfo"]["hasNextPage"] and not opinions["pageInfo"]["hasNextPage"]
+                   and all(t["isResolved"] for t in threads["nodes"])
+                   and all(x["state"] == "APPROVED" for x in opinions["nodes"]), "open feedback")
+              if code:
+                  need(any(x["authorAssociation"] in TRUST and x["author"] and x["commit"]
+                           and x["author"]["__typename"] == "User" and x["author"]["login"] != p["user"]["login"]
+                           and x["commit"]["oid"] == r["headRefOid"] for x in opinions["nodes"]),
+                       "UI code needs another maintainer's approval on this revision")
+
+          def candidate(row, queue, base):
+              n, sha = row["number"], row["head"]["sha"]
+              need(trusted(row), "outside scope, held, queued elsewhere or awaiting review")
+              need(sum(x["head"]["sha"] == sha for x in queue) == 1
+                   and not any(x["base"]["ref"] == row["head"]["ref"] for x in queue),
+                   "shared revision or dependent request")
+              p = api(f"pulls/{n}")
+              need(trusted(p) and p["head"]["sha"] == sha and p["mergeable"] is True
+                   and p["mergeable_state"] == "clean", "conflict, changed revision or checks not ready")
+              need(0 < p["changed_files"] <= 30 and 0 < p["additions"] + p["deletions"] <= 250,
+                   "size outside policy")
+              files = api(f"pulls/{n}/files?per_page=100")
+              need(len(files) == p["changed_files"], "missing files")
+              code = scope(files)
+              # Reject overlaps even when Git can resolve them automatically.
+              drift = api(f"compare/{sha}...{base}")
+              paths = {f["filename"] for f in files}
+              need(drift["behind_by"] > 0 and len(drift["files"]) < 300 and not any(
+                  x["filename"] in paths or x.get("previous_filename") in paths for x in drift["files"]),
+                  "already present or changed on main")
+              checks(p)
+              reviews(p, base, code)
+              fresh = api(f"pulls/{n}")
+              need(trusted(fresh) and fresh["head"]["sha"] == sha and fresh["mergeable"] is True
+                   and fresh["mergeable_state"] == "clean" and fresh["updated_at"] == p["updated_at"],
+                   "request changed during checks")
+
+          def current():
+              branch = api("branches/main")
+              if not branch["protected"] or branch["name"] != "main":
+                  raise RuntimeError("Expected protected main")
+              return branch["commit"]["sha"]
+
+          def run():
+              if os.environ["GITHUB_REPOSITORY"] != REPO or (WRITE and (
+                      os.environ["GITHUB_REF"] != "refs/heads/main" or
+                      os.environ["GITHUB_EVENT_NAME"] not in ("schedule", "workflow_dispatch", "push"))):
+                  raise RuntimeError("Unexpected origin")
+              base = current()
+              if WRITE and os.environ["GITHUB_SHA"] != base:
+                  report("Main moved while queued. A fresh run will recheck.")
+                  return
+              queue = api("pulls?state=open&per_page=100&sort=created&direction=asc")
+              if not WRITE and queue:
+                  api("graphql", {"query": QUERY, "variables": {"n": queue[0]["number"]}})
+              report("### Fangcun safe merge" if WRITE else "### Read-only merge preview")
+              count = 0
+              for row in queue:
+                  n, sha = row["number"], row["head"]["sha"]
+                  tag = f"- [#{n}](https://github.com/{REPO}/pull/{n})"
+                  try:
+                      candidate(row, queue, base)
+                  except Hold as reason:
+                      report(f"{tag} — held: {reason}")
+                      continue
+                  if not WRITE:
+                      report(f"{tag} — eligible at {sha[:10]}")
+                      continue
+                  if current() != base:
+                      report("Main moved. Rechecking on the next run.")
+                      return
+                  result = api(f"pulls/{n}/merge", {"sha": sha, "merge_method": "merge"})
+                  if not result["merged"] or not re.fullmatch("[a-f0-9]{40}", result["sha"]):
+                      raise RuntimeError("No confirmed merge")
+                  base = result["sha"]
+                  report(f"{tag} — merged as {base[:10]}")
+                  count += 1
+                  if count == 3:
+                      report("Batch limit reached. Remaining requests stay in the queue.")
+                      return
+
+          # Exercise the allowlist in the read-only preview as well as on main.
+          def policy_tests():
+              def file(path, patch="+text"):
+                  return dict(filename=path, status="modified", patch=patch, changes=1)
+              ui = "apps/tracedraw/src/ui/panel_header.rs"
+              assert not scope([file("docs/behavior/text.md"), file("apps/tracedraw/lang/en.toml")])
+              assert scope([file(ui)]) and HOLD.search("do-not-merge") and HOLD.search("暂不合并")
+              for f in (file(".github/workflows/build.yml"), file("en.toml"), file("Cargo.toml"),
+                        file(ui, "-assert!(ok)"), file(ui, "+unsafe {"), file(ui, ""),
+                        dict(file(ui), status="removed")):
+                  try:
+                      scope([f])
+                  except Hold:
+                      continue
+                  raise RuntimeError("Policy check failed")
+
+          policy_tests()
+          run()
+
+  merge:
+    if: >-
+      github.repository == 'FangcunDraw/fangcun-draw' &&
+      github.event.repository.visibility == 'public' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.merge))
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      # No checkout, PR code, third-party action, approval, PAT or model call.
+      - name: Recheck current reviews and checks before each merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLY: 'yes'
+        shell: python
+        run: *policy
