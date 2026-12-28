@@ -1213,6 +1213,32 @@ fn column_room(app: &App, ui: &Ui, after: Option<crate::app::DockerPlace>) -> eg
 }
 
 /// Keep egui's resize handle, hover highlight and pointer feedback.
+#[derive(Clone, Copy, Default)]
+struct DragLayout {
+    last: Option<(u64, f32)>,
+}
+
+impl DragLayout {
+    // A discard pass in the same frame must use the first pass geometry.
+    // Release bypasses the limit so the panel can sample the final pointer.
+    fn fixed_width(self, frame: u64, dragging: bool) -> Option<f32> {
+        self.last
+            .filter(|(seen, _)| dragging && *seen == frame)
+            .map(|(_, width)| width)
+    }
+}
+
+#[test]
+fn column_reflows_once_per_drag_frame_and_always_on_release() {
+    let mut layout = DragLayout::default();
+    assert_eq!(layout.fixed_width(0, true), None);
+    layout.last = Some((0, 274.5));
+    assert_eq!(layout.fixed_width(0, true), Some(274.5));
+    assert_eq!(layout.fixed_width(1, true), None);
+    assert_eq!(layout.fixed_width(0, false), None);
+    assert_eq!(layout.fixed_width(1, false), None);
+}
+
 /// The handle belongs to the column. Its requested width belongs to
 /// the front tab, even when it moves to a different column.
 fn sized_column(
@@ -1275,14 +1301,26 @@ fn sized_column(
     let width = wanted.clamp(*bounds.start(), *bounds.end());
     // egui stores the last width under the column id. On a tab switch,
     // a reset or a window resize use the tab's width instead.
-    if egui::PanelState::load(ui.ctx(), column)
+    let dragging = edge.as_ref().is_some_and(egui::Response::dragged);
+    let resizing = dragging || edge.as_ref().is_some_and(egui::Response::drag_stopped);
+    if !resizing && egui::PanelState::load(ui.ctx(), column)
         .is_some_and(|s| (s.size().x - width).abs() > 0.5)
     {
         ui.data_mut(|data| data.remove::<egui::PanelState>(column));
     }
+    let frame = ui.ctx().cumulative_frame_nr();
+    let stamp = column.with(("drag_layout", key));
+    let mut range = bounds;
+    if dragging {
+        let previous = ui.data(|data| data.get_temp::<DragLayout>(stamp)).unwrap_or_default();
+        if let Some(fixed) = previous.fixed_width(frame, dragging) {
+            let fixed = fixed.clamp(*range.start(), *range.end());
+            range = fixed..=fixed;
+        }
+    }
     let rect = panel
         .default_size(width)
-        .size_range(bounds)
+        .size_range(range)
         .resizable(true)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -1296,6 +1334,11 @@ fn sized_column(
                 egui::Id::new("column_resize_edges"),
             ).push((handle, response.rect));
         });
+        if response.dragged() {
+            ui.data_mut(|data| data.insert_temp(stamp, DragLayout {
+                last: Some((frame, rect.width())),
+            }));
+        }
         if response.drag_stopped() {
             app.settings.panel_widths.insert(key.into(), rect.width().round() as u16);
         }
