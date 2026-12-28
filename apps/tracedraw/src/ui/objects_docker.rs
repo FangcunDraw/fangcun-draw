@@ -31,6 +31,7 @@ use tracedraw_core::{
 };
 
 mod batch;
+mod drag_expand;
 mod filter;
 
 /// Height of a row.
@@ -97,6 +98,10 @@ struct Actions {
     /// that takes objects, for a row dragged along the list (live test
     /// of 0.41).
     object_rows: Vec<(ShapeId, Rect)>,
+    /// Open only in this drag preview. Cancelling leaves the saved tree intact.
+    drag_open: Vec<crate::layer_tree::RowId>,
+    /// Lower edges of visible, expanded subtrees, for dropping behind a group.
+    subtree_ends: Vec<(ShapeId, f32)>,
     /// Every object row of the list, top to bottom (laid out or not), for
     /// Shift+click's range (#2483).
     row_order: Vec<ShapeId>,
@@ -940,6 +945,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
     }
     let mut act = Actions {
         scroll_to,
+        drag_open: drag_expand::open_rows(app, ui),
         thumbs: std::mem::take(&mut app.object_thumbs),
         thumb_size: crate::object_thumbs::clamp_size(app.settings.object_thumb_size),
         drawing: (app.engine.instance(), app.engine.revision()),
@@ -1241,7 +1247,9 @@ fn layer_rows(
     active: Option<LayerId>,
     act: &mut Actions,
 ) {
-    let open = !app.objects_collapsed.contains(&layer.id) && !app.settings.objects_layers_only;
+    let open = (!app.objects_collapsed.contains(&layer.id)
+        || act.drag_open.contains(&crate::layer_tree::RowId::Layer(layer.id)))
+        && !app.settings.objects_layers_only;
     let is_active = active == Some(layer.id);
     let is_selected = app.selected_layers.contains(&layer.id);
     act.layer_order.push(layer.id);
@@ -1263,6 +1271,10 @@ fn layer_rows(
             .map(|range| format!("\n{range}"))
             .unwrap_or_default();
         let mut tip = format!("{}{range}\n{}", layer.name, tr("docker.layer_row_desc"));
+        if !open && !layer.locked && !app.settings.objects_layers_only {
+            tip.push('\n');
+            tip.push_str(&tr("docker.layer_drag_expand"));
+        }
         if holds {
             tip.push('\n');
             tip.push_str(&tr("docker.layer_holds_selection"));
@@ -1755,6 +1767,7 @@ fn layer_rows(
             && layer.shapes.len() >= SKIP_RUNS_FROM
             && act.object_filter.is_empty()
             && frame.is_none()
+            && act.drag_open.is_empty()
             && act.scroll_to.is_none()
             && ui.ctx().dragged_id().is_none())
         .then(|| RowSkip::new(ui, act.thumb_size));
@@ -2734,6 +2747,7 @@ fn object_rows(app: &App, ui: &mut Ui, s: &Shape, depth: usize, act: &mut Action
         filter.clone()
     };
     let expanded = app.objects_open_groups.contains(&s.id)
+        || (children.is_some() && act.drag_open.contains(&crate::layer_tree::RowId::Shape(s.id)))
         || !inner.is_empty()
         || act.hits.as_ref().is_some_and(|h| h.ancestors.contains(&s.id));
     // Rows scrolled out of sight are only laid out: nothing is drawn or
@@ -2752,6 +2766,9 @@ fn object_rows(app: &App, ui: &mut Ui, s: &Shape, depth: usize, act: &mut Action
                 act.object_filter = inner.clone();
                 object_rows(app, ui, c, depth + 1, act);
             }
+        }
+        if visible {
+            act.subtree_ends.push((s.id, ui.cursor().top()));
         }
     }
     act.object_filter = filter;
@@ -2813,7 +2830,14 @@ fn object_row(
     } else {
         "docker.object_row_desc"
     };
-    let resp = resp.rich_tip_with(|| format!("{label}\n{}", tr(desc)));
+    let resp = resp.rich_tip_with(|| {
+        let mut tip = format!("{label}\n{}", tr(desc));
+        if matches!(s.kind, ShapeKind::Group { .. }) && !s.locked && !expanded {
+            tip.push('\n');
+            tip.push_str(&tr("docker.layer_drag_expand"));
+        }
+        tip
+    });
     let color = if s.visible {
         Tokens::text()
     } else {
@@ -2871,8 +2895,7 @@ fn object_row(
     // group's, into a group or out of one (#2672).
     act.object_rows.push((s.id, rect));
     if resp.drag_started() && !s.locked {
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(egui::Id::new(ROW_DRAG), RowDrag::Object(s.id)));
+        drag_expand::start(app, ui, s.id);
     }
     if resp.double_clicked() {
         act.inline_rename = Some((
@@ -2893,10 +2916,10 @@ fn object_row(
             let page = act.row_page.filter(|p| *p != app.page);
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::new(ROW_HOLD), (s.id, pos, page));
-                if !s.locked {
-                    d.insert_temp(egui::Id::new(ROW_DRAG), RowDrag::Object(s.id));
-                }
             });
+            if !s.locked {
+                drag_expand::start(app, ui, s.id);
+            }
         }
     } else if resp.secondary_clicked() {
         if let Some(pos) = resp.interact_pointer_pos() {
@@ -4376,9 +4399,9 @@ fn layer_holding(app: &App, id: ShapeId) -> Option<LayerId> {
 /// The object row being dragged, kept in the context's memory.
 const ROW_DRAG: &str = "objects_row_drag";
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum RowDrag {
-    Object(ShapeId),
+    Object(Box<drag_expand::Preview>),
     /// The drawing instance prevents a drag crossing document tabs.
     Layer(LayerId, u64),
 }
@@ -4604,10 +4627,11 @@ enum RowDrop {
 /// object; locked ones stay where they are.
 fn dragged_objects(app: &App, dragged: ShapeId) -> Vec<ShapeId> {
     fn walk(s: &Shape, take: &dyn Fn(&Shape) -> bool, out: &mut Vec<ShapeId>) {
+        if s.locked {
+            return;
+        }
         if take(s) {
-            if !s.locked {
-                out.push(s.id);
-            }
+            out.push(s.id);
             return;
         }
         if let ShapeKind::Group { children } = &s.kind {
@@ -4620,7 +4644,7 @@ fn dragged_objects(app: &App, dragged: ShapeId) -> Vec<ShapeId> {
     let take = |s: &Shape| s.id == dragged || (with_selection && app.selection.contains(&s.id));
     let mut out = Vec::new();
     // Layer after layer as their objects are kept, each bottom first.
-    for l in app.doc().all_layers() {
+    for l in app.doc().all_layers().filter(|l| !l.locked) {
         for s in &l.shapes {
             walk(s, &take, &mut out);
         }
@@ -4681,6 +4705,20 @@ fn drop_commands(app: &App, ids: &[ShapeId], drop: RowDrop) -> Vec<Command> {
             reference,
             in_front,
         });
+    } else if let Ok(destination) = doc.layer(layer) {
+        // move_commands leaves objects already on this layer in place.
+        // The header's preview promises the front, also for a local row.
+        let shapes = &destination.shapes;
+        if let Some(anchor) = shapes.iter().rposition(|s| !ids.contains(&s.id)) {
+            let local = shapes.iter().take(anchor).any(|s| ids.contains(&s.id));
+            if let Some(reference) = shapes.get(anchor).filter(|_| local) {
+                cmds.push(Command::OrderRelative {
+                    shapes: ids.to_vec(),
+                    reference: reference.id,
+                    in_front: true,
+                });
+            }
+        }
     }
     cmds
 }
@@ -4742,7 +4780,9 @@ fn nested_drop_commands(app: &App, ids: &[ShapeId], drop: RowDrop) -> Vec<Comman
     if let Some(t) = target {
         let mut above = doc.ancestors(t);
         above.push(t);
-        if ids.iter().all(|id| above.contains(id)) {
+        if ids.iter().any(|id| above.contains(id))
+            || above.iter().any(|id| doc.find_shape(*id).is_none_or(|s| s.locked))
+        {
             return Vec::new();
         }
     }
@@ -4957,14 +4997,12 @@ fn enter_clip_content(app: &mut App, id: ShapeId, dragged: bool) -> bool {
 fn drag_rows(
     app: &mut App,
     ui: &Ui,
-    rows: &[(ShapeId, Rect)],
-    layers: &[(LayerId, Rect)],
-    reorder_layers: &[(LayerId, Rect)],
-    guides_rows: &[(Option<PageId>, Rect)],
+    act: &Actions,
 ) -> Option<(ShapeId, Pos2, Option<PageId>)> {
+    let reorder_layers = &act.layer_reorder_rows;
     #[cfg(test)]
     ui.ctx().data_mut(|d| {
-        d.insert_temp(egui::Id::new("objects_rows_drawn"), rows.to_vec());
+        d.insert_temp(egui::Id::new("objects_rows_drawn"), act.object_rows.clone());
         d.insert_temp(
             egui::Id::new("objects_layer_rows_drawn"),
             reorder_layers.to_vec(),
@@ -5028,10 +5066,12 @@ fn drag_rows(
         }
         return None;
     }
-    let RowDrag::Object(dragged) = dragged else {
+    let RowDrag::Object(mut preview) = dragged else {
         return None;
     };
-    if cancelled {
+    let dragged = preview.source;
+    if cancelled || !preview.current(app) || !ui.input(|i| i.focused) {
+        preview.cancel(ui);
         ui.ctx().data_mut(|d| {
             d.remove::<RowDrag>(id);
             d.remove::<Pos2>(pos_id);
@@ -5041,93 +5081,34 @@ fn drag_rows(
     }
     // Held and lifted where it was: the row's menu, not a drop.
     let hold_menu = held.filter(|(_, at, _)| pos.is_none_or(|p| p.distance(*at) <= HOLD_SLOP));
-    let target = pos.and_then(|p| {
-        if let Some((sid, r)) = rows.iter().find(|(_, r)| r.contains(p)) {
-            if *sid == dragged {
-                return None;
-            }
-            // A group's row: its middle half takes the objects into the
-            // group, its top and bottom quarters put them in front of it
-            // or behind it (#2672). Another row: its upper half in front,
-            // its lower half behind.
-            let group = app
-                .doc()
-                .find_shape(*sid)
-                .is_some_and(|s| matches!(s.kind, ShapeKind::Group { .. }));
-            if group && (p.y - r.center().y).abs() < r.height() / 4.0 {
-                return Some((RowDrop::Into(*sid), r.center().y, *r));
-            }
-            // Another object's row: its middle third puts the objects
-            // inside it as a PowerClip (#3053).
-            if !group
-                && (p.y - r.center().y).abs() < r.height() / 6.0
-                && can_clip_into(app, &dragged_objects(app, dragged), *sid)
-            {
-                return Some((RowDrop::Clip(*sid), r.center().y, *r));
-            }
-            let in_front = p.y < r.center().y;
-            let y = if in_front { r.top() } else { r.bottom() };
-            let drop = RowDrop::Object {
-                reference: *sid,
-                in_front,
-            };
-            return Some((drop, y, *r));
-        }
-        layers
-            .iter()
-            .find(|(_, r)| r.contains(p))
-            .map(|(l, r)| (RowDrop::Layer(*l), r.bottom(), *r))
+    // A vanished mouse must not keep dwelling or drop on its last row.
+    // A touch release still needs its last known position (#2948).
+    let pos = pos.filter(|p| {
+        (latest.is_some() || (released && held.is_some())) && ui.clip_rect().contains(*p)
     });
+    let target = pos.and_then(|p| preview.target(app, ui, act, p));
+    if target.is_none() {
+        preview.leave();
+    }
     // Over a Guides row: the objects go to its guides layer and become
     // guidelines (#5810); the row is framed in the guideline blue.
     let guides_target = if target.is_none() {
-        pos.and_then(|p| guides_rows.iter().find(|(_, r)| r.contains(p)).copied())
+        pos.and_then(|p| act.guides_drop_rows.iter().find(|(_, r)| r.contains(p)).copied())
     } else {
         None
     };
-    if let Some((page, r)) = guides_target {
-        if down {
+    if down {
+        if let Some((_, r)) = guides_target {
             ui.painter().rect_stroke(
                 r.shrink(1.0),
                 2.0,
                 Stroke::new(1.5, GUIDE_BLUE),
                 egui::StrokeKind::Inside,
             );
-            return None;
+        } else if let Some(target) = target {
+            target.paint(ui);
         }
-        ui.ctx().data_mut(|d| {
-            d.remove::<RowDrag>(id);
-            d.remove::<Pos2>(pos_id);
-            d.remove::<(ShapeId, Pos2, Option<PageId>)>(hold_id);
-        });
-        if released {
-            if hold_menu.is_some() {
-                return hold_menu;
-            }
-            if app.clip_frame_edit.is_none() && !app.doc().ancestors(dragged).is_empty() {
-                select_clip_content(app, dragged);
-            }
-            let ids = dragged_objects(app, dragged);
-            app.move_to_guides_layer(&ids, page);
-        }
-        return None;
-    }
-    if down {
-        match target {
-            // Into a group or a PowerClip: its row is framed.
-            Some((RowDrop::Into(_) | RowDrop::Clip(_), _, r)) => {
-                ui.painter().rect_stroke(
-                    r.shrink(1.0),
-                    3.0,
-                    Stroke::new(2.0, Tokens::ACCENT),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            Some((_, y, r)) => {
-                paint_drop_line(ui, r, y);
-            }
-            None => {}
-        }
+        ui.ctx().data_mut(|d| d.insert_temp(id, RowDrag::Object(preview)));
         return None;
     }
     // The button is up: the drag ends, and moves the objects only when it
@@ -5137,13 +5118,22 @@ fn drag_rows(
         d.remove::<Pos2>(pos_id);
         d.remove::<(ShapeId, Pos2, Option<PageId>)>(hold_id);
     });
-    if !released {
-        return None;
+    if !released || hold_menu.is_some() {
+        preview.cancel(ui);
+        return hold_menu.filter(|_| released);
     }
-    if hold_menu.is_some() {
-        return hold_menu;
-    }
-    if let Some((drop, _, _)) = target {
+    if let Some((page, _)) = guides_target {
+        preview.cancel(ui);
+        if app.clip_frame_edit.is_none() && !app.doc().ancestors(dragged).is_empty() {
+            select_clip_content(app, dragged);
+        }
+        let ids = dragged_objects(app, dragged);
+        app.move_to_guides_layer(&ids, page);
+    } else if let Some(target) = target {
+        let Some(drop) = preview.commit(target) else {
+            preview.cancel(ui);
+            return None;
+        };
         // A content's row of a PowerClip not being edited, dragged out
         // straight away: the contents are taken out for editing with it
         // chosen, as a click on its row does, and then it is dropped, so
@@ -5157,7 +5147,14 @@ fn drag_rows(
             }
         }
         let ids = dragged_objects(app, dragged);
+        let revision = app.engine.revision();
         drop_rows(app, &ids, drop);
+        if app.engine.revision() != revision {
+            preview.keep_open(app);
+        }
+        ui.ctx().request_repaint();
+    } else {
+        preview.cancel(ui);
     }
     None
 }
@@ -5198,14 +5195,7 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
         .filter(|(_, r)| shown.contains(r.center()))
         .copied()
         .collect();
-    if let Some((id, pos, page)) = drag_rows(
-        app,
-        ui,
-        &act.object_rows,
-        &act.layer_drop_rows,
-        &act.layer_reorder_rows,
-        &act.guides_drop_rows,
-    ) {
+    if let Some((id, pos, page)) = drag_rows(app, ui, &act) {
         act.goto = act.goto.or(page);
         act.object_menu = Some((id, pos));
     }
@@ -8774,6 +8764,242 @@ mod drag_tests {
             Some(ShapeKind::Group { children }) => children.iter().map(|s| s.id).collect(),
             _ => Vec::new(),
         }
+    }
+
+    fn closed_group() -> (App, [ShapeId; 4]) {
+        let mut app = App::headless();
+        let a = app.new_shape(rect_kind()).expect("a");
+        let b = app.new_shape(rect_kind()).expect("b");
+        let c = app.new_shape(rect_kind()).expect("c");
+        app.run(Command::Group { shapes: vec![b, c] });
+        let group = app.doc().top_level_of(b).expect("group");
+        app.select(Vec::new());
+        app.objects_open_groups.remove(&group);
+        (app, [a, b, c, group])
+    }
+
+    fn drag_frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        width: f32,
+        time: f64,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 800.))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| objects_docker(app, ui));
+        out.textures_delta.clear();
+        out
+    }
+
+    fn drag_button(pos: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn row_visible(ctx: &egui::Context, id: ShapeId) -> bool {
+        ctx.data(|d| d.get_temp::<Vec<(ShapeId, Rect)>>(egui::Id::new("objects_rows_drawn")))
+            .is_some_and(|rows| rows.iter().any(|(s, _)| *s == id))
+    }
+
+    fn check_insert_line(out: &egui::FullOutput, rect: Rect, y: f32) {
+        assert!(out.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::LineSegment { points, stroke } => {
+                stroke.color == Tokens::ACCENT
+                    && (stroke.width - 2.).abs() < 0.01
+                    && points.iter().all(|p| (p.y - y).abs() < 0.6 && s.clip_rect.contains(*p))
+                    && points[0].x > rect.left()
+                    && points[1].x <= rect.right() + 0.5
+                    && points[1].x - points[0].x > 20.
+            }
+            _ => false,
+        }), "no insertion line at {y} in {rect:?}");
+    }
+
+    /// Only time advances after the pointer reaches the group. An idle
+    /// pointer must be enough, and repeated repaints alone must not open it.
+    fn hover_group(ctx: &egui::Context, app: &mut App, width: f32, ids: [ShapeId; 4]) -> Rect {
+        let [source, b, _, group] = ids;
+        drag_frame(ctx, app, width, 1., vec![]);
+        let from = object_row(ctx, source).center();
+        let rect = object_row(ctx, group);
+        drag_frame(ctx, app, width, 1.01, vec![egui::Event::PointerMoved(from)]);
+        drag_frame(ctx, app, width, 1.02, vec![drag_button(from, true)]);
+        drag_frame(ctx, app, width, 1.03, vec![egui::Event::PointerMoved(rect.center())]);
+        for k in 1..=8 {
+            drag_frame(ctx, app, width, 1.03 + f64::from(k) * 0.005, vec![]);
+        }
+        assert!(!row_visible(ctx, b), "a quick pass must not disclose the group");
+        for k in 1..=6 {
+            drag_frame(ctx, app, width, 1.1 + f64::from(k) * 0.1, vec![]);
+        }
+        assert!(row_visible(ctx, b), "a stationary drag shows children");
+        assert!(!app.objects_open_groups.contains(&group), "preview only");
+        rect
+    }
+
+    #[test]
+    fn layer_drag_expand_draws_real_slots_and_moves_to_a_child_in_one_step() {
+        for width in [180., 240., 340.] {
+            let ctx = crate::theme::ui_context();
+            let (mut app, ids @ [a, b, c, group]) = closed_group();
+            let revision = app.engine.revision();
+            let rect = hover_group(&ctx, &mut app, width, ids);
+            let out = drag_frame(&ctx, &mut app, width, 1.8, vec![]);
+            check_insert_line(&out, rect, rect.bottom());
+            let child = object_row(&ctx, b);
+            let behind = Pos2::new(rect.center().x, rect.bottom() - 2.);
+            let out = drag_frame(&ctx, &mut app, width, 1.9, vec![egui::Event::PointerMoved(behind)]);
+            check_insert_line(&out, rect, child.bottom());
+            let to = Pos2::new(child.center().x, child.top() + 2.);
+            let out = drag_frame(&ctx, &mut app, width, 2., vec![egui::Event::PointerMoved(to)]);
+            check_insert_line(&out, child, child.top());
+            assert_eq!(app.engine.revision(), revision);
+            drag_frame(&ctx, &mut app, width, 2.1, vec![drag_button(to, false)]);
+            assert_eq!(children(&app, group), [b, a, c]);
+            assert!(app.objects_open_groups.contains(&group));
+            app.undo();
+            assert_eq!(order(&app, 0), [a, group]);
+            assert_eq!(children(&app, group), [b, c]);
+            app.redo();
+            assert_eq!(children(&app, group), [b, a, c]);
+        }
+    }
+
+    #[test]
+    fn layer_drag_expand_escape_and_outside_release_preserve_manual_disclosures() {
+        for escape in [true, false] {
+            let ctx = crate::theme::ui_context();
+            let (mut app, ids @ [a, b, c, group]) = closed_group();
+            let d = app.new_shape(rect_kind()).expect("d");
+            let e = app.new_shape(rect_kind()).expect("e");
+            app.run(Command::Group { shapes: vec![d, e] });
+            let other = app.doc().top_level_of(d).expect("second group");
+            app.select(Vec::new());
+            app.objects_open_groups.insert(other);
+            let original = app.objects_open_groups.clone();
+            let revision = app.engine.revision();
+            let rect = hover_group(&ctx, &mut app, 240., ids);
+            if escape {
+                let key = egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                drag_frame(&ctx, &mut app, 240., 1.8, vec![key]);
+            }
+            let pos = if escape { rect.center() } else { Pos2::new(300., rect.center().y) };
+            drag_frame(&ctx, &mut app, 240., 1.9, vec![drag_button(pos, false)]);
+            drag_frame(&ctx, &mut app, 240., 2., vec![]);
+            assert!(!row_visible(&ctx, b));
+            assert!(row_visible(&ctx, d));
+            assert_eq!(app.objects_open_groups, original);
+            assert_eq!(order(&app, 0), [a, group, other]);
+            assert_eq!(children(&app, group), [b, c]);
+            assert_eq!(app.engine.revision(), revision);
+            assert!(ctx.data(|d| d.get_temp::<RowDrag>(egui::Id::new(ROW_DRAG))).is_none());
+        }
+    }
+
+    #[test]
+    fn layer_drag_expand_places_a_local_row_at_the_layer_header_and_respects_locks() {
+        let ctx = crate::theme::ui_context();
+        let (mut app, [a, _, _, group]) = closed_group();
+        let layer = app.doc().pages[0].layers[0].id;
+        frame(&ctx, &mut app, vec![]);
+        let from = object_row(&ctx, a).center();
+        let to = layer_row(&ctx, layer).center();
+        drag(&ctx, &mut app, from, to);
+        assert_eq!(order(&app, 0), [group, a]);
+        app.undo();
+        assert_eq!(order(&app, 0), [a, group]);
+        app.run(Command::SetLayerLocked { layer, locked: true });
+        let revision = app.engine.revision();
+        frame(&ctx, &mut app, vec![]);
+        let from = object_row(&ctx, a).center();
+        let to = object_row(&ctx, group).center();
+        drag(&ctx, &mut app, from, to);
+        assert!(dragged_objects(&app, a).is_empty());
+        assert_eq!(app.engine.revision(), revision);
+        assert_eq!(order(&app, 0), [a, group]);
+    }
+
+    #[test]
+    fn layer_drag_expand_can_reach_a_group_in_a_closed_layer_then_cancel_on_change() {
+        let ctx = crate::theme::ui_context();
+        let (mut app, [a, b, c, group]) = closed_group();
+        let low = app.doc().pages[0].layers[0].id;
+        let page = app.page;
+        app.run(Command::AddLayer { page, name: "Top".into() });
+        app.picked_layer = Some(app.doc().pages[0].layers[1].id);
+        let source = app.new_shape(rect_kind()).expect("source");
+        app.select(Vec::new());
+        app.objects_collapsed.insert(low);
+        drag_frame(&ctx, &mut app, 240., 1., vec![]);
+        assert!(!row_visible(&ctx, group));
+        let from = object_row(&ctx, source).center();
+        let to = layer_row(&ctx, low).center();
+        drag_frame(&ctx, &mut app, 240., 1.1, vec![egui::Event::PointerMoved(from)]);
+        drag_frame(&ctx, &mut app, 240., 1.2, vec![drag_button(from, true)]);
+        drag_frame(&ctx, &mut app, 240., 1.3, vec![egui::Event::PointerMoved(to)]);
+        for k in 1..=7 {
+            drag_frame(&ctx, &mut app, 240., 1.3 + f64::from(k) * 0.1, vec![]);
+        }
+        let to = object_row(&ctx, group).center();
+        drag_frame(&ctx, &mut app, 240., 2.1, vec![egui::Event::PointerMoved(to)]);
+        for k in 1..=7 {
+            drag_frame(&ctx, &mut app, 240., 2.1 + f64::from(k) * 0.1, vec![]);
+        }
+        assert!(row_visible(&ctx, b));
+        assert!(app.objects_collapsed.contains(&low));
+        app.run(Command::SetLayerLocked { layer: low, locked: true });
+        let revision = app.engine.revision();
+        drag_frame(&ctx, &mut app, 240., 3., vec![drag_button(to, false)]);
+        drag_frame(&ctx, &mut app, 240., 3.1, vec![]);
+        assert!(!row_visible(&ctx, group));
+        assert!(!app.objects_open_groups.contains(&group));
+        assert_eq!(app.engine.revision(), revision);
+        assert_eq!(order(&app, 0), [a, group]);
+        assert_eq!(order(&app, 1), [source]);
+        assert_eq!(children(&app, group), [b, c]);
+    }
+
+    #[test]
+    fn layer_drag_expand_rejects_cycles_and_locked_parents_for_every_carried_row() {
+        let ctx = crate::theme::ui_context();
+        let (mut app, [a, b, c, group]) = closed_group();
+        app.objects_open_groups.insert(group);
+        app.select(vec![a, group]);
+        frame(&ctx, &mut app, vec![]);
+        let from = object_row(&ctx, a).center();
+        let child = object_row(&ctx, b);
+        let to = Pos2::new(child.center().x, child.top() + 2.);
+        let revision = app.engine.revision();
+        drag(&ctx, &mut app, from, to);
+        assert_eq!(app.engine.revision(), revision, "no partial move into a selected group");
+        app.select(Vec::new());
+        app.run(Command::SetLocked { shapes: vec![group], locked: true });
+        let revision = app.engine.revision();
+        frame(&ctx, &mut app, vec![]);
+        let from = object_row(&ctx, a).center();
+        let to = object_row(&ctx, group).center();
+        drag(&ctx, &mut app, from, to);
+        let child = object_row(&ctx, b).center();
+        drag(&ctx, &mut app, child, from);
+        assert!(dragged_objects(&app, b).is_empty());
+        assert_eq!(app.engine.revision(), revision);
+        assert_eq!(children(&app, group), [b, c]);
+        assert_eq!(order(&app, 0), [a, group]);
     }
 
     /// #2672: a row let go on the middle of a group's row goes into the
