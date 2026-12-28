@@ -21,6 +21,7 @@ mod ai_candidates;
 mod ai_empty_state;
 mod ai_gallery;
 mod ai_image;
+mod ai_features;
 pub mod ai_image_result;
 mod ai_panel_chrome;
 mod ai_photo;
