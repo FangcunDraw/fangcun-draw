@@ -10,6 +10,9 @@ use crate::ui::btn_icons::{self, Ib};
 use egui::{Id, Key, Modifiers, Rect, Sense};
 use jiff::{civil::Date, tz::TimeZone, Timestamp};
 
+#[path = "session_export.rs"]
+mod export;
+
 fn search_id() -> Id {
     Id::new("assistant_session_search")
 }
@@ -75,8 +78,12 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     }
     let tz = crate::time_tracker::local_zone();
     let today = Timestamp::now().to_zoned(tz.clone()).date();
-    if contents(ui, state, store, opening, &tz, today) {
+    let mut request = None;
+    if contents(ui, state, store, opening, &tz, today, &mut request) {
         app.settings.save();
+    }
+    if let Some((id, format)) = request {
+        export::save(app, id, format);
     }
 }
 
@@ -87,6 +94,7 @@ fn contents(
     opening: bool,
     tz: &TimeZone,
     today: Date,
+    request: &mut Option<(u64, export::Format)>,
 ) -> bool {
     let mut changed = false;
     let query_id = search_id();
@@ -142,7 +150,7 @@ fn contents(
                     );
                     previous = Some(key);
                 }
-                draw_row(ui, row, state, store, &model, tz);
+                draw_row(ui, row, state, store, &model, tz, request);
             }
         });
     let mut record = !store.paused;
@@ -224,6 +232,7 @@ fn draw_row(
     store: &Store,
     model: &HistoryDrawer,
     tz: &TimeZone,
+    request: &mut Option<(u64, export::Format)>,
 ) {
     let Ok(id) = row.id.parse::<u64>() else {
         return;
@@ -318,6 +327,9 @@ fn draw_row(
         if let Some(item) = store.entries.iter().find(|item| item.id == id) {
             for (i, kind) in item.turns.iter().enumerate() {
                 hint(ui, &format!("{}. {}", i + 1, kind.label()));
+            }
+            if let Some(format) = export::buttons(ui) {
+                *request = Some((id, format));
             }
         }
     }
