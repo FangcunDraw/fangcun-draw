@@ -1159,11 +1159,13 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     }
 }
 
+mod variables_ui;
+
 /// Render only local data. A literal or malformed template stays editable,
 /// but neither Enter nor the submit button can build a command from it.
 fn variable_preview(app: &mut App, ui: &mut Ui) -> bool {
     use crate::assistant::panel_input::{template_preview, TemplatePreview};
-    use crate::assistant::variables::{VarError, DEFAULT_N};
+    use crate::assistant::variables::VarError;
 
     if app.assistant_panel.input.is_empty()
         && app.assistant_sequence.is_none()
@@ -1171,21 +1173,7 @@ fn variable_preview(app: &mut App, ui: &mut Ui) -> bool {
     {
         hint(ui, &tr("assistant.variable_help"));
     }
-    if app.assistant_panel.input.contains("{n}") {
-        ui.horizontal_wrapped(|ui| {
-            let caption = ui.label(tr("assistant.variable_count"));
-            let mut count = app.assistant_panel.variable_count.unwrap_or(DEFAULT_N);
-            let edit = egui::DragValue::new(&mut count).range(1..=usize::MAX);
-            if ui
-                .add_sized([76.0, 28.0], edit)
-                .labelled_by(caption.id)
-                .rich_tip(tr("assistant.variable_help"))
-                .changed()
-            {
-                app.assistant_panel.variable_count = Some(count);
-            }
-        });
-    }
+    variables_ui::show(app, ui);
     let (key, value, ready) = match template_preview(app) {
         TemplatePreview::Plain => return true,
         TemplatePreview::Resolved(text) => ("assistant.variable_result", Some(text), true),
@@ -2429,6 +2417,24 @@ mod render_tests {
                 .any(|t| *t == tr("assistant.status_waiting_selection")),
             "{drawn:?}"
         );
+    }
+
+    #[test]
+    fn variable_editor_follows_the_template_at_narrow_widths() {
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        for width in [180.0, 340.0] {
+            app.assistant_panel.input = "{{mm}}".into();
+            assert!(!texts_in(&mut app, width, &ctx).contains(&tr("assistant.variables_title")));
+            app.assistant_panel.input = "{mm} / {n}".into();
+            app.assistant_move.distance_text = "2,5".into();
+            app.assistant_panel.variable_count = Some(4);
+            let shown = texts_in(&mut app, width, &ctx);
+            assert!(shown.contains(&tr("assistant.variables_title")));
+            assert!(shown.contains(&"2.5 / 4".into()));
+            app.assistant_move.distance_text = "invalid".into();
+            assert!(texts_in(&mut app, width, &ctx).contains(&tr("assistant.variable_distance")));
+        }
     }
 
     #[test]
