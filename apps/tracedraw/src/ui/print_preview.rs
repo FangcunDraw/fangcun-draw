@@ -2432,7 +2432,7 @@ fn inline_preview_contrast_changes_the_texture_key() {
 }
 
 /// Convert the preview pixels to black or white when high contrast is enabled.
-fn preview_contrast(mut image: egui::ColorImage, enabled: bool) -> egui::ColorImage {
+pub(super) fn preview_contrast(mut image: egui::ColorImage, enabled: bool) -> egui::ColorImage {
     if enabled {
         for pixel in &mut image.pixels {
             let [r, g, b, a] = pixel.to_array();
