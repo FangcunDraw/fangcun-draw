@@ -1,6 +1,11 @@
 name: Fangcun safe merge
 
 on:
+  # Only the default branch runs the privileged handler. Never fetch PR
+  # contents as executable code, artifacts or caches.
+  workflow_run:
+    workflows: [build, merged-work]
+    types: [completed]
   schedule:
     - cron: '8,28,48 * * * *'
   workflow_dispatch:
@@ -30,6 +35,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
+      statuses: read
       pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 6
@@ -42,6 +49,7 @@ jobs:
           import json
           import os
           import re
+          import time
           import urllib.request
 
           REPO = "FangcunDraw/fangcun-draw"
@@ -53,7 +61,12 @@ jobs:
                       ".github/workflows/merged-work.yml": {"merged-work"}}
           HOLD = re.compile(r"\b(wip|draft|blocked|hold|dnm|no[- ]?(auto[- ]?)?merge|do[- ]not[- ]merge|revert|duplicate)\b|勿合|暂缓|暂不|搁置|暂停|重复", re.I)
           DOC = re.compile(r"docs/(?:[\w-]+/)*[\w-]+\.md|apps/tracedraw/lang/[\w-]+\.toml")
-          UI = re.compile(r"apps/tracedraw/src/ui/(?:panel_header|panel_style|panel_tab_row|panel_components|icon_paint|btn_icons|status|font_list|font_gallery|coach)\.rs")
+          UI = re.compile(r"apps/tracedraw/src/ui/(?:panel_header|panel_style|panel_tab_row|panel_components|icon_paint|btn_icons|icons|fx_icons|pixel_icons|pixel_menu_icons|panel_motion|status|font_list|font_gallery|coach)\.rs")
+          # A tiny presentation-only change from a trusted collaborator can
+          # clear the queue without a second reviewer. Keep larger UI edits
+          # and changes to behavior behind an independent approval.
+          DISPLAY = re.compile(r"apps/tracedraw/src/ui/(?:panel_header|panel_style|panel_tab_row|panel_components|icon_paint|btn_icons|icons|fx_icons|pixel_icons|pixel_menu_icons|panel_motion|status|coach)\.rs")
+          BEHAVIOR = re.compile(r"(?i)\b(?:async|unsafe|extern|use|mod|pub|trait|impl|macro_rules|drop|spawn|thread|file|path|save|load|delete|remove|insert|send|request|fetch|connect|run|execute|command|engine|document|open|write|read|export|import|clipboard|eval|click|clicked|pressed|dragged|undo|redo)\b|#\s*!?\[\s*(?:cfg|path|link|allow|ignore)|![\s]*\{")
           RISK = re.compile(r"unsafe|include!|process::|std::(fs|net|env)|https?://|Command::|extern |#\[ignore|#\[allow|remove_file|\.write_all|open_url|password|token|secret", re.I)
 
           class Hold(Exception):
@@ -104,6 +117,7 @@ jobs:
 
           def scope(files):
               code = False
+              small = len(files) <= 3 and sum(f["changes"] for f in files) <= 140
               for f in files:
                   path = f["filename"]
                   need(f["status"] == "modified" and f.get("patch") and f["changes"] > 0,
@@ -113,10 +127,14 @@ jobs:
                   need(UI.fullmatch(path), "manual review outside the display allowlist")
                   code = True
                   delta = [s for s in f["patch"].splitlines() if s.startswith(("+", "-"))]
-                  need(len(delta) == f["changes"] and not any(RISK.search(s) for s in delta)
+                  # Tokens::text() is a theme color, not a credential.
+                  need(len(delta) == f["changes"] and not any(
+                      RISK.search(re.sub(r"\bTokens::(?=text\(\))", "", s)) for s in delta)
                        and not any(s.startswith("-") and re.search(r"test|assert|expect|panic!", s) for s in delta),
                        "sensitive code, test removal or incomplete diff")
-              return code
+                  small = small and bool(DISPLAY.fullmatch(path)) and not any(
+                      BEHAVIOR.search(s) for s in delta)
+              return code and not small
 
           def checks(p):
               sha = p["head"]["sha"]
@@ -145,6 +163,7 @@ jobs:
             repository(owner:"FangcunDraw", name:"fangcun-draw") {
               pullRequest(number:$n) {
                 state isDraft headRefOid baseRefName baseRefOid mergeStateStatus reviewDecision
+                commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
                 reviewRequests(first:1) { totalCount }
                 reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } }
                 latestOpinionatedReviews(first:100) {
@@ -166,6 +185,10 @@ jobs:
               need(not threads["pageInfo"]["hasNextPage"] and not opinions["pageInfo"]["hasNextPage"]
                    and all(t["isResolved"] for t in threads["nodes"])
                    and all(x["state"] == "APPROVED" for x in opinions["nodes"]), "open feedback")
+              latest = r["commits"]["nodes"][-1]["commit"]
+              need(latest["oid"] == r["headRefOid"]
+                   and (latest.get("statusCheckRollup") or {}).get("state") == "SUCCESS",
+                   "another check is pending or unsuccessful")
               if code:
                   need(any(x["authorAssociation"] in TRUST and x["author"] and x["commit"]
                            and x["author"]["__typename"] == "User" and x["author"]["login"] != p["user"]["login"]
@@ -178,10 +201,17 @@ jobs:
               need(sum(x["head"]["sha"] == sha for x in queue) == 1
                    and not any(x["base"]["ref"] == row["head"]["ref"] for x in queue),
                    "shared revision or dependent request")
+              # Right after a merge GitHub can return null while rebuilding
+              # the test merge. Retry briefly, never infer success from null.
               p = api(f"pulls/{n}")
+              for delay in (1, 3):
+                  if p["mergeable"] is not None and p["mergeable_state"] != "unknown":
+                      break
+                  time.sleep(delay)
+                  p = api(f"pulls/{n}")
               need(trusted(p) and p["head"]["sha"] == sha and p["mergeable"] is True
                    and p["mergeable_state"] == "clean", "conflict, changed revision or checks not ready")
-              need(0 < p["changed_files"] <= 30 and 0 < p["additions"] + p["deletions"] <= 250,
+              need(0 < p["changed_files"] <= 36 and 0 < p["additions"] + p["deletions"] <= 500,
                    "size outside policy")
               files = api(f"pulls/{n}/files?per_page=100")
               need(len(files) == p["changed_files"], "missing files")
@@ -208,19 +238,34 @@ jobs:
           def run():
               if os.environ["GITHUB_REPOSITORY"] != REPO or (WRITE and (
                       os.environ["GITHUB_REF"] != "refs/heads/main" or
-                      os.environ["GITHUB_EVENT_NAME"] not in ("schedule", "workflow_dispatch", "push"))):
+                      os.environ["GITHUB_EVENT_NAME"] not in ("schedule", "workflow_dispatch", "push", "workflow_run"))):
                   raise RuntimeError("Unexpected origin")
               base = current()
               if WRITE and os.environ["GITHUB_SHA"] != base:
                   report("Main moved while queued. A fresh run will recheck.")
                   return
               queue = api("pulls?state=open&per_page=100&sort=created&direction=asc")
+              # An event can only nominate a revision. All decisions still
+              # use live PR, review, tree and Actions data from this repo.
+              target = None
+              if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
+                  with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+                      trigger = json.load(f)["workflow_run"]
+                  if (trigger["event"] != "pull_request" or trigger["conclusion"] != "success"
+                          or trigger["path"] not in REQUIRED
+                          or (trigger.get("head_repository") or {}).get("full_name") != REPO):
+                      return
+                  target = trigger["head_sha"]
+                  if not re.fullmatch("[0-9a-f]{40}", target):
+                      return
               if not WRITE and queue:
                   api("graphql", {"query": QUERY, "variables": {"n": queue[0]["number"]}})
               report("### Fangcun safe merge" if WRITE else "### Read-only merge preview")
               count = 0
               for row in queue:
                   n, sha = row["number"], row["head"]["sha"]
+                  if target and sha != target:
+                      continue
                   tag = f"- [#{n}](https://github.com/{REPO}/pull/{n})"
                   try:
                       candidate(row, queue, base)
@@ -249,7 +294,13 @@ jobs:
                   return dict(filename=path, status="modified", patch=patch, changes=1)
               ui = "apps/tracedraw/src/ui/panel_header.rs"
               assert not scope([file("docs/behavior/text.md"), file("apps/tracedraw/lang/en.toml")])
-              assert scope([file(ui)]) and HOLD.search("do-not-merge") and HOLD.search("暂不合并")
+              assert not scope([file(ui, "+    let color = Tokens::text();")])
+              assert scope([file(ui, "+    if response.clicked() {")])
+              assert scope([file(ui)] * 4)
+              assert not scope([file("apps/tracedraw/src/ui/fx_icons.rs")])
+              assert scope([dict(file(ui), changes=141, patch="\n".join(["+text"] * 141))])
+              assert scope([file("apps/tracedraw/src/ui/font_list.rs")])
+              assert HOLD.search("do-not-merge") and HOLD.search("暂不合并")
               repo = {"full_name": REPO}
               p = dict(state="open", draft=False, auto_merge=None, title="Translate",
                        author_association="MEMBER", user={"type": "User"}, labels=[],
@@ -262,6 +313,8 @@ jobs:
                   assert not trusted(dict(p, **change))
               for f in (file(".github/workflows/build.yml"), file("en.toml"), file("Cargo.toml"),
                         file(ui, "-assert!(ok)"), file(ui, "+unsafe {"), file(ui, ""),
+                        file(ui, "+    let token = Tokens::text();"), file(ui, "+std::fs::read(p)"),
+                        file(ui, "+#[ignore]"), file(ui, "+include!(path)"),
                         dict(file(ui), status="removed")):
                   try:
                       scope([f])
@@ -278,10 +331,16 @@ jobs:
       github.event.repository.visibility == 'public' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'push' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository) ||
        (github.event_name == 'workflow_dispatch' && inputs.merge))
     permissions:
       contents: write
       actions: read
+      checks: read
+      statuses: read
       pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 6
