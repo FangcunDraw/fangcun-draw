@@ -1982,6 +1982,7 @@ pub fn guidelines_docker(app: &mut App, ui: &mut Ui) {
                     } else {
                         let line = form.line(app);
                         app.replace_guide(i, g.with_line(line), "Move Guideline");
+                        app.guide_form_from = None;
                     }
                 }
             }
