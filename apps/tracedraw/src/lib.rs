@@ -459,6 +459,7 @@ mod fc_diecut;
 mod tracecut_queue;
 mod tracecut_send;
 mod ui;
+mod unsaved_changes_guard;
 mod updates;
 mod upscale;
 #[cfg(not(target_arch = "wasm32"))]
