@@ -49,6 +49,13 @@ pub struct PdfOpenPicture {
     pub dpi: f64,
 }
 
+/// The options used for parsing must also govern the final text conversion.
+#[derive(Clone, PartialEq)]
+pub(crate) struct PdfOpenRead {
+    pub options: tracedraw_io::pdf_import::ImportOptions,
+    pub picture: Option<PdfOpenPicture>,
+}
+
 /// `size` turned to the orientation of a page of `page`: a landscape page
 /// goes on the paper turned on its side.
 pub fn oriented(size: Size, page: Size) -> Size {
@@ -74,21 +81,25 @@ pub fn fit_on_page(from: Size, to: Size) -> tracedraw_core::geometry::Affine {
     )) * Affine::scale(k)
 }
 
-/// The pages of a PDF opened as pictures (#2570): those chosen (all
-/// when none of the typed ones is in the file), each put on the page size
+/// The pages of a PDF opened as pictures (#2570): only the pages chosen,
+/// each put on the page size
 /// asked for, scaled to fit and centred, over the white of its paper so
 /// that its picture covers the whole page.
 pub fn pages_for_pictures(
     pages: &mut Vec<tracedraw_io::pdf_import::ImportedPage>,
     pic: &PdfOpenPicture,
-) {
+) -> Result<(), String> {
     use tracedraw_core::{Fill, Shape, ShapeKind};
     let keep = crate::ui::pdf_pages::chosen_pages(pic.all_pages, &pic.range, pages.len());
-    if !keep.is_empty() {
+    if keep.is_empty() {
+        return Err(tr("pdf_pages.none_chosen"));
+    }
+    if keep.len() != pages.len() {
         let mut i = 0;
         pages.retain(|_| {
+            let chosen = keep.binary_search(&i).is_ok();
             i += 1;
-            keep.contains(&(i - 1))
+            chosen
         });
     }
     let mut ids = tracedraw_core::id::IdSource::default();
@@ -113,6 +124,7 @@ pub fn pages_for_pictures(
         paper.stroke = None;
         p.shapes.insert(0, paper);
     }
+    Ok(())
 }
 
 /// The pages of a PDF opened as pictures being made pictures (#5126):
@@ -233,7 +245,7 @@ impl App {
     /// preferences say so and it has not been asked for this file yet.
     /// True when the dialog was opened (the caller stops there).
     pub fn ask_pdf_text(&mut self, path: &std::path::Path, import: bool) -> bool {
-        if !self.settings.formats.pdf_ask_text || std::mem::take(&mut self.pdf_text_chosen) {
+        if std::mem::take(&mut self.pdf_text_chosen) || !self.settings.formats.pdf_ask_text {
             return false;
         }
         self.dialog = crate::ui::dialogs::Dialog::PdfText(PdfTextState {
@@ -250,6 +262,24 @@ impl App {
             dont_ask: false,
         });
         true
+    }
+
+    /// A choice made in File > Open takes precedence over the remembered
+    /// File > Import picture mode. Without a prompt, keep the old defaults.
+    pub(crate) fn take_pdf_open_read(&mut self, path: &std::path::Path) -> Option<PdfOpenRead> {
+        if let Some(read) = self.pdf_open_reads.remove(path) {
+            return Some(read);
+        }
+        let answered = self.pdf_text_chosen;
+        if self.ask_pdf_text(path, false) {
+            return None;
+        }
+        let picture = self.pdf_open_picture.take();
+        let mut options = self.pdf_options();
+        if answered || picture.is_some() {
+            options.text_as_curves = picture.is_some() || self.settings.formats.pdf_text_as_curves;
+        }
+        Some(PdfOpenRead { options, picture })
     }
 
     /// The import options the preferences give. Pictures come in at
@@ -546,6 +576,115 @@ fn open_picture_choices(app: &App, ui: &mut egui::Ui, st: &mut PdfTextState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_open_text_does_not_inherit_the_import_picture_setting() {
+        let mut app = App::headless();
+        app.settings.formats.pdf_as_picture = true;
+        app.settings.formats.pdf_text_as_curves = false;
+        let file = std::path::Path::new("editable.pdf");
+        for ask in [true, false] {
+            // Also covers ticking Do not ask again in this very dialog.
+            app.settings.formats.pdf_ask_text = ask;
+            app.pdf_text_chosen = true;
+            let read = app.take_pdf_open_read(file).expect("answered");
+            assert!(!read.options.text_as_curves);
+            assert!(read.picture.is_none());
+            assert!(!app.pdf_text_chosen);
+            assert!(app.pdf_options().text_as_curves, "import keeps its own setting");
+        }
+        let next = app.take_pdf_open_read(file).expect("no question");
+        assert!(next.options.text_as_curves, "a silent open keeps its previous default");
+    }
+
+    #[test]
+    fn queued_pdf_reads_keep_their_own_choices_until_resumed_or_cancelled() {
+        let mut app = App::headless();
+        app.settings.formats.pdf_ask_text = true;
+        let a = PathBuf::from("editable.pdf");
+        let b = PathBuf::from("pictures.pdf");
+        app.pdf_text_chosen = true;
+        app.settings.formats.pdf_text_as_curves = false;
+        let first = app.take_pdf_open_read(&a).expect("first answer");
+        app.pdf_open_reads.insert(a.clone(), first);
+        app.pdf_text_chosen = true;
+        app.pdf_open_picture = Some(PdfOpenPicture {
+            all_pages: false,
+            range: "2-4".into(),
+            page_size: None,
+            dpi: 180.0,
+        });
+        let second = app.take_pdf_open_read(&b).expect("second answer");
+        assert!(second.options.text_as_curves);
+        app.pdf_open_reads.insert(b.clone(), second);
+        app.opening_next.push((b.clone(), String::new()));
+        app.settings.formats.pdf_text_as_curves = true;
+        let resumed = app.take_pdf_open_read(&a).expect("original answer");
+        assert!(!resumed.options.text_as_curves);
+        assert!(resumed.picture.is_none());
+        assert_eq!(app.pdf_open_reads[&b].picture.as_ref().unwrap().range, "2-4");
+        app.cancel_opening();
+        assert!(app.pdf_open_reads.is_empty());
+        assert!(app.take_pdf_open_read(&b).is_none(), "ask again after cancellation");
+    }
+
+    #[test]
+    fn an_invalid_picture_range_does_not_open_the_entire_pdf() {
+        let dir = std::env::temp_dir().join(format!("tracedraw-open-range-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("test directory");
+        let path = crate::ui::pdf_pages::tests::three_page_pdf(&dir);
+        let mut app = App::headless();
+        let original = app.engine.instance();
+        app.settings.formats.pdf_ask_text = false;
+        app.pdf_open_picture = Some(PdfOpenPicture {
+            all_pages: false,
+            range: "x-y, 4-1, 99".into(),
+            page_size: None,
+            dpi: 72.0,
+        });
+        app.open_path(path.clone());
+        assert_eq!(app.engine.instance(), original);
+        assert!(app.status.contains(&tr("pdf_pages.none_chosen")));
+        assert!(app.pdf_open_picture.is_none());
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir(dir);
+    }
+
+    #[test]
+    fn opening_editable_pdf_text_after_picture_import_keeps_text_objects() {
+        use tracedraw_core::geometry::Point;
+        use tracedraw_core::{ShapeKind, TextAlign, TextSpan};
+        tracedraw_text::install();
+        let mut source = App::headless();
+        source
+            .new_shape(ShapeKind::Text {
+                spans: vec![TextSpan::new("Editable sample", "DejaVu Sans", 14.0)],
+                origin: Point::new(20.0, 30.0),
+                frame: None,
+                align: TextAlign::Left,
+                para: Default::default(),
+                on_path: None,
+            })
+            .expect("text");
+        let dir = std::env::temp_dir().join(format!("tracedraw-open-text-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("test directory");
+        let path = dir.join("editable.pdf");
+        std::fs::write(&path, tracedraw_io::pdf::document_to_pdf(source.doc())).expect("PDF");
+        let mut app = App::headless();
+        app.settings.formats.pdf_as_picture = true;
+        app.settings.formats.pdf_ask_text = true;
+        app.settings.formats.pdf_text_as_curves = false;
+        app.pdf_text_chosen = true;
+        app.open_path(path.clone());
+        assert!(
+            app.doc().all_layers().flat_map(|l| &l.shapes)
+                .any(|s| matches!(s.kind, ShapeKind::Text { .. })),
+            "{}",
+            app.status
+        );
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir(dir);
+    }
 
     /// #4954: several PDFs picked together in File > Open each open, one
     /// after the other: the next one waits until the question the one

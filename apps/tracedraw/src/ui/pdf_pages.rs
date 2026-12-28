@@ -7,6 +7,7 @@
 
 use crate::app::App;
 use crate::i18n::{tr, trf};
+use crate::import_place::Placement;
 use crate::theme::Tokens;
 use crate::ui::dialogs::{ok_cancel, window};
 use crate::ui::tips::RichTip;
@@ -15,6 +16,99 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tracedraw_core::{Command, Fill, Shape, ShapeId, ShapeKind};
 use tracedraw_io::pdf_import::ImportedPdf;
+
+/// Text has already been read by the time pages are chosen. Keep that
+/// choice, including the resolution for the final conversion to pictures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PdfMode {
+    Text { paragraphs: bool },
+    Curves,
+    Picture { dpi: f64 },
+}
+
+impl PdfMode {
+    fn current(app: &App) -> Self {
+        let formats = &app.settings.formats;
+        if formats.pdf_as_picture {
+            Self::Picture {
+                dpi: requested_dpi(formats.pdf_picture_dpi),
+            }
+        } else if formats.pdf_text_as_curves {
+            Self::Curves
+        } else {
+            Self::Text { paragraphs: formats.pdf_text_paragraphs }
+        }
+    }
+}
+
+// The range and fallback used by App::convert_to_bitmap_with. A large
+// picture may still be reduced by the renderer's memory limit.
+fn requested_dpi(dpi: f64) -> f64 {
+    if dpi.is_finite() {
+        dpi.clamp(36.0, 2400.0)
+    } else {
+        300.0
+    }
+}
+
+/// The placement cursor already recorded a click, drag or grid cell.
+/// It applies to the current page only, after the dialog closes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Destination {
+    NewPages,
+    AsInFile,
+    ViewCenter,
+    Placed(Placement),
+}
+
+impl Destination {
+    fn description(self) -> String {
+        let key = match self {
+            Self::NewPages => "ui.import_new_original",
+            Self::AsInFile | Self::Placed(Placement::AsInFile) => "ui.import_current_original",
+            Self::ViewCenter => "ui.import_current_view",
+            Self::Placed(Placement::PageCenter) => "ui.import_current_center",
+            Self::Placed(Placement::Corner(_)) => "ui.import_current_corner",
+            Self::Placed(Placement::Center(_)) => "ui.import_current_point",
+            Self::Placed(Placement::Fit(_)) => "ui.import_current_fit",
+            Self::Placed(Placement::Cell(_)) => "ui.import_current_cell",
+        };
+        tr(key)
+    }
+}
+
+/// The summary and the confirmation use the same choices. A drawing
+/// keeps its own objects even when the last PDF came in as pictures.
+struct PageImport<'a> {
+    chosen: &'a [usize],
+    destination: Destination,
+    pdf_mode: Option<PdfMode>,
+    // A contact sheet converts the placed objects after fitting them.
+    rasterize_after_placement: Option<f64>,
+}
+
+impl PageImport<'_> {
+    fn summary(&self) -> String {
+        let pages = trf(
+            "ui.import_summary",
+            &[
+                ("pages", &self.chosen.len().to_string()),
+                ("range", &page_list_text(self.chosen)),
+            ],
+        );
+        let content = match (self.rasterize_after_placement, self.pdf_mode) {
+            (Some(dpi), _) => trf("ui.import_placed_picture", &[("dpi", &dpi.to_string())]),
+            (_, None) => tr("ui.import_drawing_objects"),
+            (_, Some(PdfMode::Text { paragraphs: true })) => tr("ui.import_text_paragraphs"),
+            (_, Some(PdfMode::Text { paragraphs: false })) => tr("ui.import_text_lines"),
+            (_, Some(PdfMode::Curves)) => tr("ui.import_text_curves"),
+            (_, Some(PdfMode::Picture { dpi })) => {
+                trf("ui.import_picture_dpi", &[("dpi", &dpi.to_string())])
+            }
+        };
+        format!("{pages}\n{}\n{content}", self.destination.description())
+    }
+}
 
 /// The dialog's state: the file is read already (its text as the Import
 /// PDF dialog said, its password given), so nothing is asked again.
@@ -33,6 +127,7 @@ pub struct PdfPagesState {
     /// The pages of a drawing (a `.cdr` or `.cmx`), not of a PDF: the
     /// window is called Import (#4693).
     pub drawing: bool,
+    pdf_mode: PdfMode,
 }
 
 impl PartialEq for PdfPagesState {
@@ -44,6 +139,7 @@ impl PartialEq for PdfPagesState {
             && self.new_pages == o.new_pages
             && self.none_chosen == o.none_chosen
             && self.drawing == o.drawing
+            && self.pdf_mode == o.pdf_mode
     }
 }
 
@@ -60,6 +156,27 @@ impl std::fmt::Debug for PdfPagesState {
 }
 
 impl PdfPagesState {
+    fn plan<'a>(&self, app: &App, chosen: &'a [usize]) -> PageImport<'a> {
+        let destination = if self.new_pages {
+            Destination::NewPages
+        } else if let Some(waiting) = &app.import_place_waiting {
+            Destination::Placed(waiting.placement)
+        } else if app.settings.formats.import_place == crate::prefs::ImportPlace::ViewCenter {
+            Destination::ViewCenter
+        } else {
+            Destination::AsInFile
+        };
+        PageImport {
+            chosen,
+            destination,
+            pdf_mode: (!self.drawing).then_some(self.pdf_mode),
+            rasterize_after_placement: app.import_place_waiting.as_ref()
+                .filter(|_| !self.new_pages)
+                .and_then(|w| w.rasterize)
+                .map(|o| requested_dpi(o.dpi)),
+        }
+    }
+
     /// The chosen pages, from 0, in the file's order, each once.
     pub fn chosen(&self) -> Vec<usize> {
         chosen_pages(self.all, &self.range, self.pdf.pages.len())
@@ -73,9 +190,25 @@ pub fn chosen_pages(all: bool, range: &str, count: usize) -> Vec<usize> {
     if all {
         return (0..count).collect();
     }
-    let mut pages = crate::ui::dialogs::parse_page_list(range, count);
-    pages.sort_unstable();
-    pages
+    // Spaces can separate page numbers or surround the dash in a range.
+    // Only a missing endpoint is open. A typo must not expand to a full
+    // document, and a bad entry must not hide other valid entries.
+    let compact = range.split('-').map(str::trim).collect::<Vec<_>>().join("-");
+    let mut chosen = vec![false; count];
+    for part in compact.split([',', ';']).flat_map(str::split_whitespace) {
+        let (left, right) = part.split_once('-').unwrap_or((part, part));
+        if left.is_empty() && right.is_empty() {
+            continue;
+        }
+        let start = if left.is_empty() { Ok(1) } else { left.parse::<usize>() };
+        let end = if right.is_empty() { Ok(count) } else { right.parse::<usize>() };
+        let (Ok(start), Ok(end)) = (start, end) else { continue };
+        let Some(first) = start.checked_sub(1) else { continue };
+        if let Some(pages) = chosen.get_mut(first..end.min(count)) {
+            pages.fill(true);
+        }
+    }
+    chosen.iter().enumerate().filter_map(|(i, &on)| on.then_some(i)).collect()
 }
 
 /// Pages (from 0) written as a list from 1 with ranges: [0, 1, 2, 4]
@@ -116,6 +249,7 @@ impl App {
             new_pages: true,
             none_chosen: false,
             drawing: false,
+            pdf_mode: PdfMode::current(self),
         });
     }
 
@@ -194,35 +328,49 @@ impl App {
         chosen: &[usize],
         new_pages: bool,
     ) {
-        let pages: Vec<(usize, &tracedraw_io::pdf_import::ImportedPage)> = chosen
-            .iter()
-            .filter_map(|&i| pdf.pages.get(i).map(|p| (i, p)))
-            .collect();
-        if pages.is_empty() {
+        // Direct imports are placed by their caller (including contact sheets).
+        let plan = PageImport {
+            chosen,
+            destination: if new_pages { Destination::NewPages } else { Destination::AsInFile },
+            pdf_mode: Some(PdfMode::current(self)),
+            rasterize_after_placement: None,
+        };
+        self.import_chosen_pages(path, pdf, &plan);
+    }
+
+    fn import_chosen_pages(
+        &mut self,
+        path: &std::path::Path,
+        pdf: &ImportedPdf,
+        plan: &PageImport<'_>,
+    ) {
+        let count = plan.chosen.iter().filter(|&&i| i < pdf.pages.len()).count();
+        if count == 0 {
             return;
         }
-        if self.settings.formats.pdf_as_picture {
-            let mark = self.engine.begin_group();
-            let before = self.engine.last_step_id();
-            self.import_pdf_pages_as_read(path, pdf, chosen, new_pages);
-            if self.engine.last_step_id() != before {
-                self.pdf_pages_to_pictures(new_pages, pages.len());
+        let new_pages = plan.destination == Destination::NewPages;
+        // Keep paragraph links, any picture conversion and placement in
+        // the import's undo step. A failed import leaves the old selection
+        // in place, so it must never be converted or moved.
+        let mark = self.engine.begin_group();
+        self.import_pdf_pages_as_read(path, pdf, plan.chosen, new_pages);
+        if self.engine.last_step_id() != mark {
+            if let Some(PdfMode::Picture { dpi }) = plan.pdf_mode {
+                self.pdf_pages_to_pictures(new_pages, count, dpi);
             }
-            self.engine.end_group(mark, "Import");
-        } else {
-            // The paragraph frames linked after they came in undo with them.
-            let mark = self.engine.begin_group();
-            self.import_pdf_pages_as_read(path, pdf, chosen, new_pages);
-            self.engine.end_group(mark, "Import");
+            if plan.destination == Destination::ViewCenter && !self.selection.is_empty() {
+                self.move_import_to(self.view_center());
+            }
         }
+        self.engine.end_group(mark, "Import");
     }
 
     /// The pages just brought in by [`App::import_pdf_pages`] (the
     /// selection, or the `count` pages from the current one) become one
     /// picture each at the resolution of Import as Picture.
-    fn pdf_pages_to_pictures(&mut self, new_pages: bool, count: usize) {
+    fn pdf_pages_to_pictures(&mut self, new_pages: bool, count: usize, dpi: f64) {
         let options = crate::bitmap_modes::ConvertOptions {
-            dpi: self.settings.formats.pdf_picture_dpi,
+            dpi,
             ..Default::default()
         };
         if new_pages {
@@ -461,7 +609,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PdfPagesState, close: &mut 
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     for (i, p) in st.pdf.pages.iter().enumerate() {
-                        let mut on = chosen.contains(&i);
+                        let mut on = chosen.binary_search(&i).is_ok();
                         let label = format!(
                             "{}: {}",
                             trf("doc.page_n", &[("n", &(i + 1).to_string())]),
@@ -489,15 +637,12 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PdfPagesState, close: &mut 
         // What the import will bring, kept up to date while the options
         // change, above the confirmation buttons.
         let chosen = st.chosen();
-        ui.label(dim(trf(
-            "ui.import_summary",
-            &[
-                ("pages", &chosen.len().to_string()),
-                ("range", &page_list_text(&chosen)),
-            ],
-        )));
-        if st.none_chosen && chosen.is_empty() {
-            ui.label(RichText::new(tr("pdf_pages.none_chosen")).color(Tokens::error()));
+        let plan = st.plan(app, &chosen);
+        if chosen.is_empty() {
+            let color = if st.none_chosen { Tokens::error() } else { Tokens::text_dim() };
+            ui.label(RichText::new(tr("pdf_pages.none_chosen")).color(color));
+        } else {
+            ui.label(plan.summary());
         }
         if ok_cancel(ui, close) {
             if chosen.is_empty() {
@@ -505,24 +650,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PdfPagesState, close: &mut 
                 *close = false;
                 return;
             }
-            let path = st.path.clone();
-            let pdf = st.pdf.clone();
-            if st.drawing {
-                // A drawing's pages come as drawn, never as pictures.
-                let mark = app.engine.begin_group();
-                app.import_pdf_pages_as_read(&path, &pdf, &chosen, st.new_pages);
-                app.engine.end_group(mark, "Import");
-            } else {
-                app.import_pdf_pages(&path, &pdf, &chosen, st.new_pages);
-            }
-            if !st.new_pages
-                && app.import_place_waiting.is_none()
-                && app.settings.formats.import_place == crate::prefs::ImportPlace::ViewCenter
-            {
-                // As File > Import puts what a file holds without asking.
-                let at = app.view_center();
-                app.move_import_to(at);
-            }
+            app.import_chosen_pages(&st.path, &st.pdf, &plan);
         }
     });
 }
@@ -926,6 +1054,195 @@ pub(crate) mod tests {
         let (a, b) = (t * Point::new(0.0, 0.0), t * Point::new(100.0, 100.0));
         assert!((a.x - 0.0).abs() < 1e-9 && (b.x - 210.0).abs() < 1e-9);
         assert!((a.y - 43.5).abs() < 1e-9 && (b.y - 253.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn only_missing_page_endpoints_are_open() {
+        for invalid in ["-", "x-y", "1-bad", "bad-2", "1--3", "0-2", "4-1", "2-0"] {
+            assert!(chosen_pages(false, invalid, 5).is_empty(), "{invalid}");
+        }
+        assert_eq!(chosen_pages(false, "-2, 4-", 5), [0, 1, 3, 4]);
+        assert_eq!(chosen_pages(false, " 2 - 3 ; x-y, 5 2 ", 5), [1, 2, 4]);
+        assert_eq!(chosen_pages(false, "2-bad, 4", 5), [3]);
+        assert_eq!(chosen_pages(true, "x-y", 2), [0, 1]);
+        assert!(chosen_pages(false, "1-", 0).is_empty());
+    }
+
+    fn take_pages(app: &mut App) -> PdfPagesState {
+        let Dialog::PdfPages(st) = std::mem::replace(&mut app.dialog, Dialog::None) else {
+            panic!("expected page choices")
+        };
+        st
+    }
+
+    #[test]
+    fn page_summary_uses_the_mode_chosen_before_reading() {
+        let mut app = App::headless();
+        let path = std::path::Path::new("three.ai");
+        let bytes = tracedraw_io::pdf::document_to_pdf(&three_page_document());
+        let pdf = tracedraw_io::pdf_import::parse_with_options(
+            &bytes,
+            &mut tracedraw_core::id::IdSource::default(),
+            "",
+            Default::default(),
+        )
+        .expect("read");
+        for (curves, paragraphs, key) in [
+            (false, false, "ui.import_text_lines"),
+            (false, true, "ui.import_text_paragraphs"),
+            (true, true, "ui.import_text_curves"),
+        ] {
+            app.settings.formats.pdf_as_picture = false;
+            app.settings.formats.pdf_text_as_curves = curves;
+            app.settings.formats.pdf_text_paragraphs = paragraphs;
+            app.ask_pdf_pages(path, pdf.clone());
+            let st = take_pages(&mut app);
+            app.settings.formats.pdf_as_picture = true;
+            let chosen = st.chosen();
+            assert!(st.plan(&app, &chosen).summary().contains(&tr(key)));
+        }
+
+        app.settings.formats.pdf_as_picture = true;
+        app.settings.formats.pdf_picture_dpi = 72.0;
+        app.ask_pdf_pages(path, pdf);
+        let mut st = take_pages(&mut app);
+        app.settings.formats.pdf_as_picture = false;
+        app.settings.formats.pdf_picture_dpi = 300.0;
+        st.new_pages = false;
+        st.all = false;
+        st.range = "3, 3, x-y".into();
+        let chosen = st.chosen();
+        let plan = st.plan(&app, &chosen);
+        assert_eq!(plan.chosen, &[2]);
+        assert!(plan.summary().contains(&trf("ui.import_picture_dpi", &[("dpi", "72")])));
+        let before = undo_steps(&app);
+        app.import_chosen_pages(path, &st.pdf, &plan);
+        let shapes = app.selected_rc();
+        assert_eq!(shapes.len(), 1);
+        let ShapeKind::Bitmap { width_px, .. } = &shapes[0].kind else { panic!("picture") };
+        assert!((*width_px as f64 - 40.0 / 25.4 * 72.0).abs() < 3.0);
+        assert_eq!(undo_steps(&app), before + 1);
+    }
+
+    #[test]
+    fn drawing_summary_and_import_use_the_same_size_and_placement() {
+        use crate::import_place::WaitingPlacement;
+        use tracedraw_core::geometry::Rect as PageRect;
+        for new_pages in [true, false] {
+            let mut app = App::headless();
+            app.settings.formats.pdf_as_picture = true;
+            app.settings.formats.import_place = crate::prefs::ImportPlace::ViewCenter;
+            let path = std::path::Path::new("three.cmx");
+            assert!(app.ask_drawing_pages(path, &three_page_document()));
+            let mut st = take_pages(&mut app);
+            st.all = false;
+            st.range = "1, bad-3".into();
+            st.new_pages = new_pages;
+            let chosen = st.chosen();
+            assert_eq!(chosen, [0]);
+            if !new_pages {
+                assert_eq!(st.plan(&app, &chosen).destination, Destination::ViewCenter);
+            }
+            let placement = Placement::Fit(PageRect::new(20., 30., 60., 90.));
+            app.import_place_waiting = Some(WaitingPlacement {
+                placement,
+                before: app.selection.clone(),
+                rasterize: None,
+                group_at: None,
+            });
+            let plan = st.plan(&app, &chosen);
+            let summary = plan.summary();
+            assert!(summary.contains(&tr("ui.import_drawing_objects")));
+            assert!(summary.contains(&trf("ui.import_summary", &[("pages", "1"), ("range", "1")])));
+            let key = if new_pages { "ui.import_new_original" } else { "ui.import_current_fit" };
+            assert!(summary.contains(&tr(key)));
+            let before = undo_steps(&app);
+            app.import_chosen_pages(path, &st.pdf, &plan);
+            app.finish_waiting_import_placement();
+            assert!(app.import_place_waiting.is_none());
+            let objects = app.selected_rc();
+            assert_eq!(objects.len(), 1);
+            assert!(matches!(objects[0].kind, ShapeKind::Rect { .. }));
+            let b = app.selection_bounds().unwrap();
+            let expected = if new_pages {
+                PageRect::new(10., 10., 20., 20.)
+            } else {
+                PageRect::new(20., 50., 60., 90.)
+            };
+            assert!((b.x0 - expected.x0).abs() < 1e-6 && (b.y1 - expected.y1).abs() < 1e-6);
+            assert!(near(b.size(), expected.size()));
+            assert_eq!(undo_steps(&app), before + 1);
+            app.undo();
+            assert_eq!(app.doc().pages.len(), 1);
+        }
+    }
+
+    #[test]
+    fn current_page_summary_tracks_the_cursor_and_contact_sheet_conversion() {
+        use crate::import_place::WaitingPlacement;
+        use tracedraw_core::geometry::{Point, Rect as PageRect};
+        let mut app = App::headless();
+        let path = std::path::Path::new("three.cdr");
+        assert!(app.ask_drawing_pages(path, &three_page_document()));
+        let mut st = take_pages(&mut app);
+        st.new_pages = false;
+        app.settings.formats.import_place = crate::prefs::ImportPlace::AsInFile;
+        let chosen = st.chosen();
+        assert_eq!(st.plan(&app, &chosen).destination, Destination::AsInFile);
+        let at = Point::new(10., 20.);
+        let cell = PageRect::new(10., 20., 60., 70.);
+        for (placement, key) in [
+            (Placement::Corner(at), "ui.import_current_corner"),
+            (Placement::Center(at), "ui.import_current_point"),
+            (Placement::AsInFile, "ui.import_current_original"),
+            (Placement::PageCenter, "ui.import_current_center"),
+            (Placement::Cell(cell), "ui.import_current_cell"),
+        ] {
+            app.import_place_waiting = Some(WaitingPlacement {
+                placement,
+                before: Vec::new(),
+                rasterize: None,
+                group_at: None,
+            });
+            assert!(st.plan(&app, &chosen).summary().contains(&tr(key)));
+        }
+        app.import_place_waiting.as_mut().unwrap().rasterize =
+            Some(crate::bitmap_modes::ConvertOptions { dpi: 150., ..Default::default() });
+        let summary = st.plan(&app, &chosen).summary();
+        assert!(summary.contains(&trf("ui.import_placed_picture", &[("dpi", "150")])));
+        assert!(!summary.contains(&tr("ui.import_drawing_objects")));
+        st.new_pages = true;
+        assert!(st.plan(&app, &chosen).summary().contains(&tr("ui.import_drawing_objects")));
+        assert_eq!(requested_dpi(3.), 36.);
+        assert_eq!(requested_dpi(3200.), 2400.);
+        assert_eq!(requested_dpi(f64::NAN), 300.);
+    }
+
+    #[test]
+    fn failed_current_page_import_never_recenters_the_previous_selection() {
+        let mut app = App::headless();
+        let layer = app.active_layer().unwrap();
+        let old = app.new_shape(ShapeKind::Rect {
+            rect: tracedraw_core::geometry::Rect::new(500., 400., 520., 450.),
+            radius: 0.,
+            corners: None,
+        }).unwrap();
+        app.select(vec![old]);
+        app.engine.run(&Command::SetLayerLocked { layer, locked: true }).unwrap();
+        assert!(app.active_layer().is_none());
+        app.settings.formats.import_place = crate::prefs::ImportPlace::ViewCenter;
+        let path = std::path::Path::new("three.cdr");
+        assert!(app.ask_drawing_pages(path, &three_page_document()));
+        let mut st = take_pages(&mut app);
+        st.new_pages = false;
+        let chosen = st.chosen();
+        let plan = st.plan(&app, &chosen);
+        let original = app.doc().find_shape(old).unwrap().clone();
+        let step = app.engine.last_step_version();
+        app.import_chosen_pages(path, &st.pdf, &plan);
+        assert_eq!(app.selection, [old]);
+        assert_eq!(app.doc().find_shape(old), Some(&original));
+        assert_eq!(app.engine.last_step_version(), step);
     }
 
     /// A PDF of one page comes in on the current page without asking.

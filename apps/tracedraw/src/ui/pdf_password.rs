@@ -14,6 +14,8 @@ pub struct PdfPasswordState {
     pub path: PathBuf,
     /// Import into the drawing (File > Import) rather than open.
     pub import: bool,
+    /// Kept with the question, so Escape also drops the answer.
+    pub(crate) open_read: Option<crate::ui::pdf_import_dialog::PdfOpenRead>,
     pub password: String,
     /// The last password tried did not open the file.
     pub wrong: bool,
@@ -39,6 +41,7 @@ impl App {
         let name = file_name(&path);
         self.status = trf("status.pdf_needs_password", &[("name", &name)]);
         self.dialog = crate::ui::dialogs::Dialog::PdfPassword(PdfPasswordState {
+            open_read: if import { None } else { self.pdf_open_reads.remove(&path) },
             path,
             import,
             password: String::new(),
@@ -84,8 +87,12 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PdfPasswordState, close: &m
             let path = st.path.clone();
             let password = std::mem::take(&mut st.password);
             if st.import {
+                app.pdf_text_chosen = true;
                 app.import_pdf_with_password(&path, &password);
             } else {
+                if let Some(read) = st.open_read.take() {
+                    app.pdf_open_reads.insert(path.clone(), read);
+                }
                 app.open_path_with_password(path, &password);
             }
         } else if *close {
@@ -108,6 +115,25 @@ mod tests {
         let path = dir.join("locked.pdf");
         crate::ui::publish_pdf::publish(&app, &st, &path).expect("published");
         path
+    }
+
+    #[test]
+    fn dismissing_a_pdf_password_drops_the_answer_for_that_file() {
+        let mut app = App::headless();
+        app.settings.formats.pdf_ask_text = true;
+        app.settings.formats.pdf_as_picture = true;
+        app.settings.formats.pdf_text_as_curves = false;
+        let path = PathBuf::from("protected.pdf");
+        app.pdf_text_chosen = true;
+        let read = app.take_pdf_open_read(&path).expect("answered");
+        app.pdf_open_reads.insert(path.clone(), read);
+        app.ask_pdf_password(path.clone(), false, false);
+        let crate::ui::dialogs::Dialog::PdfPassword(st) = &app.dialog else {
+            panic!("expected a password question");
+        };
+        assert!(!st.open_read.as_ref().unwrap().options.text_as_curves);
+        app.dialog = crate::ui::dialogs::Dialog::None;
+        assert!(app.take_pdf_open_read(&path).is_none(), "opening again must ask");
     }
 
     #[test]
