@@ -1692,13 +1692,12 @@ fn guide_row(
             egui::Button::selectable(selected, text).truncate(),
         );
         let delete = row_switch(ui, tr("guides.row_delete_tip"), |ui, r| {
-            ui.painter().text(
-                r.center(),
-                egui::Align2::CENTER_CENTER,
-                "\u{2715}",
-                egui::FontId::proportional(10.0),
-                Tokens::text_dim(),
-            );
+            let cross = r.shrink(5.0);
+            let stroke = egui::Stroke::new(1.25, Tokens::text_dim());
+            ui.painter()
+                .line_segment([cross.left_top(), cross.right_bottom()], stroke);
+            ui.painter()
+                .line_segment([cross.right_top(), cross.left_bottom()], stroke);
         });
         if eye {
             app.set_guide_hidden(i, !g.hidden);
