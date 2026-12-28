@@ -54,6 +54,9 @@ pub struct Preset {
     #[serde(default)]
     pub category: String,
     pub instruction: String,
+    /// Whether this command is shown in the local favourites category.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 /// A common instruction that ships with the assistant. Built-in presets
@@ -231,6 +234,7 @@ impl Preset {
             name: self.name.trim().to_string(),
             category: self.category.trim().to_string(),
             instruction: self.instruction.trim().to_string(),
+            pinned: self.pinned,
         }
     }
 
@@ -259,6 +263,7 @@ pub fn save_custom(
         name: name.to_string(),
         category: category.to_string(),
         instruction: instruction.to_string(),
+        pinned: false,
     }
     .normalized();
     preset.validate()?;
@@ -448,8 +453,16 @@ pub fn builtin_matches(builtin: &Builtin, filter: Option<&str>) -> bool {
 pub fn matches_filter(preset: &Preset, filter: Option<&str>) -> bool {
     match filter {
         None => true,
+        Some(category) if category == "__pinned__" => preset.pinned,
         Some(category) => preset.category_label() == category,
     }
+}
+
+/// Toggle a saved command's local favourite state and return the new value.
+pub fn toggle_pinned(presets: &mut [Preset], name: &str) -> Option<bool> {
+    let preset = presets.iter_mut().find(|preset| preset.name == name)?;
+    preset.pinned = !preset.pinned;
+    Some(preset.pinned)
 }
 
 /// Every category in the filter row: the built-in categories first, then

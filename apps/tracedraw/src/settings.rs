@@ -5954,6 +5954,7 @@ mod tests {
             name: "Move up".into(),
             category: "Move".into(),
             instruction: "上移 3 毫米".into(),
+            pinned: false,
         };
         // Old settings files have no presets and start with none.
         let old: Settings = serde_json::from_str("{\"language\":\"en\"}").unwrap();

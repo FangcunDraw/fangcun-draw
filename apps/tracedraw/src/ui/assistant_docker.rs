@@ -909,15 +909,23 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         .assistant_panel
         .preset_filter
         .as_deref()
-        .is_some_and(|chosen| !categories.iter().any(|c| c.as_str() == chosen))
+        .is_some_and(|chosen| chosen != "__pinned__" && !categories.iter().any(|c| c.as_str() == chosen))
     {
         app.assistant_panel.preset_filter = None;
     }
     let filter = app.assistant_panel.preset_filter.clone();
+    // The category rail collapses naturally into a wrapped icon-like row in
+    // narrow dockers, keeping the command list usable from 180 px upward.
     ui.horizontal_wrapped(|ui| {
         let all_key = "preset.category_all";
         if TagChip::filter(ui, all_key, &tr(all_key), filter.is_none()).clicked() {
             app.assistant_panel.preset_filter = None;
+        }
+        if TagChip::filter(ui, "preset.category_custom", "★", filter.as_deref() == Some("__pinned__"))
+            .on_hover_text("Pinned commands")
+            .clicked()
+        {
+            app.assistant_panel.preset_filter = Some("__pinned__".to_string());
         }
         for category in &categories {
             let on = filter.as_deref() == Some(category.as_str());
@@ -933,6 +941,7 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     let mut pending_custom: Option<Preset> = None;
     let mut pending_delete: Option<String> = None;
     let mut pending_rename: Option<String> = None;
+    let mut pending_pin: Option<String> = None;
     let filter = app.assistant_panel.preset_filter.clone();
     for builtin in BUILTINS {
         if !presets::builtin_matches(&builtin, filter.as_deref()) {
@@ -982,6 +991,10 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
                     .color(Tokens::text_dim())
                     .size(11.0),
             );
+            let pin_label = if preset.pinned { "★" } else { "☆" };
+            if ui.button(pin_label).on_hover_text("Toggle pinned command").clicked() {
+                pending_pin = Some(preset.name.clone());
+            }
             let delete_key = "preset.delete";
             if ui
                 .add(Ib::with_text(delete_key, tr(delete_key)).small())
@@ -1027,6 +1040,10 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     if let Some(preset) = pending_custom {
         presets::use_preset(&preset, &mut app.assistant_panel);
         ui.memory_mut(|memory| memory.request_focus(box_id));
+    }
+    if let Some(name) = pending_pin {
+        let _ = presets::toggle_pinned(&mut app.settings.assistant_presets, &name);
+        app.save_settings();
     }
     if let Some(name) = pending_delete {
         if let Some(removed) = presets::remove_custom(&mut app.settings.assistant_presets, &name) {
@@ -2888,6 +2905,7 @@ mod render_tests {
             name: "Shift".into(),
             category: "Move".into(),
             instruction: "右移 5 毫米".into(),
+            pinned: false,
         };
         presets::use_preset(&saved, &mut app.assistant_panel);
         assert_eq!(app.assistant_panel.input, "右移 5 毫米");
@@ -3242,6 +3260,7 @@ mod render_tests {
             name: "Shift".into(),
             category: "Move".into(),
             instruction: "右移 5 毫米".into(),
+            pinned: false,
         });
         assert!(
             press_button(&mut app, 320.0, &tr("preset.rename")),
@@ -3290,11 +3309,13 @@ mod render_tests {
             name: "One".into(),
             category: String::new(),
             instruction: "上移 3 毫米".into(),
+            pinned: false,
         });
         app.settings.assistant_presets.push(Preset {
             name: "Two".into(),
             category: String::new(),
             instruction: "下移 3 毫米".into(),
+            pinned: false,
         });
         assert!(
             press_button(&mut app, 320.0, &tr("preset.rename")),
