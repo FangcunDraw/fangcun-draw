@@ -98,7 +98,7 @@ fn seed_row(app: &mut App, ui: &mut Ui) {
         ui.add(Label::new(RichText::new(seed_text).color(Tokens::text_dim())).wrap())
             .rich_tip(tr("aigen.seed"));
         if ui
-            .small_button("\u{1F3B2}")
+            .add(crate::ui::btn_icons::Ib::with_text("aigen.seed_random_tip", "").small())
             .rich_tip(tr("aigen.seed_random_tip"))
             .clicked()
         {
@@ -159,7 +159,7 @@ pub(super) fn outcome(app: &App, ui: &mut Ui) -> bool {
 mod tests {
     use super::*;
     use crate::ai_image::Mode;
-    use egui::{Event, Pos2, Rect};
+    use egui::{accesskit::Role, Event, Pos2, Rect};
 
     #[test]
     fn ui_pr414_shots() {
@@ -247,7 +247,7 @@ mod tests {
         }));
     }
 
-    /// The seed row (#419): the value shows, the dice draws a new one,
+    /// The seed row (#419): the value shows, the icon draws a new one,
     /// the lock keeps it, and a 180 px panel still holds everything.
     #[test]
     fn the_seed_row_shows_the_seed_and_fits_narrow_panels() {
@@ -256,6 +256,7 @@ mod tests {
         app.settings.ai.mock = true;
         app.ai_image.seed = Some(12345);
         let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
         let frame = |app: &mut App, width: f32, events: Vec<Event>| {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 800.))),
@@ -267,10 +268,12 @@ mod tests {
                 assert!(ui.min_rect().right() <= width + 1., "{width} px");
             });
             out.textures_delta.clear();
-            out.shapes
+            out
         };
-        let click = |app: &mut App, text: &str| {
-            let pos = frame(app, 300., vec![])
+        // Keep testing the visible lock label as well as its accessible name.
+        let lock_center = |app: &mut App, text: &str| {
+            frame(app, 300., vec![])
+                .shapes
                 .iter()
                 .filter_map(|shape| {
                     if let egui::Shape::Text(t) = &shape.shape {
@@ -281,7 +284,34 @@ mod tests {
                     None
                 })
                 .next()
-                .expect("control");
+                .expect("control")
+        };
+        let click = |app: &mut App, role: Role, label: &str| {
+            // The random seed button paints an icon without a text glyph.
+            let tree = frame(app, 300., vec![])
+                .platform_output
+                .accesskit_update
+                .expect("seed controls");
+            let bounds = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == role && node.label() == Some(label))
+                .and_then(|(_, node)| node.bounds())
+                .unwrap_or_else(|| panic!("missing seed control: {label}"));
+            let pos = Pos2::new(
+                ((bounds.x0 + bounds.x1) * 0.5) as f32,
+                ((bounds.y0 + bounds.y1) * 0.5) as f32,
+            );
+            let pos = if role == Role::CheckBox {
+                let painted = lock_center(app, label);
+                assert!(bounds.contains(egui::accesskit::Point::new(
+                    f64::from(painted.x),
+                    f64::from(painted.y),
+                )));
+                painted
+            } else {
+                pos
+            };
             for pressed in [true, false] {
                 frame(
                     app,
@@ -299,7 +329,7 @@ mod tests {
             }
         };
         for width in [180., 260., 340.] {
-            let shapes = frame(&mut app, width, vec![]);
+            let shapes = frame(&mut app, width, vec![]).shapes;
             assert!(
                 shapes.iter().any(|s| {
                     matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("12345"))
@@ -307,14 +337,14 @@ mod tests {
                 "the seed value shows at {width} px"
             );
         }
-        click(&mut app, "\u{1F3B2}");
-        assert_ne!(app.ai_image.seed, Some(12345), "the dice draws a new seed");
+        click(&mut app, Role::Button, &tr("aigen.seed_random_tip"));
+        assert_ne!(app.ai_image.seed, Some(12345), "the button draws a new seed");
         assert_eq!(
             app.ai_image.seed,
             crate::ai_image::next_seed(Some(12345)),
             "the drawn seed continues the chain"
         );
-        click(&mut app, &tr("aigen.seed_lock"));
+        click(&mut app, Role::CheckBox, &tr("aigen.seed_lock"));
         assert!(app.ai_image.seed_locked, "the lock keeps the seed");
     }
 }
