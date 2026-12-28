@@ -9737,6 +9737,7 @@ docker.apply_while_choosing_desc = "Цвет, выбранный в окне п�
 docker.panel_options = "Параметры панели"
 docker.panel_options_desc = "Показать или скрыть виды, связать заливку и абрис или вернуть панель к значениям по умолчанию."
 docker.reset_panel = "Сбросить панель"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "Заливка: {c}"
 docker.swatch_outline = "Абрис: {c}"

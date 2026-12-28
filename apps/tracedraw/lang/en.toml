@@ -9770,6 +9770,7 @@ docker.apply_while_choosing_desc = "The colour picked in the viewer, the sliders
 docker.panel_options = "Panel options"
 docker.panel_options_desc = "Show or hide the views, lock fill and outline, or put the panel back to its defaults."
 docker.reset_panel = "Reset panel"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "Fill: {c}"
 docker.swatch_outline = "Outline: {c}"

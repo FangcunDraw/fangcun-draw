@@ -537,6 +537,8 @@ pub struct Settings {
     /// Folders bookmarked in the Save Drawing dialog (#1391).
     pub folder_bookmarks: Vec<PathBuf>,
     pub color: ColorPrefs,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_panel_colors: Vec<tracedraw_core::Color>,
     /// Show the Outline flyout in the toolbox (hidden by default).
     pub show_outline_flyout: bool,
     /// Tool shown by each toolbox group (tool ids, one per group): the one
@@ -3897,6 +3899,7 @@ impl Default for Settings {
             quick_export_folders: Vec::new(),
             folder_bookmarks: Vec::new(),
             color: ColorPrefs::default(),
+            recent_panel_colors: Vec::new(),
             show_outline_flyout: false,
             wheel_zooms: true,
             print_preview_rulers: true,

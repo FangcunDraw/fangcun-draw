@@ -144,6 +144,7 @@ fn set_color(app: &mut App, c: Color) {
 /// colour as well.
 pub fn take_sampled_color(app: &mut App, c: Color) {
     set_color(app, c);
+    recent::remember(app, c);
 }
 
 /// A 28 x 26 picture button, shaded while `on`.
@@ -1399,6 +1400,7 @@ pub fn color(app: &mut App, ui: &mut Ui) {
     }
     if app.live_fill.is_some() && !ui.input(|i| i.pointer.any_down()) {
         app.end_live_fill();
+        recent::remember(app, c);
     }
     let highlight = app.selection.first()
         .and_then(|id| app.doc().find_shape(*id))
@@ -1408,6 +1410,7 @@ pub fn color(app: &mut App, ui: &mut Ui) {
         c = take_pick(app, color, Some(false));
     }
     actions(app, ui, c);
+    recent::show(app, ui);
     ui.add_space(6.0);
     // One Tint control: under the palette's swatches when they show.
     let tint_shown = app.color_docker.shown[2] && !app.palettes.is_empty();
@@ -1423,6 +1426,9 @@ pub fn color(app: &mut App, ui: &mut Ui) {
 fn take_pick(app: &mut App, c: Color, swatch: Option<bool>) -> Color {
     set_color(app, c);
     let has = !app.selection.is_empty();
+    if swatch.is_some() {
+        recent::remember(app, c);
+    }
     match swatch {
         Some(_) if has && app.color_docker.lock => app.apply_fill_and_outline(c),
         Some(true) if has => app.apply_outline_color(Some(c)),
@@ -1432,6 +1438,9 @@ fn take_pick(app: &mut App, c: Color, swatch: Option<bool>) -> Color {
     }
     app.mixer_color
 }
+
+#[path = "color_recent.rs"]
+mod recent;
 
 /// The text of the button that drops the other actions.
 pub(crate) const MORE_ACTIONS: &str = "...";
@@ -1519,6 +1528,7 @@ fn actions(app: &mut App, ui: &mut Ui, c: Color) {
             ))
             .clicked()
         {
+            recent::remember(app, c);
             if lock {
                 app.apply_fill_and_outline(c);
             } else {
@@ -1536,6 +1546,7 @@ fn actions(app: &mut App, ui: &mut Ui, c: Color) {
             ))
             .clicked()
         {
+            recent::remember(app, c);
             if lock {
                 app.apply_fill_and_outline(c);
             } else {

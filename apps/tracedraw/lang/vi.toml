@@ -9829,6 +9829,7 @@ docker.apply_while_choosing_desc = "Màu chọn trong khung xem, thanh trượt,
 docker.panel_options = "Tùy chọn bảng điều khiển"
 docker.panel_options_desc = "Hiển thị hoặc ẩn các chế độ xem, khóa phần điền và đường viền hoặc đặt bảng về mặc định."
 docker.reset_panel = "Đặt lại bảng điều khiển"
+docker.recent_colors = "Recent colors"
 docker.hex = "lục giác"
 docker.swatch_fill = "Điền: {c}"
 docker.swatch_outline = "Đề cương: {c}"

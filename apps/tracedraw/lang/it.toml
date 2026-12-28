@@ -9737,6 +9737,7 @@ docker.apply_while_choosing_desc = "Il colore scelto nel visualizzatore, nei cur
 docker.panel_options = "Opzioni del pannello"
 docker.panel_options_desc = "Mostra o nascondi le viste, blocca riempimento e contorno o riporta il pannello ai valori predefiniti."
 docker.reset_panel = "Reimposta pannello"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "Riempimento: {c}"
 docker.swatch_outline = "Contorno: {c}"

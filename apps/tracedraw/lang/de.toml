@@ -9737,6 +9737,7 @@ docker.apply_while_choosing_desc = "Die im Farbfeld, mit den Schiebereglern, im 
 docker.panel_options = "Panel-Optionen"
 docker.panel_options_desc = "Ansichten ein- oder ausblenden, Füllung und Umriss sperren oder das Panel auf die Standardwerte zurücksetzen."
 docker.reset_panel = "Panel zurücksetzen"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "Füllung: {c}"
 docker.swatch_outline = "Umriss: {c}"

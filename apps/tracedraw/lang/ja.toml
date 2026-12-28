@@ -9737,6 +9737,7 @@ docker.apply_while_choosing_desc = "ビューア、スライダー、コード�
 docker.panel_options = "パネルのオプション"
 docker.panel_options_desc = "表示の切り替え、塗りとアウトラインのロック、パネルの既定値への復元。"
 docker.reset_panel = "パネルをリセット"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "塗り: {c}"
 docker.swatch_outline = "アウトライン: {c}"

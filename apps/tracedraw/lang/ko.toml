@@ -9769,6 +9769,7 @@ docker.apply_while_choosing_desc = "뷰어, 슬라이더, 코드 또는 팔레�
 docker.panel_options = "패널 옵션"
 docker.panel_options_desc = "보기를 표시하거나 숨기고, 채우기와 윤곽선을 잠그거나, 패널을 기본값으로 되돌립니다."
 docker.reset_panel = "패널 재설정"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "채우기: {c}"
 docker.swatch_outline = "윤곽선: {c}"

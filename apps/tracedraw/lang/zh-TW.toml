@@ -9737,6 +9737,7 @@ docker.apply_while_choosing_desc = "在檢視器、滑桿、代碼或調色盤�
 docker.panel_options = "面板選項"
 docker.panel_options_desc = "顯示或隱藏檢視、鎖定填色和外框，或把面板還原為預設值。"
 docker.reset_panel = "重設面板"
+docker.recent_colors = "???????"
 docker.hex = "Hex"
 docker.swatch_fill = "填色：{c}"
 docker.swatch_outline = "外框：{c}"

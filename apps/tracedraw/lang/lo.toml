@@ -9747,6 +9747,7 @@ docker.apply_while_choosing_desc = "ສີທີ່ເລືອກໃນຕົ�
 docker.panel_options = "ຕົວເລືອກແຜງ"
 docker.panel_options_desc = "ສະແດງ ຫຼື ເຊື່ອງມຸມມອງ, ລັອກສີຕື່ມ ແລະ ເສັ້ນຂອບ, ຫຼື ຕັ້ງແຜງກັບຄືນສູ່ຄ່າເລີ່ມຕົ້ນ."
 docker.reset_panel = "ຕັ້ງຄ່າແຜງໃໝ່"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "ສີຕື່ມ: {c}"
 docker.swatch_outline = "ເສັ້ນຂອບ: {c}"

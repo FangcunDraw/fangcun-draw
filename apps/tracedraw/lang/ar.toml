@@ -9737,6 +9737,7 @@ docker.apply_while_choosing_desc = "يُطبَّق اللون المختار ف�
 docker.panel_options = "خيارات اللوحة"
 docker.panel_options_desc = "إظهار العروض أو إخفاؤها، أو قفل التعبئة والمحيط، أو إعادة اللوحة إلى الإعدادات الافتراضية."
 docker.reset_panel = "إعادة ضبط اللوحة"
+docker.recent_colors = "Recent colors"
 docker.hex = "Hex"
 docker.swatch_fill = "التعبئة: {c}"
 docker.swatch_outline = "المحيط: {c}"

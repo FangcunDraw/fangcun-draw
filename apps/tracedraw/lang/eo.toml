@@ -9763,6 +9763,7 @@ docker.apply_while_choosing_desc = "La koloro elektita en la vidilo, la ŝoviloj
 docker.panel_options = "Panelaj opcioj" # mt
 docker.panel_options_desc = "Montras aŭ kaŝas la vidojn, ŝlosas plenigon kaj konturon, aŭ restarigas la panelon al defaŭltaj agordoj." # mt
 docker.reset_panel = "Restarigi panelon" # mt
+docker.recent_colors = "Recent colors"
 docker.hex = "Deksesuma" # mt
 docker.swatch_fill = "Plenigo: {c}" # mt
 docker.swatch_outline = "Konturo: {c}" # mt
