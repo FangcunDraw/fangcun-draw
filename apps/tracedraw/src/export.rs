@@ -473,12 +473,22 @@ impl ExportWork {
 
     /// Make the files and write them, counting each one done in `done`;
     /// the status line's words.
-    pub fn run(mut self, done: &std::sync::atomic::AtomicUsize) -> Result<String, String> {
+    pub fn run(self, done: &std::sync::atomic::AtomicUsize) -> Result<String, String> {
+        self.run_cancellable(done, || false)
+    }
+
+    /// Stop between files, or discard a rendered file before writing it.
+    /// A write that has already started is allowed to finish.
+    pub(crate) fn run_cancellable(
+        mut self,
+        done: &std::sync::atomic::AtomicUsize,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<String, String> {
         if let Some(missing) = &self.production_fonts {
             crate::preflight::ensure_production_ready(&self.doc, missing)?;
         }
         if self.named_pages {
-            return self.run_object_files(done);
+            return self.run_object_files(done, cancelled);
         }
         let (doc, ext, st, path) = (&self.doc, self.ext, &self.st, self.path.as_path());
         let write = |path: &Path, bytes| write_export_file(path, bytes, self.keep_existing_files);
@@ -496,6 +506,9 @@ impl ExportWork {
         let mut written = Vec::with_capacity(doc.pages.len());
         let mut used = std::collections::HashSet::new();
         for k in 0..doc.pages.len() {
+            if cancelled() {
+                return Ok(tr("status.cancelled"));
+            }
             // A format that holds every page, asked for a file a page
             // (#4875): the drawing with that page alone.
             let bytes = if st.one_file_can_hold_the_pages(ext) {
@@ -520,6 +533,9 @@ impl ExportWork {
             } else {
                 path.to_path_buf()
             };
+            if cancelled() {
+                return Ok(tr("status.cancelled"));
+            }
             written.push(write(&target, bytes)?);
             done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -542,11 +558,15 @@ impl ExportWork {
     fn run_object_files(
         &mut self,
         done: &std::sync::atomic::AtomicUsize,
+        cancelled: impl Fn() -> bool,
     ) -> Result<String, String> {
         let mut written = 0;
         let mut first_error = None;
         let mut used_names = std::collections::HashSet::new();
         for page in std::mem::take(&mut self.doc.pages) {
+            if cancelled() {
+                return first_error.map_or_else(|| Ok(tr("status.cancelled")), Err);
+            }
             let name = &page.name;
             let mut filename = format!("{name}.{}", self.ext);
             if !self.keep_existing_files {
@@ -561,9 +581,13 @@ impl ExportWork {
             self.doc.pages.push(page);
             let rgb_icc = self.rgb_icc.as_deref();
             let result = page_file(&self.doc, 0, self.ext, &self.st, self.icc.as_deref())
-                .map(|bytes| with_rgb_profile(bytes, self.ext, rgb_icc))
-                .and_then(|bytes| write_export_file(&target, bytes, self.keep_existing_files));
+                .map(|bytes| with_rgb_profile(bytes, self.ext, rgb_icc));
             self.doc.pages.clear();
+            if cancelled() {
+                return first_error.map_or_else(|| Ok(tr("status.cancelled")), Err);
+            }
+            let result = result
+                .and_then(|bytes| write_export_file(&target, bytes, self.keep_existing_files));
             match result {
                 Ok(_) => written += 1,
                 Err(error) => {
@@ -5356,6 +5380,35 @@ pub fn replace_properties(app: &mut App, st: &mut FindReplaceState) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{is_address, shared_file_name, why_not_send_to, SendTarget};
+
+    #[test]
+    fn cancelled_batch_does_not_write_the_rendered_file() {
+        use std::cell::Cell;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mut app = crate::app::App::headless();
+        app.run(tracedraw_core::Command::AddPage {
+            name: None,
+            size: tracedraw_core::geometry::Size::new(12.0, 12.0),
+            layer: None,
+        });
+        let st = super::ExportState {
+            format: 2,
+            all_pages: true,
+            ..Default::default()
+        };
+        let path = std::path::Path::new("unused-export-folder/batch.png");
+        let work = super::prepare_export(&mut app, path, &st);
+        assert_eq!(work.steps(), 2);
+        let checkpoints = Cell::new(0);
+        let done = AtomicUsize::new(0);
+        let outcome = work.run_cancellable(&done, || {
+            checkpoints.set(checkpoints.get() + 1);
+            checkpoints.get() == 2
+        });
+        assert_eq!(checkpoints.get(), 2);
+        assert_eq!(done.load(Ordering::Relaxed), 0);
+        assert_eq!(outcome, Ok(crate::i18n::tr("status.cancelled")));
+    }
 
     /// A card's background made 2.5 mm larger than its page all round
     /// runs past the page by 2.5 mm, what Print Preview offers to print
