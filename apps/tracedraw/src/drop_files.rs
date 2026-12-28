@@ -361,11 +361,13 @@ impl App {
         }
         let on = self.drop_on(drop_pointer(ctx));
         let imports = self.drop_imports(&hovered, on);
-        let hint = crate::i18n::tr(if imports {
-            "hint.drop_import"
+        let hint = if self.show_welcome {
+            welcome_drop_hint(&hovered)
+        } else if imports {
+            crate::i18n::tr("hint.drop_import")
         } else {
-            "hint.drop_open"
-        });
+            crate::i18n::tr("hint.drop_open")
+        };
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Tooltip,
             egui::Id::new("drop_files_hint"),
@@ -384,7 +386,11 @@ impl App {
             egui::StrokeKind::Inside,
         );
         let font = egui::FontId::proportional(18.0);
-        let galley = painter.layout_no_wrap(hint, font, egui::Color32::WHITE);
+        let galley = if self.show_welcome {
+            painter.layout(hint, font, egui::Color32::WHITE, (area.width() - 40.0).max(1.0))
+        } else {
+            painter.layout_no_wrap(hint, font, egui::Color32::WHITE)
+        };
         let label = egui::Rect::from_center_size(area.center(), galley.size())
             .expand2(egui::vec2(16.0, 10.0));
         painter.rect_filled(label, 6.0, accent);
@@ -395,6 +401,24 @@ impl App {
         );
         ctx.request_repaint();
     }
+}
+
+/// Preview only the active drag, without reading any bytes, revealing
+/// parent folders or taking a second copy of the drop on the start page.
+fn welcome_drop_hint(hovered: &[Option<PathBuf>]) -> String {
+    use crate::i18n::{tr, trf};
+    if hovered.len() > 1 {
+        return trf("welcome.drop_many", &[("n", &hovered.len().to_string())]);
+    }
+    if let [Some(path)] = hovered {
+        if let Some(name) = path.file_name() {
+            let name = name.to_string_lossy().replace(['\n', '\r'], " ");
+            let shown = crate::files::elide_middle(&name, 36);
+            return trf("welcome.drop_file", &[("name", &shown)]);
+        }
+    }
+    // A browser may report only a MIME type until the drop.
+    tr("hint.drop_open")
 }
 
 /// How long, seconds, the buttons are up over files still listed as
@@ -1095,6 +1119,54 @@ mod tests {
             Some(egui::pos2(5.0, 5.0)),
         );
         assert_eq!(app.docs.len(), docs + 1, "opened in a tab of its own");
+    }
+
+    #[test]
+    fn welcome_previews_only_the_file_name_or_count() {
+        let file = Some(PathBuf::from("private/customer/poster.svg"));
+        let name = welcome_drop_hint(std::slice::from_ref(&file));
+        assert!(name.contains("poster.svg") && !name.contains("private"));
+        let many = welcome_drop_hint(&[file, None]);
+        assert!(many.contains('2') && !many.contains("poster.svg"));
+        assert_eq!(welcome_drop_hint(&[None]), crate::i18n::tr("hint.drop_open"));
+    }
+
+    // On Windows the operating system reports whether the physical mouse
+    // button is down. Synthetic hover input alone cannot assert that state.
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
+    #[test]
+    fn previewing_a_welcome_drop_before_release_does_not_import_it_twice() {
+        let (ctx, mut app) = setup();
+        let folder = dir("welcome-preview");
+        let path = svg(&folder);
+        let before = app.docs.len();
+        app.show_welcome = true;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 480.0))),
+            hovered_files: vec![egui::HoveredFile {
+                path: Some(path.clone()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            app.take_dropped_files(ui.ctx());
+            app.draw_drop_hint(ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert!(out.shapes.iter().any(|s| matches!(
+            &s.shape,
+            egui::Shape::Text(t) if t.galley.text().contains("square.svg")
+                && t.galley.size().x <= 280.0
+        )));
+        assert!(app.show_welcome);
+        assert_eq!(app.docs.len(), before);
+        frame(&ctx, &mut app, vec![path], false);
+        frame(&ctx, &mut app, Vec::new(), false);
+        assert!(!app.show_welcome);
+        assert_eq!(app.docs.len(), before + 1);
+        assert_eq!(shape_count(&app), 1);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]
