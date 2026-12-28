@@ -3,6 +3,8 @@
 //! document tabs, rulers and canvas in the middle, navigator and colour
 //! palette under the canvas, status bar at the bottom.
 
+#[cfg(any(debug_assertions, test))]
+mod component_gallery;
 pub mod about;
 mod about_season;
 pub mod hover_open;
@@ -434,6 +436,8 @@ fn set_window_title(ctx: &egui::Context, title: String) {
 }
 
 pub fn root(app: &mut App, ui: &mut Ui) {
+    #[cfg(debug_assertions)]
+    component_gallery::window(ui.ctx());
     let tour = tour::begin(app, ui.ctx());
     // The thank-you for the stars on GitHub, replayed from Help > About,
     // takes this frame's keys and clicks while it plays.
@@ -2289,6 +2293,47 @@ fn navigator_key_held(app: &App, ui: &Ui) -> bool {
     })
 }
 
+/// Drive the real removal dialog for commands issued without a UI frame.
+#[cfg(test)]
+pub(crate) fn answer_removal(app: &mut App, accept: bool) {
+    use dialogs::Dialog;
+    use egui::{Event, Key, Modifiers};
+
+    let ctx = crate::theme::ui_context();
+    let frame = |app: &mut App, events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(480., 320.),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| dialogs::show(app, ui.ctx()));
+        out.textures_delta.clear();
+    };
+    let key = |key| {
+        vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]
+    };
+    assert!(matches!(app.dialog, Dialog::ConfirmRemoval(_)));
+    for _ in 0..3 {
+        frame(app, vec![]);
+    }
+    // Cancel has initial focus. Only an explicit Tab moves to Delete.
+    if accept {
+        frame(app, key(Key::Tab));
+    }
+    assert!(matches!(app.dialog, Dialog::ConfirmRemoval(_)));
+    frame(app, key(Key::Enter));
+    assert!(matches!(app.dialog, Dialog::None));
+}
+
 #[cfg(test)]
 mod tests {
     /// The window's title bar follows the theme chosen in TraceDraw, not
@@ -2913,6 +2958,7 @@ mod tests {
             };
             let mut out = ctx.run_ui(input, |ui| root(app, ui));
             out.textures_delta.clear();
+            out.shapes
         };
         // A finger down at `at` for `secs`, then lifted.
         let finger = |app: &mut App, at: egui::Pos2, secs: f64| {
@@ -2975,6 +3021,22 @@ mod tests {
         assert!(!app.selection.is_empty());
         let at = button_at(&app, "delete");
         finger(&mut app, at, 0.1);
+        assert!(matches!(app.dialog, dialogs::Dialog::ConfirmRemoval(_)));
+        assert_eq!(shape_count(&app), before);
+        // The modal's Delete button is painted after its identically named title.
+        let delete = tr("menu.edit.delete");
+        let confirm = timed(&mut app, Vec::new(), 0.05)
+            .iter()
+            .rev()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == delete => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("Delete button in the confirmation dialog");
+        finger(&mut app, confirm, 0.1);
+        assert!(matches!(app.dialog, dialogs::Dialog::None));
         assert!(app.selection.is_empty());
         assert!(shape_count(&app) < before, "the toolbar's Delete deleted");
         app.undo();

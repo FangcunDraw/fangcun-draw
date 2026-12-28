@@ -29,6 +29,7 @@ pub type SelectionKey = (u64, u64, PageId, usize, Option<ShapeId>, Option<ShapeI
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HintPage {
     Home,
+    Shortcuts,
     Topic(Topic),
     Tool(Tool),
     Object(ObjectKind),
@@ -529,6 +530,10 @@ pub fn hints_docker(app: &mut App, ui: &mut Ui) {
             ui.set_width(ui.available_width());
             go = match app.hints.current() {
                 HintPage::Home => home(app, ui),
+                HintPage::Shortcuts => {
+                    super::options::overview::show(app, ui);
+                    None
+                }
                 HintPage::Topic(t) => topic(app, ui, t),
                 HintPage::Tool(t) => tool_page(app, ui, t),
                 HintPage::Object(k) => object_page(app, ui, k),
@@ -619,6 +624,13 @@ fn home(app: &mut App, ui: &mut Ui) -> Option<HintPage> {
         });
         panel_style::muted_hint(ui, &tr("hint.home_intro"));
     });
+    if ui
+        .add(crate::ui::btn_icons::Ib::with_text("menu.help.help_topics", tr("hint.keys")))
+        .rich_tip(tr("hint.keys"))
+        .clicked()
+    {
+        go = Some(HintPage::Shortcuts);
+    }
     for t in Topic::ALL {
         let title = t.title();
         let link = panel_style::chip(ui, &title).rich_tip(title);
