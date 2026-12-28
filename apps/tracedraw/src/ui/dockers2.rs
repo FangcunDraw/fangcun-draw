@@ -3971,6 +3971,24 @@ fn ui_pr360_shots() {
 
 fn pages(app: &mut App, ui: &mut Ui) {
     let n = app.doc().pages.len();
+    // The page view (E151 #467): one page, the spread of two or the
+    // grid of boxes on the canvas, the pick kept between sessions.
+    use crate::settings::PageView;
+    ui.horizontal_wrapped(|ui| {
+        for (view, key) in [
+            (PageView::Single, "ui.view_single"),
+            (PageView::Spread, "ui.view_spread"),
+            (PageView::Grid, "ui.view_grid"),
+        ] {
+            if ui
+                .iselectable(app.settings.page_view == view, key)
+                .rich_tip(crate::ui::tips::keyed(key))
+                .clicked()
+            {
+                app.set_page_view(view);
+            }
+        }
+    });
     // Rows wrap when the panel is narrowed, buttons and page details
     // going onto the next line instead of past the edge (#4148).
     ui.horizontal_wrapped(|ui| {
