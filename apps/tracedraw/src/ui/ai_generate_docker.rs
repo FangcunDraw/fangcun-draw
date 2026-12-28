@@ -225,8 +225,8 @@ fn prompt_meter_clamps_the_ring_without_hiding_overflow() {
 
 /// The prompt card stays above the presets in every mode.
 fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
-    ui.add(egui::Label::new(RichText::new(tr("aigen.panel_keys")).size(11.0).color(Tokens::text_dim())).wrap());
     let text_id = egui::Id::new("aigen_prompt");
+    ui.add(egui::Label::new(RichText::new(tr("aigen.panel_keys")).size(11.0).color(Tokens::text_dim())).wrap());
     let mut card = egui::Frame::new()
         .fill(Tokens::panel())
         .stroke(egui::Stroke::new(1.0, Tokens::border()))
