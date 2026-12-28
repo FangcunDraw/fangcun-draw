@@ -2402,7 +2402,7 @@ pub fn inline_preview(app: &mut App, ui: &mut Ui, st: &PrintState) {
 
 /// The part `part` (mm, y up) of the sheet as a bitmap of `px_per_mm`
 /// pixels per millimetre on white paper.
-fn preview_contrast(mut image: egui::ColorImage, enabled: bool) -> egui::ColorImage {
+pub(super) fn preview_contrast(mut image: egui::ColorImage, enabled: bool) -> egui::ColorImage {
     if enabled {
         for pixel in &mut image.pixels {
             let [r, g, b, a] = pixel.to_array();
