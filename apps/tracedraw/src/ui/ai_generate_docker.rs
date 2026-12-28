@@ -509,7 +509,7 @@ fn aspect_row(app: &mut App, ui: &mut Ui) {
 fn create_body(app: &mut App, ui: &mut Ui) {
     prompt(app, ui, Mode::Create);
     prompt_template_library(app, ui);
-    negative_prompt_card(app, ui);
+    negative_prompt_card(app, ui, false);
     quick_presets(app, ui);
     if ui.is_enabled() && !(app.ai_image.comparing() && app.ai_image.compare.last.is_some()) {
         empty_card::show(app, ui, Mode::Create, true);
@@ -552,33 +552,85 @@ fn prompt_template_library(app: &mut App, ui: &mut Ui) {
         });
 }
 
-/// Collapsible negative prompt input with common, deduplicated chips.
-fn negative_prompt_card(app: &mut App, ui: &mut Ui) {
+/// Image adapters accept avoidance instructions in the text prompt. SVG and
+/// offline samples bypass that prompt. Preserve the draft across mode changes.
+fn negative_prompt_card(app: &mut App, ui: &mut Ui, svg: bool) {
+    use crate::ui::btn_icons::Ib;
     let n = &mut app.ai_image.negative_prompt;
-    egui::CollapsingHeader::new(RichText::new(tr("aigen.negative_prompt")).strong())
-        .id_salt("aigen_negative_prompt")
+    let enabled = n.supported && !svg && !app.settings.ai.mock;
+    let response = egui::CollapsingHeader::new(RichText::new(tr("aigen.negative_prompt")).strong())
+        .id_salt(("aigen_negative_prompt", app.engine.instance()))
         .default_open(n.expanded)
         .show(ui, |ui| {
-            n.expanded = true;
-            if !n.supported {
-                ui.label(RichText::new(tr("aigen.negative_unsupported")).color(Tokens::text_dim()));
+            if !enabled {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tr("aigen.negative_unsupported")).color(Tokens::text_dim()),
+                    )
+                    .wrap(),
+                );
             }
+            let hint = tr("aigen.negative_hint");
             ui.add_enabled(
-                n.supported,
-                egui::TextEdit::singleline(&mut n.text).hint_text(tr("aigen.negative_hint")),
-            );
+                enabled,
+                egui::TextEdit::singleline(&mut n.text)
+                    .desired_width(ui.available_width())
+                    .hint_text(&hint),
+            )
+            .rich_tip(hint);
             ui.horizontal_wrapped(|ui| {
-                for chip in [
-                    tr("aigen.negative_low_quality"),
-                    tr("aigen.negative_watermark"),
-                    tr("aigen.negative_blurry"),
+                for key in [
+                    "aigen.negative_low_quality",
+                    "aigen.negative_watermark",
+                    "aigen.negative_blurry",
                 ] {
-                    if ui.small_button(&chip).clicked() {
+                    let chip = tr(key);
+                    if ui
+                        .add_enabled(
+                            enabled,
+                            Ib::with_text("aigen.add_reference", chip.clone()).small(),
+                        )
+                        .rich_tip(chip.clone())
+                        .clicked()
+                    {
                         n.add_chip(&chip);
                     }
                 }
             });
         });
+    if let Some(state) =
+        egui::collapsing_header::CollapsingState::load(ui.ctx(), response.header_response.id)
+    {
+        n.expanded = state.is_open();
+    }
+}
+
+#[test]
+fn negative_input_preserves_drafts_and_filters_request_fields() {
+    let mut app = App::headless();
+    app.settings.ai.mock = false;
+    let n = &mut app.ai_image.negative_prompt;
+    n.expanded = true;
+    for chip in ["blur", " Blur ", "watermark"] {
+        n.add_chip(chip);
+    }
+    assert_eq!(
+        crate::ai_features::negative_request_fields(n),
+        vec![("negative_prompt", "blur, watermark".to_owned())]
+    );
+    for (svg, supported) in [(false, true), (true, true), (false, false)] {
+        app.ai_image.negative_prompt.supported = supported;
+        let ctx = crate::theme::ui_context();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(180.);
+            negative_prompt_card(&mut app, ui, svg);
+            assert!(ui.min_rect().width() <= 181.);
+        });
+        out.textures_delta.clear();
+        assert!(app.ai_image.negative_prompt.expanded);
+        assert_eq!(app.ai_image.negative_prompt.text, "blur, watermark");
+    }
+    assert!(crate::ai_features::negative_request_fields(&app.ai_image.negative_prompt).is_empty());
 }
 
 /// Reference materials of Create image: up to four thumbnails with a
@@ -811,6 +863,7 @@ fn body(app: &mut App, ui: &mut Ui, mode: Mode, svg: bool) {
     }
     // The prompt comes first, the largest field in the panel.
     prompt(app, ui, mode);
+    negative_prompt_card(app, ui, svg);
     // Ready-made requests under it: the quick presets for a new picture,
     // the remix ideas for a remix, the idea button for the rest.
     if mode == Mode::Create {
@@ -2244,6 +2297,7 @@ mod tests {
                 },
                 |ui| {
                     prompt(app, ui, mode);
+    negative_prompt_card(app, ui, svg);
                     let rect = ui.min_rect();
                     assert!(
                         rect.right() <= width + 1. && rect.bottom() <= 280.,
