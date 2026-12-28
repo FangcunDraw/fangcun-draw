@@ -1294,6 +1294,7 @@ pub struct App {
     /// do not join the document palette (see `App::remember_colors_of`).
     pub palette_hold: bool,
     pub file: Option<PathBuf>,
+    pub(crate) saved_clock: Option<String>,
     /// The open drawings' files, kept from being deleted or renamed by
     /// another program while they are open (Windows, see `file_hold.rs`).
     pub file_holds: crate::file_hold::Holds,
@@ -3964,6 +3965,7 @@ impl App {
             palette_hold: false,
             live_stroke: None,
             file: None,
+            saved_clock: None,
             file_holds: Default::default(),
             opened_from: None,
             cdr_lossy_source: None,
@@ -12579,12 +12581,34 @@ impl App {
         }
     }
 
+    pub(crate) fn record_document_save(&mut self) {
+        self.engine.mark_saved();
+        self.saved_clock = Some(jiff::Zoned::now().strftime("%H:%M").to_string());
+    }
+
+    pub(crate) fn backup_in(&self, now: web_time::Instant) -> Option<u64> {
+        let settings = &self.settings.backup;
+        if !settings.auto
+            || self.auto_backup_job.is_some()
+            || (crate::files::WEB && self.session.is_none())
+        {
+            return None;
+        }
+        let interval = u64::from(settings.minutes.max(1)) * 60;
+        Some(
+            interval.saturating_sub(
+                now.saturating_duration_since(self.last_auto_backup?)
+                    .as_secs(),
+            ),
+        )
+    }
+
     /// After writing the drawing to `path`: its state, the status line and
     /// the recent files.
     fn saved_to(&mut self, path: PathBuf, result: Result<(), String>) {
         match result {
             Ok(()) => {
-                self.engine.mark_saved();
+                self.record_document_save();
                 if self.is_lossy_cdr_source(&path) {
                     self.cdr_lossy_source = None;
                 }

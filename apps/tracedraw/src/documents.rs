@@ -47,6 +47,7 @@ pub struct DocSlot {
     pub view: View,
     pub selection: Vec<ShapeId>,
     pub file: Option<PathBuf>,
+    pub(crate) saved_clock: Option<String>,
     pub opened_from: Option<PathBuf>,
     pub cdr_lossy_source: Option<PathBuf>,
     pub remote: Option<crate::github::Remote>,
@@ -102,6 +103,7 @@ impl Default for DocSlot {
             view: View::default(),
             selection: Vec::new(),
             file: None,
+            saved_clock: None,
             opened_from: None,
             cdr_lossy_source: None,
             remote: None,
@@ -166,6 +168,7 @@ impl App {
         std::mem::swap(&mut self.assistant_history, &mut slot.assistant_history);
         std::mem::swap(&mut self.ai_result_marks, &mut slot.ai_result_marks);
         std::mem::swap(&mut self.file, &mut slot.file);
+        std::mem::swap(&mut self.saved_clock, &mut slot.saved_clock);
         std::mem::swap(&mut self.opened_from, &mut slot.opened_from);
         std::mem::swap(&mut self.cdr_lossy_source, &mut slot.cdr_lossy_source);
         std::mem::swap(&mut self.remote, &mut slot.remote);
@@ -374,6 +377,7 @@ impl App {
         self.assistant_panel.forget_targets();
         self.assistant_sequence = None;
         self.file = file;
+        self.saved_clock = None;
         self.opened_from = None;
         self.cdr_lossy_source = None;
         self.remote = None;
@@ -652,6 +656,7 @@ impl App {
         self.page = self.engine.document().pages[0].id;
         self.selection.clear();
         self.file = None;
+        self.saved_clock = None;
         self.opened_from = None;
         self.cdr_lossy_source = None;
         self.cdr_version = None;

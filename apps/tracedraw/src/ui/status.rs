@@ -451,7 +451,7 @@ fn zoom_bounds(width: f32) -> Option<(f32, f32)> {
     let controls = if width >= 480.0 { 218.0 } else { 112.0 };
     let trailing = if width >= 240.0 { 68.0 } else { 0.0 };
     let last = width - trailing - controls;
-    (last >= 34.0).then(|| (((width - controls) / 2.0).clamp(34.0, last), controls))
+    (last >= 34.0).then(|| (((width - controls) / 2.0).clamp(64.0_f32.min(last), last), controls))
 }
 
 fn status_zoom(app: &mut App, ui: &mut Ui, rect: Rect) {
@@ -507,6 +507,9 @@ pub fn conn_level(text_ready: bool, image_ready: bool, any_configured: bool) -> 
         (false, false) => ConnLevel::None,
     }
 }
+
+#[path = "save_status.rs"]
+mod save_status;
 
 pub fn status_bar(app: &mut App, ui: &mut Ui) {
     if app.pixel_edit.is_some() {
@@ -772,7 +775,7 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
         };
         (left, object_info(app))
     };
-    let text_x = gear_end;
+    let mut text_x = gear_end;
     let right_end = if show_swatches {
         fill_x - 8.0
     } else if show_end_buttons {
@@ -781,6 +784,16 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
         row.right()
     };
     let left_max = zoom.map_or(right_end, |rect| rect.left() - 4.0).max(text_x);
+    if doc && !linked {
+        text_x += save_status::show(
+            app,
+            ui,
+            Rect::from_min_max(
+                Pos2::new(text_x, row.top()),
+                Pos2::new(left_max, row.bottom()),
+            ),
+        );
+    }
     // Keep the settings link first and leave the page number outside its click target.
     let left = if doc && !linked {
         let page = trf(
