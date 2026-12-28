@@ -7,9 +7,7 @@ use crate::i18n::tr;
 use crate::theme::Tokens;
 use crate::ui::dialogs::{ok_cancel, window};
 use crate::ui::tips::RichTip;
-use egui::{Color32, Context, RichText, Ui};
-
-const ERROR: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
+use egui::{Context, RichText, Ui};
 
 /// Repository, branch, path and token; `message` adds the commit message.
 fn fields(ui: &mut Ui, f: &mut GithubForm, message: bool) {
@@ -69,7 +67,7 @@ fn status(app: &App, ui: &mut Ui) {
             ui.label(tr("github.working"));
         });
     } else if !app.github.status.is_empty() {
-        ui.label(RichText::new(&app.github.status).color(ERROR));
+        ui.label(RichText::new(&app.github.status).color(Tokens::error()));
     }
 }
 

@@ -3108,7 +3108,7 @@ fn summary_section(app: &mut App, ui: &mut Ui, shapes: &[tracedraw_core::Shape])
 /// The QR Code section of Properties: the kind of content and its
 /// fields, the fills of the dark pixels and the background, the pixels'
 /// outline, the pixel size, and Validate. Each change makes the code again
-/// (one undo step); content that cannot be encoded is shown in red and
+/// (one undo step); content that cannot be encoded shows an error and
 /// changes nothing.
 fn qr_section(
     app: &mut App,
@@ -3486,9 +3486,9 @@ fn qr_section(
     }
     if let Some((ok, m)) = ui.data(|d| d.get_temp::<(bool, String)>(msg_id)) {
         let colour = if ok {
-            egui::Color32::from_rgb(0x10, 0x7C, 0x10)
+            Tokens::success()
         } else {
-            egui::Color32::from_rgb(0xC4, 0x2B, 0x1C)
+            Tokens::error()
         };
         ui.label(egui::RichText::new(m).color(colour).size(11.0));
     }

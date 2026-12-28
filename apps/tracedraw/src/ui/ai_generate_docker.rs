@@ -7,7 +7,7 @@ use crate::ui::btn_icons::IconUi;
 use crate::ai_image::{
     Aspect, ImageGenMode, ImageProvider, ImageResolution, ImageStatus, Mode, VectorEngine, IDEAS,
     MAX_COUNT, MAX_PROMPT, MAX_REFERENCES, PALETTES, QUICK_PRESETS, REMIX_IDEAS, STYLES,
-    VECTOR_STYLES,
+    VECTOR_STYLES, estimate_rounds,
 };
 use crate::app::App;
 use crate::i18n::{tr, trf};
@@ -27,8 +27,6 @@ mod progress;
 
 #[path = "ai_empty_card.rs"]
 mod empty_card;
-
-const ERROR: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
 
 /// A section title with a Reset button at the right. True when Reset was
 /// pressed.
@@ -275,7 +273,7 @@ fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
         &[("n", &chars.to_string()), ("max", &MAX_PROMPT.to_string())],
     );
     let colour = if chars > MAX_PROMPT {
-        ERROR
+        Tokens::error()
     } else {
         Tokens::text_dim()
     };
@@ -297,7 +295,7 @@ fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
                     })
                     .collect();
                 let ink = if chars > MAX_PROMPT {
-                    ERROR
+                    Tokens::error()
                 } else {
                     Tokens::ACCENT
                 };
@@ -1372,7 +1370,7 @@ fn image_failure_notice(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) {
         summary = tr("conn.cap_state_failed");
     }
     let can_retry = can_generate(app, mode, ready);
-    notice_frame(ERROR).show(ui, |ui| {
+    notice_frame(Tokens::error()).show(ui, |ui| {
         ui.add(
             egui::Label::new(
                 RichText::new(format!("! {summary}")).strong(),
@@ -1415,6 +1413,11 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
                 .color(Tokens::text_dim())
                 .size(11.0),
         );
+        ui.label(
+            RichText::new(tr("aigen.estimate_mock"))
+                .color(Tokens::text_dim())
+                .size(11.0),
+        );
     } else {
         let active = app.ai_image.active_create_requests();
         let (service, requests) = match (active, app.ai_image_prefs()) {
@@ -1444,6 +1447,16 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
             .color(Tokens::text_dim())
             .size(11.0),
         );
+        if !svg {
+            // The local estimate of the rounds this run makes; the
+            // service's own pricing is never queried (E112, #428).
+            let rounds = estimate_rounds(app.ai_image.count, app.ai_image.per_round);
+            ui.label(
+                RichText::new(trf("aigen.estimate_note", &[("n", &rounds.to_string())]))
+                    .color(Tokens::text_dim())
+                    .size(11.0),
+            );
+        }
     }
     if app.ai_image.busy() {
         progress::show(app, ui);
@@ -1967,7 +1980,7 @@ mod tests {
         let red = |out: &egui::FullOutput| {
             out.shapes.iter().any(|s| {
                 matches!(&s.shape, egui::Shape::Path(p)
-                    if matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if c == ERROR)
+                    if matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if c == Tokens::error())
                         && p.points.len() == 25)
             })
         };

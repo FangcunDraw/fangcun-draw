@@ -12,11 +12,20 @@ fn p(r: Rect, x: f32, y: f32) -> Pos2 {
     r.min + Vec2::new(x, y) * (r.width() / 16.0)
 }
 
+#[cfg(not(test))]
 static COLORED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// Other UI tests apply their own icon setting on every frame.
+#[cfg(test)]
+thread_local! {
+    static COLORED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// Appearance > Coloured tool icons.
 pub fn set_colored(on: bool) {
+    #[cfg(not(test))]
     COLORED.store(on, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    COLORED.set(on);
 }
 
 /// The colour of a tool's group, for coloured icons.
@@ -49,9 +58,11 @@ pub fn group_color(tool: Tool) -> Color32 {
 /// The colour a tool's icon is drawn in: its group's with coloured
 /// icons on (not in the high contrast theme), else `plain`.
 pub fn tool_color(tool: Tool, plain: Color32) -> Color32 {
-    if COLORED.load(std::sync::atomic::Ordering::Relaxed)
-        && crate::theme::theme() != crate::theme::Theme::HighContrast
-    {
+    #[cfg(not(test))]
+    let colored = COLORED.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    let colored = COLORED.get();
+    if colored && crate::theme::theme() != crate::theme::Theme::HighContrast {
         group_color(tool)
     } else {
         plain
@@ -1304,6 +1315,9 @@ mod tests {
         set_colored(false);
         assert_eq!(tool_color(Tool::Crop, plain), plain);
         set_colored(true);
+        std::thread::spawn(|| set_colored(false))
+            .join()
+            .expect("the other UI test");
         assert_eq!(
             tool_color(Tool::Knife, plain),
             tool_color(Tool::Crop, plain)

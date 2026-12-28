@@ -23,10 +23,6 @@ const STATUS_H: f32 = 92.0;
 const PAD: f32 = 20.0;
 /// The height of the buttons.
 const BUTTON_H: f32 = 30.0;
-/// The green of the finished check mark.
-const DONE_GREEN: Color32 = Color32::from_rgb(0x10, 0x8A, 0x3E);
-/// The red of a failure.
-const FAIL_RED: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
 /// How often the window is redrawn during a download: the numbers move
 /// a few times a second (the download also asks for a frame when it has
 /// news).
@@ -198,19 +194,20 @@ fn busy_bar(ui: &mut Ui, width: f32, height: f32) -> egui::Response {
     resp
 }
 
-/// A disc of `color` with a white check mark (`ok`) or exclamation mark.
+/// A disc of `color` with a contrasting check mark (`ok`) or exclamation mark.
 fn badge(ui: &mut Ui, ok: bool, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
     let p = ui.painter();
     let c = rect.center();
     p.circle_filled(c, 11.0, color);
-    let s = Stroke::new(2.2, Color32::WHITE);
+    let ink = Tokens::panel();
+    let s = Stroke::new(2.2, ink);
     if ok {
         p.line_segment([c + vec2(-5.0, 0.5), c + vec2(-1.5, 4.0)], s);
         p.line_segment([c + vec2(-1.5, 4.0), c + vec2(5.0, -3.5)], s);
     } else {
         p.line_segment([c + vec2(0.0, -6.0), c + vec2(0.0, 2.0)], s);
-        p.circle_filled(c + vec2(0.0, 5.5), 1.4, Color32::WHITE);
+        p.circle_filled(c + vec2(0.0, 5.5), 1.4, ink);
     }
 }
 
@@ -278,7 +275,7 @@ pub fn status(ui: &mut Ui, phase: &Phase) {
         }
         Phase::Ready { version, setup } => {
             ui.horizontal(|ui| {
-                badge(ui, true, DONE_GREEN);
+                badge(ui, true, Tokens::success());
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(trf("updates.ready_title", &[("new", version)]))
@@ -298,7 +295,7 @@ pub fn status(ui: &mut Ui, phase: &Phase) {
         }
         Phase::Failed(e) => {
             ui.horizontal(|ui| {
-                badge(ui, false, FAIL_RED);
+                badge(ui, false, Tokens::error());
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(tr("updates.failed_title"))

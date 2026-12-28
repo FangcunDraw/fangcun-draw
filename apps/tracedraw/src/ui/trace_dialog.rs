@@ -576,13 +576,12 @@ fn preview_column(app: &mut App, ui: &mut Ui, st: &mut TraceState, dragging: boo
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, egui::Color32::from_black_alpha(90));
         let wheel = Rect::from_center_size(area.center() - Vec2::new(0.0, 16.0), Vec2::splat(28.0));
-        egui::Spinner::new().size(28.0).color(egui::Color32::WHITE).paint_at(ui, wheel);
-        painter.text(
-            area.center() + Vec2::new(0.0, 16.0),
-            egui::Align2::CENTER_CENTER,
-            busy_label(secs),
-            egui::FontId::proportional(16.0),
-            egui::Color32::WHITE,
+        painter.rect_filled(wheel.expand(2.), 4., Tokens::panel());
+        egui::Spinner::new().size(28.0).color(Tokens::info()).paint_at(ui, wheel);
+        let mut label = area;
+        label.min.y = wheel.bottom() + 2.;
+        crate::ui::panel_components::preview_message(
+            &painter, label, egui::Align2::CENTER_TOP, busy_label(secs), 16., Tokens::info(),
         );
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }

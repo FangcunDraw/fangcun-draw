@@ -5698,6 +5698,14 @@ pub(crate) fn page_size_page(app: &mut App, ui: &mut Ui) {
                 "options.show_page_shadow",
                 "options.show_page_shadow_tip",
             ));
+        ui.checkbox(
+            &mut app.settings.transparent_page_preview,
+            tr("options.transparent_page_preview"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.transparent_page_preview",
+            "options.transparent_page_preview_tip",
+        ));
         page_look_editor(ui, &mut app.settings.page_look);
         ui.add_space(6.0);
         if ui
@@ -9604,7 +9612,7 @@ fn print_merge_dialog(app: &mut App, ctx: &Context, st: &mut PrintMergeState, cl
         // A range without repeats too small for the records: said here,
         // and the merge is not made.
         if let Err(why) = pm::check(st) {
-            ui.label(egui::RichText::new(why).color(egui::Color32::from_rgb(0xC4, 0x2B, 0x1C)));
+            ui.label(egui::RichText::new(why).color(Tokens::error()));
         }
         st.current = st.current.min(st.rows.len().saturating_sub(1));
         // The records: a grid, or the current one as a form.
@@ -10944,11 +10952,12 @@ fn border_grommet_preview(
 ) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(560.0, 440.0), egui::Sense::hover());
     let p = ui.painter_at(rect);
+    // The preview page stays white. Its surrounding captions use the panel palette.
     p.rect(
         rect,
         0.0,
-        egui::Color32::WHITE,
-        egui::Stroke::new(1.0, egui::Color32::BLACK),
+        Tokens::panel(),
+        egui::Stroke::new(1.0, Tokens::border()),
         egui::StrokeKind::Inside,
     );
     let Some(area) = area else {
@@ -11081,7 +11090,7 @@ fn border_grommet_preview(
             egui::Align2::LEFT_TOP,
             tr("border_grommet.no_room"),
             egui::FontId::proportional(12.0),
-            egui::Color32::from_rgb(0xC0, 0x20, 0x20),
+            Tokens::warning(),
         );
     }
 }

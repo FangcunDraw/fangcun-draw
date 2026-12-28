@@ -494,8 +494,8 @@ pub struct BarLayout {
     /// Property Bar turns the rows on.
     #[serde(rename = "property_one_row", default = "one_row")]
     pub property_scroll: bool,
-    /// "Keep Several Rows" was picked on the property bar's red grip:
-    /// the grip no longer turns red when the bar wraps (#4657, #4660).
+    /// "Keep Several Rows" was picked on the property bar's grip:
+    /// the grip no longer warns when the bar wraps (#4657, #4660).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub property_rows_kept: bool,
     /// The wrapping property bar always takes two rows, whatever tool is
@@ -1001,7 +1001,7 @@ pub fn grip(app: &mut App, ui: &mut Ui, bar: Bar, horizontal: bool) {
     let alert = bar == Bar::Property && horizontal && property_rows_alert(app);
     let most = if horizontal { 64 } else { 8 };
     if alert {
-        paint_grip_in(ui, rect.shrink2(vec2(0.0, 3.0)), most, ROWS_ALERT_RED);
+        paint_grip_in(ui, rect.shrink2(vec2(0.0, 3.0)), most, Tokens::warning());
     } else if !app.settings.bars.locked {
         paint_grip_up_to(ui, rect.shrink2(vec2(0.0, 3.0)), most);
     }
@@ -1011,10 +1011,7 @@ pub fn grip(app: &mut App, ui: &mut Ui, bar: Bar, horizontal: bool) {
     }
 }
 
-/// The red of the property bar's grip while the bar wraps (#4657).
-const ROWS_ALERT_RED: Color32 = Color32::from_rgb(0xD0, 0x2B, 0x2B);
-
-/// Whether the docked property bar's grip turns red: the bar has wrapped
+/// Whether the docked property bar's grip warns: the bar has wrapped
 /// on to more rows than one, and "Keep Several Rows" was never picked.
 /// People who did not know the bar now wraps took the taller band for a
 /// fault (#4657, #4660, #4683).
@@ -1024,10 +1021,9 @@ pub fn property_rows_alert(app: &App) -> bool {
         && property_rows() > 1
 }
 
-/// Over the red grip at `grip`: a note saying why the bar takes more
-/// rows, with a button keeping it on one row that slides and one keeping
-/// the rows (the grip is then no longer red). It stays while the pointer
-/// is over the grip or the note.
+/// A note over the grip explains why the bar takes more rows and offers
+/// to keep them or use one sliding row. It stays while the pointer is
+/// over the grip or the note.
 fn property_rows_choice(app: &mut App, ui: &mut Ui, grip: Rect) {
     let id = egui::Id::new("property_rows_choice");
     let ctx = ui.ctx().clone();
@@ -1073,7 +1069,7 @@ pub fn grip_zone(app: &mut App, ui: &mut Ui, bar: Bar, r: Rect, salt: u8) {
         "bars.grip_desc"
     };
     let resp = ui.interact(r, id, Sense::click_and_drag());
-    // The red property bar grip shows its own note instead (#4657).
+    // The property bar's warning grip shows its own note instead (#4657).
     let resp = if bar == Bar::Property && property_rows_alert(app) {
         resp
     } else {
@@ -2883,7 +2879,7 @@ mod tests {
         }
     }
 
-    /// A property bar wrapped on to more rows has a red grip, which turns
+    /// A property bar wrapped on to more rows has a warning grip, which turns
     /// back to normal once the bar slides on one row or "Keep Several
     /// Rows" was picked (#4657, #4660, #4683).
     #[test]
