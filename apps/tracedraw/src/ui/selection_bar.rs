@@ -30,6 +30,11 @@ const ALIGNMENTS: [(&str, Align); 6] = [
     ("menu.object.align_bottom", Align::Bottom),
 ];
 
+/// The selection overlay belongs to the drawing, even on its own layer.
+pub(super) fn area_id() -> Id {
+    Id::new("selection_summary_bar")
+}
+
 /// Show the bar over the bottom left of the drawing while the selection
 /// is not empty.
 pub fn show(app: &mut App, ui: &mut Ui, canvas: egui::Rect) {
@@ -39,7 +44,7 @@ pub fn show(app: &mut App, ui: &mut Ui, canvas: egui::Rect) {
     }
     let ctx = ui.ctx().clone();
     let count = trf("ui.selection_objects", &[("n", &n.to_string())]);
-    egui::Area::new(Id::new("selection_summary_bar"))
+    egui::Area::new(area_id())
         .order(Order::Middle)
         .pivot(Align2::LEFT_BOTTOM)
         .fixed_pos(Pos2::new(canvas.left() + 8.0, canvas.bottom() - 8.0))
@@ -202,6 +207,8 @@ mod tests {
         let a = rect(&mut app, 0.0);
         let b = rect(&mut app, 40.0);
         app.select(vec![a, b]);
+        // A new Area measures its contents before it paints them.
+        let _ = frame(&mut app, &ctx, canvas);
         let labels = frame(&mut app, &ctx, canvas);
         assert!(labels
             .iter()
@@ -226,6 +233,7 @@ mod tests {
         let a = rect(&mut app, 0.0);
         let b = rect(&mut app, 40.0);
         app.select(vec![a, b]);
+        let _ = frame(&mut app, &ctx, canvas);
         let labels = frame(&mut app, &ctx, canvas);
         assert!(labels
             .iter()
