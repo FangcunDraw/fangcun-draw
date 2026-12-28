@@ -8193,6 +8193,7 @@ docker.page_row_desc = "De huidige pagina. Klik om de lagen te tonen of te verbe
 docker.expand_row = "Uit- of samenvouwen"
 docker.expand_row_desc = "Toont of verbergt wat erin zit."
 docker.layer_row_desc = "Klik om er de actieve laag van te maken. Dubbelklik om de naam te wijzigen; rechtsklik voor meer."
+docker.layer_drag_expand = "Hold a dragged object over a closed group or layer to open it. Press Esc to cancel."
 docker.batch_objects = "Objects: {n}"
 docker.batch_layers = "Layers: {n}"
 docker.batch_locked = "Marked for unlock: {n}"

@@ -8288,6 +8288,7 @@ docker.page_row_desc = "Trang hiện tại. Bấm để hiển thị hoặc ẩn
 docker.expand_row = "Mở rộng hoặc thu gọn"
 docker.expand_row_desc = "Hiển thị hoặc ẩn những gì bên trong."
 docker.layer_row_desc = "Nhấn vào đây để biến nó thành lớp hoạt động. Bấm đúp để đổi tên nó; nhấp chuột phải để biết thêm."
+docker.layer_drag_expand = "Hold a dragged object over a closed group or layer to open it. Press Esc to cancel."
 docker.batch_objects = "Objects: {n}"
 docker.batch_layers = "Layers: {n}"
 docker.batch_locked = "Marked for unlock: {n}"

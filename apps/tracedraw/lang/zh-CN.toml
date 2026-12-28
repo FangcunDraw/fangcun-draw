@@ -8193,6 +8193,7 @@ docker.page_row_desc = "当前页面。单击可显示或隐藏其图层；双�
 docker.expand_row = "展开或折叠"
 docker.expand_row_desc = "显示或隐藏其中的内容。"
 docker.layer_row_desc = "单击设为活动图层。双击重命名；右键单击查看更多。"
+docker.layer_drag_expand = "拖动对象时，在折叠的组或图层上停留即可展开。按 Esc 取消。"
 docker.batch_objects = "对象 {n}"
 docker.batch_layers = "图层 {n}"
 docker.batch_locked = "待解锁 {n}"

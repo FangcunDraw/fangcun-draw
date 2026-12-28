@@ -7301,6 +7301,7 @@ docker.page_row_desc = "The current page. Click to show or hide its layers; doub
 docker.expand_row = "Expand or collapse" # review
 docker.expand_row_desc = "Show or hide what is inside." # review
 docker.layer_row_desc = "Click to make it the active layer. Double-click to rename it; right-click for more." # review
+docker.layer_drag_expand = "Hold a dragged object over a closed group or layer to open it. Press Esc to cancel."
 docker.object_row_desc = "Click to select it. Double-click to rename it." # review
 docker.thumb_size = "Thumbnail size (the wheel here, or Ctrl+wheel over the list)" # review
 docker.guides_row_desc = "The page's own guidelines. Click to edit them; new guidelines go here. They never print." # review

@@ -8193,6 +8193,7 @@ docker.page_row_desc = "Geçerli sayfa. Katmanlarını göstermek veya gizlemek 
 docker.expand_row = "Genişlet veya daralt"
 docker.expand_row_desc = "İçindekileri gösterir veya gizler."
 docker.layer_row_desc = "Etkin katman yapmak için tıklayın. Yeniden adlandırmak için çift tıklayın; daha fazlası için sağ tıklayın."
+docker.layer_drag_expand = "Hold a dragged object over a closed group or layer to open it. Press Esc to cancel."
 docker.batch_objects = "Objects: {n}"
 docker.batch_layers = "Layers: {n}"
 docker.batch_locked = "Marked for unlock: {n}"

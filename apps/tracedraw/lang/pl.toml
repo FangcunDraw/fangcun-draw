@@ -8193,6 +8193,7 @@ docker.page_row_desc = "Bieżąca strona. Kliknij, aby pokazać lub ukryć jej w
 docker.expand_row = "Rozwiń lub zwiń"
 docker.expand_row_desc = "Pokazuje lub ukrywa zawartość."
 docker.layer_row_desc = "Kliknij, aby była aktywną warstwą. Kliknij dwukrotnie, aby zmienić nazwę; prawy przycisk, aby zobaczyć więcej."
+docker.layer_drag_expand = "Hold a dragged object over a closed group or layer to open it. Press Esc to cancel."
 docker.batch_objects = "Objects: {n}"
 docker.batch_layers = "Layers: {n}"
 docker.batch_locked = "Marked for unlock: {n}"

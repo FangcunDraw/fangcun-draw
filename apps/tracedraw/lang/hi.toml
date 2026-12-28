@@ -8193,6 +8193,7 @@ docker.page_row_desc = "वर्तमान पेज। इसकी ले�
 docker.expand_row = "फैलाएँ या समेटें"
 docker.expand_row_desc = "अंदर की चीज़ें दिखाएँ या छिपाएँ।"
 docker.layer_row_desc = "सक्रिय लेयर बनाने के लिए क्लिक करें। नाम बदलने के लिए डबल-क्लिक; अधिक के लिए राइट-क्लिक करें।"
+docker.layer_drag_expand = "Hold a dragged object over a closed group or layer to open it. Press Esc to cancel."
 docker.batch_objects = "Objects: {n}"
 docker.batch_layers = "Layers: {n}"
 docker.batch_locked = "Marked for unlock: {n}"
