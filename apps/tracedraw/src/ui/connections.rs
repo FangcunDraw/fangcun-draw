@@ -405,7 +405,7 @@ fn usage_meter(app: &mut App, ui: &mut Ui) {
         }
     });
     if just_cleared {
-        notice(ui, &tr("conn.usage_note"), ok_ink());
+        HintBanner::plain(ui, BannerVariant::Info, ok_ink(), &tr("conn.usage_note"));
     } else {
         ui.label(
             egui::RichText::new(tr("conn.usage_note"))
@@ -1117,6 +1117,15 @@ mod render_tests {
 
     fn texts(app: &mut App, width: f32) -> Vec<String> {
         draw_texts(app, width, &crate::theme::ui_context(), body)
+    }
+
+    #[test]
+    fn a_recent_reset_keeps_the_usage_note_visible() {
+        let ctx = crate::theme::ui_context();
+        ctx.data_mut(|data| data.insert_temp(Id::new("conn_usage_reset_at"), 0.0_f64));
+        let mut app = App::headless();
+        let shown = draw_texts(&mut app, 320.0, &ctx, usage_meter);
+        assert!(shown.contains(&tr("conn.usage_note")));
     }
 
     fn draw_texts(
