@@ -15660,6 +15660,16 @@ aigen.round_current = "ধাপ {current}/{rounds}" # mt
 aigen.round_partial = "আংশিক সম্পন্ন" # mt
 aigen.round_timeout = "অনুরোধের সময়সীমা শেষ হয়েছে" # mt
 aigen.round_requests = "{service} আপনার API কী দিয়ে করা আনুমানিক {n}টি অনুরোধের জন্য চার্জ করবে। স্বয়ংক্রিয়ভাবে আবার চেষ্টা করলে অনুরোধের সংখ্যা বাড়তে পারে।" # mt
+
+# The Fangcun Assistant's first-use coach marks (E128).
+coach.step1 = "Step 1: type an instruction here, for example 上移 3 毫米, and press Enter to submit."
+coach.step2 = "Step 2: press 预览 to see the move on an isolated copy first, then apply it to the objects."
+coach.step3 = "Step 3: the recent assistant edits are listed here and the last one can be undone."
+coach.step4 = "Step 4: set up the text and image services under Connections to use the online features."
+coach.next = "Next"
+coach.skip = "Skip"
+coach.done = "Done"
+coach.replay = "Replay guide"
 ui.time_now = "Just now"
 ui.time_seconds_ago = "{n}s ago"
 ui.time_minutes_ago = "{n}m ago"
