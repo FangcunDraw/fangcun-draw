@@ -140,6 +140,14 @@ cargo clippy --workspace -- -D warnings
 - 本次没有改 `docs/features.md` 与 `docs/behavior/`：按项目约定，只有接入界面并有测试或实测支撑后才移动对应行。
 - 接入时宿主需要做的事：把结果 id 与尺寸交给 `begin`；指针移动调用 `pointer_moved`；进出放置目标调用 `enter_target` / `leave_target`；松手调用 `place(pointer, page, snap)` 并把返回的 `DropPlacement` 转成一条可撤销命令；Esc 调用 `cancel`；平台不支持拖拽时用 `fallback_action(DragSupport::Unsupported)` 走按钮置入。
 
+## 已知限制
+
+- 只处理轴对齐矩形：预览与放置都不含旋转或缩放，尺寸始终是被拖结果的原尺寸。
+- 吸附只作用于放置位置的左上角坐标，不吸附尺寸；参考线按列表顺序处理，不做去重或排序。
+- 页面边界按页面矩形处理，不考虑出血、页边距或跨页放置；被拖结果比页面大时直接拒绝，不会缩放。
+- 状态机一次只处理一个被拖结果，不支持多选拖拽或多指拖拽。
+- `DropPlacement` 只是数据：模块不改动画布，宿主负责把它转成一条可撤销命令。
+
 ## 回退步骤
 
 本次只新增两个文件，并在 `apps/tracedraw/src/lib.rs` 增加一行 `mod ai_result_drop;`，未删除或修改任何既有行为。
