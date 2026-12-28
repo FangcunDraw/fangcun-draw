@@ -11266,6 +11266,10 @@ impl App {
     pub fn open_next_queued(&mut self) -> bool {
         let mut opened = false;
         while !self.closing_all && matches!(self.dialog, crate::ui::dialogs::Dialog::None) {
+            // A large PDF can still ask for its password after its read.
+            if !self.pdf_open_reads.is_empty() {
+                break;
+            }
             let Some(p) = self.open_queue.pop_front() else {
                 break;
             };
@@ -13467,22 +13471,32 @@ impl App {
         }
     }
 
+    fn pdf_question_pending(&self) -> bool {
+        use crate::ui::dialogs::Dialog;
+        matches!(self.dialog, Dialog::PdfText(_) | Dialog::PdfPassword(_) | Dialog::PdfPages(_))
+    }
+
     /// A large drawing read off the interface's thread (#2849): once it
     /// is read, finish opening it. Whether it is still being read.
     pub fn poll_opening(&mut self) -> bool {
-        let Some(job) = &self.opening else {
+        // Never overwrite a pending answer. The next UI frame after the
+        // prompt closes can resume even if the old job already finished.
+        if self.pdf_question_pending() {
             return false;
-        };
-        let Some(read) = job.poll() else {
-            return true;
-        };
-        if let Some(job) = self.opening.take() {
+        }
+        if let Some(job) = &self.opening {
+            let Some(read) = job.poll() else {
+                return true;
+            };
+            let Some(job) = self.opening.take() else {
+                return false;
+            };
             self.opened_read = Some((job.path.clone(), read));
             self.open_path_with_password(job.path, &job.password);
             self.opened_read = None;
         }
         // The next drawing opened with it (#4496).
-        while self.opening.is_none() && !self.opening_next.is_empty() {
+        while self.opening.is_none() && !self.opening_next.is_empty() && !self.pdf_question_pending() {
             let (path, password) = self.opening_next.remove(0);
             self.open_path_with_password(path, &password);
         }
