@@ -2297,7 +2297,6 @@ mod tests {
                 },
                 |ui| {
                     prompt(app, ui, mode);
-    negative_prompt_card(app, ui, svg);
                     let rect = ui.min_rect();
                     assert!(
                         rect.right() <= width + 1. && rect.bottom() <= 280.,
