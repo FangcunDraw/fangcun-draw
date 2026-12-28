@@ -107,6 +107,17 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TraceCutState, close: &mut 
                 pressed = Some(Button::Ok);
             }
         });
+    if let Some(text) = ctx.data_mut(|d| d.remove_temp::<String>(super::fc_ticket::preview_key())) {
+        match super::fc_ticket::sheet(&text) {
+            Ok(doc) => {
+                *close = true;
+                app.open_document(doc, None);
+                app.zoom_to_page();
+            }
+            Err(e) => app.status = e,
+        }
+        return;
+    }
     match pressed {
         Some(Button::Apply) => {
             st.worked = Some(app.tracecut_work_out(st.tool, &st.settings));
@@ -282,14 +293,13 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
                 super::fc_jobs::show(app, ui);
                 ui.push_id(("fc_ticket", app.engine.instance(), app.page), |ui| {
                     ui.collapsing(tr("fc_ticket.title"), |ui| {
-                        if let Some(b) = app.tracecut_selection_box() {
+                        {
+                            let b = app.tracecut_selection_box().unwrap_or_else(|| app.page_rect());
                             let size = format!("{:.2} × {:.2} mm", b.width(), b.height());
                             let print = super::fc_ticket::show(ui, st.settings.cost.copies, app.doc().pages.len() as u32, &size, app, deal.as_ref());
                             if let Some(text) = print {
                                 super::fc_print::save(app, &text, true);
                             }
-                        } else {
-                            ui.small(tr("tracecut.empty_hint"));
                         }
                     });
                 });
@@ -307,6 +317,7 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
                 });
                 let has_selection = !app.selection.is_empty();
                 super::fc_diecut::show(ui, app, has_selection);
+                super::fc_grommet::show(ui, app);
             }
             let take =
                 crate::ui::tracecut_make::settings(ui, app.units, st, !app.selection.is_empty());

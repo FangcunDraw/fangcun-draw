@@ -14,7 +14,15 @@ pub(crate) const MAX_RADIUS: f64 = 500.0;
 /// the bleed and the radius are kept to their limits. A bleed that is not
 /// a finite non-negative number, or no finite box, gives None.
 pub(crate) fn frame(boxes: &[Rect], bleed: f64, radius: f64) -> Option<BezPath> {
-    if !bleed.is_finite() || bleed < 0.0 {
+    if bleed < 0.0 {
+        return None;
+    }
+    offset_frame(boxes, bleed, radius)
+}
+
+/// Negative offsets inset the unified frame. Reject collapsed contours.
+pub(crate) fn offset_frame(boxes: &[Rect], bleed: f64, radius: f64) -> Option<BezPath> {
+    if !bleed.is_finite() {
         return None;
     }
     let mut all: Option<Rect> = None;
@@ -28,6 +36,9 @@ pub(crate) fn frame(boxes: &[Rect], bleed: f64, radius: f64) -> Option<BezPath> 
         });
     }
     let b = all?;
+    if bleed < 0.0 && -2.0 * bleed >= b.width().min(b.height()) {
+        return None;
+    }
     let bleed = bleed.min(MAX_BLEED);
     let radius = if radius.is_finite() {
         radius.max(0.0).min(MAX_RADIUS)
@@ -118,6 +129,20 @@ mod tests {
             close(b.x0, -MAX_BLEED) && close(b.x1, 100.0 + MAX_BLEED),
             "{b:?}"
         );
+    }
+
+    #[test]
+    fn insets_must_leave_a_positive_frame() {
+        let boxes = [Rect::new(1.0, 2.0, 31.0, 12.0)];
+        assert!(offset_frame(&boxes, -5.0, 1.0).is_none());
+        assert!(offset_frame(&boxes, -50.0, 1.0).is_none());
+        assert!(close(
+            offset_frame(&boxes, -3.0, 200.0)
+                .unwrap()
+                .bounding_box()
+                .height(),
+            4.0
+        ));
     }
 
     #[test]

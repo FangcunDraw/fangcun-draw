@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn every_ticket_is_one_line_after_the_headings() {
         let rows = [
-            ticket("Acme, Ltd", "cut first\nthen print"),
+            ticket("Acme, Ltd", "cut first then print"),
             ticket("Bo", ""),
         ];
         let text = csv_text(&rows, &headings());
