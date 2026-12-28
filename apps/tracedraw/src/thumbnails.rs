@@ -166,6 +166,7 @@ impl App {
     pub fn remove_recent(&mut self, path: &Path) {
         let before = self.settings.recent_files.len();
         self.settings.recent_files.retain(|p| p != path);
+        self.settings.recent_pinned.retain(|p| p != path);
         if self.settings.recent_files.len() != before {
             self.settings.save();
         }

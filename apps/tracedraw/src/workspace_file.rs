@@ -93,6 +93,7 @@ const PART_PREFERENCES: &str = "workspace.part_preferences";
 const NOT_CARRIED: &[&str] = &[
     // This computer and this session.
     "recent_files",
+    "recent_pinned",
     "last_dir",
     "last_export_dir",
     "quick_export_folders",

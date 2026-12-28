@@ -1729,6 +1729,53 @@ pub fn recent_dirs(last_dir: Option<&Path>, recent_files: &[PathBuf], max: usize
     out
 }
 
+/// `text` with its middle replaced by an ellipsis when it is longer
+/// than `max` characters: the start and the end stay, so a path keeps
+/// its drive or home folder and its file name (#486). Shorter text, and
+/// a `max` under 3, comes back unchanged.
+pub fn elide_middle(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max || max < 3 {
+        return text.to_string();
+    }
+    // The file name at the end stays whole: it is what tells two
+    // recent files apart, so the middle of the path is what gives
+    // way, not the start of the name.
+    let name = text
+        .rsplit(['/', '\\'])
+        .next()
+        .map(|name| name.chars().count())
+        .unwrap_or(count);
+    if name + 2 <= max {
+        let head = max - 1 - name; // one character for the ellipsis itself
+        let start = text
+            .char_indices()
+            .nth(head)
+            .map(|(i, _)| i)
+            .unwrap_or(text.len());
+        let end = text
+            .char_indices()
+            .nth(count - name)
+            .map(|(i, _)| i)
+            .unwrap_or(text.len());
+        return format!("{}…{}", &text[..start], &text[end..]);
+    }
+    // A name too long for the room: the middle gives way.
+    let head = max / 2;
+    let tail = max - head - 1; // one character for the ellipsis itself
+    let start = text
+        .char_indices()
+        .nth(head)
+        .map(|(i, _)| i)
+        .unwrap_or(text.len());
+    let end = text
+        .char_indices()
+        .nth(count - tail)
+        .map(|(i, _)| i)
+        .unwrap_or(text.len());
+    format!("{}…{}", &text[..start], &text[end..])
+}
+
 /// The `XDG_*_DIR` folders of `~/.config/user-dirs.dirs` (Linux), with
 /// `$HOME` expanded.
 fn xdg_user_dirs(home: &Path) -> Vec<(String, PathBuf)> {
@@ -3824,5 +3871,33 @@ mod tests {
         );
         assert_eq!(recent_dirs(None, &recent, 2), vec![b, a]);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A path too long for a recent list row keeps its start (drive or
+    /// home) and its end (the file name), with the middle folders as an
+    /// ellipsis (#486). Chinese text elides by characters, not bytes.
+    #[test]
+    fn elide_middle_keeps_the_ends_of_a_long_path() {
+        assert_eq!(elide_middle("/a/b.tdraw", 20), "/a/b.tdraw");
+        assert_eq!(elide_middle("12345", 5), "12345");
+        assert_eq!(elide_middle("123456", 5), "12…56");
+        let long = r"C:\Users\Ann\Documents\Drawings\Client\Logo.tdraw";
+        let shown = elide_middle(long, 24);
+        assert_eq!(shown.chars().count(), 24);
+        assert!(shown.starts_with(r"C:\Users"));
+        assert!(shown.ends_with("Logo.tdraw"));
+        assert!(shown.contains('…'));
+        // Chinese text elides by characters, not by bytes, and a max
+        // this wide keeps the whole file name at the end.
+        let cn = "绘画作品/客户名称/海报设计/终稿/春节展架.tdraw";
+        let shown = elide_middle(cn, 20);
+        assert_eq!(shown.chars().count(), 20);
+        assert!(shown.ends_with("春节展架.tdraw"));
+        assert!(shown.starts_with("绘画作品"));
+        assert_eq!(
+            elide_middle("short", 2),
+            "short",
+            "a max under 3 is a no-op"
+        );
     }
 }
