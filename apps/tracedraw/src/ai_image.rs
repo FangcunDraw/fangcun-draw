@@ -1290,6 +1290,7 @@ impl LinkJob {
 pub struct ImageSession {
     pub mode: Mode,
     pub prompt: String,
+    pub negative_prompt: crate::ai_features::NegativePrompt,
     pub remix_prompt: String,
     pub aspect: Aspect,
     pub style: Option<usize>,
@@ -1394,6 +1395,7 @@ impl Default for ImageSession {
         ImageSession {
             mode: Mode::default(),
             prompt: String::new(),
+            negative_prompt: Default::default(),
             remix_prompt: String::new(),
             aspect: Aspect::default(),
             style: None,
@@ -2118,6 +2120,10 @@ impl App {
             prompt.push_str("\n\nStyle: ");
             prompt.push_str(w);
         }
+        if let Some(negative) = s.negative_prompt.request_value() {
+            prompt.push_str("\n\nAvoid: ");
+            prompt.push_str(negative);
+        }
         if s.source.is_some() {
             prompt = format!("Use the attached picture as the reference.\n\n{prompt}");
         }
@@ -2237,7 +2243,11 @@ impl App {
             self.ai_image.status = ImageStatus::Failed(tr("aiimg.need_prompt"));
             return;
         }
-        let prompt = compose_prompt(&words, self.ai_image.style, self.ai_image.palette, false);
+        let mut prompt = compose_prompt(&words, self.ai_image.style, self.ai_image.palette, false);
+        if let Some(negative) = self.ai_image.negative_prompt.request_value() {
+            prompt.push_str("\n\nAvoid: ");
+            prompt.push_str(negative);
+        }
         let count = self.ai_image.count.clamp(1, MAX_COUNT) as usize;
         if self.settings.ai.mock {
             // Offline mock: sample pictures need no service, key or model.

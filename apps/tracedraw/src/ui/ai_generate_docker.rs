@@ -9,6 +9,7 @@ use crate::ai_image::{
     MAX_COUNT, MAX_PROMPT, MAX_REFERENCES, PALETTES, QUICK_PRESETS, REMIX_IDEAS, STYLES,
     VECTOR_STYLES,
 };
+use crate::ai_features::PROMPT_TEMPLATES;
 use crate::app::App;
 use crate::i18n::{tr, trf};
 use crate::theme::Tokens;
@@ -491,6 +492,8 @@ fn aspect_row(app: &mut App, ui: &mut Ui) {
 /// the folded style choices and the Start button in the footer.
 fn create_body(app: &mut App, ui: &mut Ui) {
     prompt(app, ui, Mode::Create);
+    prompt_template_library(app, ui);
+    negative_prompt_card(app, ui);
     quick_presets(app, ui);
     if ui.is_enabled() {
         empty_card::show(app, ui, Mode::Create, true);
@@ -512,6 +515,53 @@ fn create_body(app: &mut App, ui: &mut Ui) {
     size_row(app, ui);
     generation_row(app, ui);
     style_section(app, ui);
+}
+
+/// Offline prompt templates grouped by category. Selecting a card only edits
+/// the prompt field and never starts a request.
+fn prompt_template_library(app: &mut App, ui: &mut Ui) {
+    egui::CollapsingHeader::new(RichText::new(tr("aigen.template_library")).strong())
+        .id_salt("aigen_template_library")
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for template in PROMPT_TEMPLATES {
+                    let label = format!("{}\n{}", template.name, template.summary);
+                    if ui.small_button(label).rich_tip(template.prompt).clicked() {
+                        crate::ai_features::apply_template(&mut app.ai_image.prompt, template.prompt, false);
+                    }
+                }
+            });
+        });
+}
+
+/// Collapsible negative prompt input with common, deduplicated chips.
+fn negative_prompt_card(app: &mut App, ui: &mut Ui) {
+    let n = &mut app.ai_image.negative_prompt;
+    egui::CollapsingHeader::new(RichText::new(tr("aigen.negative_prompt")).strong())
+        .id_salt("aigen_negative_prompt")
+        .default_open(n.expanded)
+        .show(ui, |ui| {
+            n.expanded = true;
+            if !n.supported {
+                ui.label(RichText::new(tr("aigen.negative_unsupported")).color(Tokens::text_dim()));
+            }
+            ui.add_enabled(
+                n.supported,
+                egui::TextEdit::singleline(&mut n.text).hint_text(tr("aigen.negative_hint")),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for chip in [
+                    tr("aigen.negative_low_quality"),
+                    tr("aigen.negative_watermark"),
+                    tr("aigen.negative_blurry"),
+                ] {
+                    if ui.small_button(&chip).clicked() {
+                        n.add_chip(&chip);
+                    }
+                }
+            });
+        });
 }
 
 /// Reference materials of Create image: up to four thumbnails with a
