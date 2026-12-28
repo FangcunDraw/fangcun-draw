@@ -2643,9 +2643,10 @@ pub fn show(app: &mut App, ctx: &Context) {
     if app.curves_job.is_some() && matches!(app.dialog, Dialog::None) {
         app.dialog = Dialog::CurvesToText;
     }
+    app.finish_close_answer();
     let mut dialog = std::mem::replace(&mut app.dialog, Dialog::None);
     // The global Escape handler may have dismissed the modal before this frame.
-    if !matches!(dialog, Dialog::ConfirmResetPalette | Dialog::ConfirmRemoval(_) | Dialog::ConfirmCdrOverwrite { .. } | Dialog::RenameGuide { .. }) {
+    if !matches!(dialog, Dialog::ConfirmClose | Dialog::ConfirmResetPalette | Dialog::ConfirmRemoval(_) | Dialog::ConfirmCdrOverwrite { .. } | Dialog::RenameGuide { .. }) {
         modal_template::restore_focus(ctx);
     }
     app.dialog_help = crate::help::dialog_topic(&dialog, app.options_page);
@@ -3678,33 +3679,14 @@ pub fn show(app: &mut App, ctx: &Context) {
             }
         }
         Dialog::ConfirmClose => {
-            let text = trf("dialog.save_changes_to", &[("name", &app.document_name())]);
-            let (yes, no, cancel) = (tr("dialog.yes"), tr("dialog.no"), tr("dialog.cancel"));
-            match crate::ui::chrome::message_box(
-                ctx,
-                crate::ui::chrome::MessageIcon::Question,
-                &text,
-                &[&yes, &no, &cancel],
-            ) {
-                Some(0) => {
-                    app.save(false);
-                    let saved = !app.engine.is_dirty();
-                    if saved {
-                        app.close_active_document();
-                    }
+            if let Some(prompt) = app.pending_close.as_ref().and_then(|(_, guard)| guard.prompt()) {
+                if let Some(choice) = modal_template::unsaved(ctx, prompt) {
+                    app.answer_close_question(choice);
                     close = true;
-                    app.after_close_question(saved);
                 }
-                Some(1) => {
-                    app.close_active_document();
-                    close = true;
-                    app.after_close_question(true);
-                }
-                Some(_) => {
-                    close = true;
-                    app.after_close_question(false);
-                }
-                None => {}
+            } else {
+                app.after_close_question(false);
+                close = true;
             }
         }
         Dialog::Updates => {

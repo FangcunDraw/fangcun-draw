@@ -2998,6 +2998,8 @@ pub struct App {
     pub untitled_counter: u32,
     /// Window > Close All (or Exit) is going through the open drawings.
     pub closing_all: bool,
+    /// The drawing that received the question, including while Save As is open.
+    pub(crate) pending_close: Option<(u64, crate::unsaved_changes_guard::UnsavedChangesGuard)>,
     /// Quit once every drawing is closed (File > Exit with unsaved work).
     pub quit_after_closing: bool,
     /// Close the window on the next frame.
@@ -4661,6 +4663,7 @@ impl App {
             active_doc: 0,
             untitled_counter: 0,
             closing_all: false,
+            pending_close: None,
             quit_after_closing: false,
             quit_now: false,
             page_tabs_fraction: 0.45,
@@ -6929,12 +6932,12 @@ impl App {
     /// File > Close: close the active drawing, asking to save unsaved
     /// changes first.
     pub fn close_document(&mut self) {
-        if !self.has_document() {
+        if !self.has_document() || self.close_question_busy() {
             return;
         }
         // The drawing stays open in its other windows: nothing to ask.
         if self.engine.is_dirty() && !self.has_twin(self.active_doc) {
-            self.dialog = crate::ui::dialogs::Dialog::ConfirmClose;
+            self.ask_before_close(crate::unsaved_changes_guard::Trigger::CloseDocument);
             return;
         }
         self.close_active_document();
