@@ -13,6 +13,7 @@ use crate::app::App;
 use crate::theme::Tokens;
 use crate::ui::tips::RichTip;
 use egui::{Color32, Pos2, Rect as ERect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use std::sync::Arc;
 use tracedraw_core::document::{Shape, ShapeKind};
 use tracedraw_core::geometry::{Point, Rect};
 
@@ -164,7 +165,8 @@ pub(crate) fn mini_map(app: &mut App, ui: &mut Ui, canvas: ERect) {
                 StrokeKind::Inside,
             );
 
-            let scene = scene_rect(app);
+            let geometry = map_geometry(app, ui.ctx());
+            let scene = geometry.scene;
             let inner = ERect::from_min_max(
                 Pos2::new(panel.min.x + 4.0, panel.min.y + 4.0),
                 Pos2::new(panel.max.x - 4.0, panel.max.y - 4.0),
@@ -172,7 +174,7 @@ pub(crate) fn mini_map(app: &mut App, ui: &mut Ui, canvas: ERect) {
             let mini = mini_rect_of(scene, inner);
             let painter = painter.with_clip_rect(panel);
             draw_page_box(app, &painter, scene, mini);
-            draw_objects(app, &painter, scene, mini);
+            draw_objects(&geometry, &painter, mini);
             draw_view_box(app, &painter, canvas, scene, mini);
 
             // The fold button, on the panel's top right corner, above
@@ -214,65 +216,74 @@ fn draw_page_box(app: &App, painter: &egui::Painter, scene: Rect, mini: ERect) {
     );
 }
 
-/// The objects of the current page as wireframe boxes, at most
-/// [`MAX_OBJECTS`] of them.
-fn draw_objects(app: &App, painter: &egui::Painter, scene: Rect, mini: ERect) {
+/// One entry per UI context. Cache page-space geometry only: zoom, pan,
+/// panel size and colours are applied anew on each paint.
+struct MapGeometry {
+    key: (u64, u64, tracedraw_core::PageId, u64),
+    scene: Rect,
+    objects: Vec<Rect>,
+}
+
+fn map_geometry(app: &App, ctx: &egui::Context) -> Arc<MapGeometry> {
+    let id = egui::Id::new("mini_map_geometry");
+    let key = (app.engine.instance(), app.engine.revision(), app.page, app.font_generation);
+    let cacheable = !app.engine.in_preview();
+    if cacheable {
+        if let Some(entry) = ctx.data(|d| d.get_temp::<Arc<MapGeometry>>(id)) {
+            if entry.key == key {
+                return entry;
+            }
+        }
+    }
+
+    // The wireframe limit never clips the extent used for navigation.
+    let scene = scene_rect(app);
+    let mut objects = Vec::new();
+    for layer in app.page_layers() {
+        if !layer.visible || layer.guides {
+            continue;
+        }
+        if !layer.shapes.iter().all(|s| collect_object(s, &mut objects)) {
+            break;
+        }
+    }
+    let entry = Arc::new(MapGeometry { key, scene, objects });
+    if cacheable {
+        ctx.data_mut(|d| d.insert_temp(id, Arc::clone(&entry)));
+    }
+    entry
+}
+
+/// False stops every enclosing traversal, including a clip frame's contents.
+fn collect_object(shape: &Shape, objects: &mut Vec<Rect>) -> bool {
+    if objects.len() >= MAX_OBJECTS {
+        return false;
+    }
+    if !shape.visible {
+        return true;
+    }
+    match &shape.kind {
+        ShapeKind::Group { children } => children.iter().all(|s| collect_object(s, objects)),
+        ShapeKind::ClipFrame { frame, contents } => {
+            collect_object(frame, objects) && contents.iter().all(|s| collect_object(s, objects))
+        }
+        _ => {
+            objects.push(shape.bounds());
+            objects.len() < MAX_OBJECTS
+        }
+    }
+}
+
+fn draw_objects(geometry: &MapGeometry, painter: &egui::Painter, mini: ERect) {
     let dim = Tokens::text_dim();
     let stroke = Stroke::new(
         0.5,
         Color32::from_rgba_unmultiplied(dim.r(), dim.g(), dim.b(), 150),
     );
-    let mut budget = MAX_OBJECTS;
-    for layer in app.page_layers() {
-        if !layer.visible || layer.guides {
-            continue;
-        }
-        for shape in &layer.shapes {
-            draw_object(shape, scene, mini, stroke, painter, &mut budget);
-        }
-    }
-}
-
-/// One object's box, then what a group or clip frame holds. Hidden
-/// objects, and everything in a hidden one, are left out.
-fn draw_object(
-    shape: &Shape,
-    scene: Rect,
-    mini: ERect,
-    stroke: Stroke,
-    painter: &egui::Painter,
-    budget: &mut usize,
-) {
-    if !shape.visible {
-        return;
-    }
-    let container = matches!(
-        shape.kind,
-        ShapeKind::Group { .. } | ShapeKind::ClipFrame { .. }
-    );
-    if !container {
-        if *budget == 0 {
-            return;
-        }
-        *budget -= 1;
-        let r = shape.bounds();
-        let a = page_to_mini(scene, mini, Point::new(r.x0, r.y1));
-        let b = page_to_mini(scene, mini, Point::new(r.x1, r.y0));
+    for r in &geometry.objects {
+        let a = page_to_mini(geometry.scene, mini, Point::new(r.x0, r.y1));
+        let b = page_to_mini(geometry.scene, mini, Point::new(r.x1, r.y0));
         painter.rect_stroke(ERect::from_two_pos(a, b), 0.0, stroke, StrokeKind::Middle);
-    }
-    match &shape.kind {
-        ShapeKind::Group { children } => {
-            for child in children {
-                draw_object(child, scene, mini, stroke, painter, budget);
-            }
-        }
-        ShapeKind::ClipFrame { frame, contents } => {
-            draw_object(frame, scene, mini, stroke, painter, budget);
-            for child in contents {
-                draw_object(child, scene, mini, stroke, painter, budget);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -328,6 +339,74 @@ mod tests {
 
     fn area() -> ERect {
         ERect::from_min_size(Pos2::new(0.0, 0.0), SIZE)
+    }
+
+    fn box_shape(id: tracedraw_core::ShapeId) -> Shape {
+        Shape::new(id, ShapeKind::Rect {
+            rect: Rect::new(-500.0, -500.0, -490.0, -490.0),
+            radius: 0.0,
+            corners: None,
+        })
+    }
+
+    #[test]
+    fn the_last_visible_box_stops_nested_traversal() {
+        use tracedraw_core::ShapeId;
+        let mut hidden = box_shape(ShapeId(1));
+        hidden.visible = false;
+        let mut boxes = Vec::new();
+        assert!(collect_object(&hidden, &mut boxes));
+        assert!(boxes.is_empty());
+        let frame = box_shape(ShapeId(2));
+        let expected = frame.bounds();
+        let clip = Shape::new(ShapeId(3), ShapeKind::ClipFrame {
+            frame: Box::new(frame),
+            contents: vec![box_shape(ShapeId(4))],
+        });
+        let group = Shape::new(ShapeId(5), ShapeKind::Group { children: vec![hidden, clip] });
+        boxes.resize(MAX_OBJECTS - 1, Rect::new(0., 0., 1., 1.));
+        assert!(!collect_object(&group, &mut boxes));
+        assert_eq!(boxes.len(), MAX_OBJECTS);
+        assert_eq!(boxes.last(), Some(&expected));
+    }
+
+    #[test]
+    fn geometry_tracks_the_document_page_and_edits_but_not_the_camera() {
+        let mut app = App::headless();
+        let ctx = egui::Context::default();
+        let first = map_geometry(&app, &ctx);
+        app.view.origin.x += 10.0;
+        app.view.zoom *= 1.5;
+        assert!(Arc::ptr_eq(&first, &map_geometry(&app, &ctx)));
+        let other = map_geometry(&App::headless(), &ctx);
+        assert!(!Arc::ptr_eq(&first, &other));
+        app.add_page();
+        let second = map_geometry(&app, &ctx);
+        app.goto_page(0);
+        let original = map_geometry(&app, &ctx);
+        assert!(!Arc::ptr_eq(&second, &original));
+        app.font_generation = app.font_generation.wrapping_add(1);
+        assert!(!Arc::ptr_eq(&original, &map_geometry(&app, &ctx)));
+
+        let layer = app.active_layer().expect("layer");
+        app.engine.begin_preview();
+        let shape = box_shape(app.engine.new_shape_id());
+        app.engine.run(&tracedraw_core::Command::AddShape { layer, shape }).expect("preview");
+        let preview = map_geometry(&app, &ctx);
+        assert!(preview.scene.x0 <= -500.0);
+        assert!(!Arc::ptr_eq(&preview, &map_geometry(&app, &ctx)));
+        app.engine.withdraw_preview();
+        assert_eq!(map_geometry(&app, &ctx).scene, original.scene);
+
+        let shape = box_shape(app.engine.new_shape_id());
+        app.engine.run(&tracedraw_core::Command::AddShape { layer, shape }).expect("edit");
+        let edited = map_geometry(&app, &ctx);
+        assert_eq!(edited.scene, preview.scene);
+        assert_eq!(edited.objects.len(), original.objects.len() + 1);
+        app.engine.undo().expect("undo");
+        assert_eq!(map_geometry(&app, &ctx).scene, original.scene);
+        app.engine.redo().expect("redo");
+        assert_eq!(map_geometry(&app, &ctx).scene, edited.scene);
     }
 
     #[test]
