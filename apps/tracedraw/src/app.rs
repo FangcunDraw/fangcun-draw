@@ -12237,7 +12237,11 @@ impl App {
                 return;
             }
         }
-        self.save_as_dialog();
+        if save_as {
+            self.save_as_dialog();
+        } else {
+            self.open_save_dialog(crate::save_dialog_template::SaveKind::Save);
+        }
     }
 
     /// Save As for a drawing opened from a `.cdr` version TraceDraw does
