@@ -137,6 +137,44 @@ mod tests {
     }
 
     #[test]
+    fn queued_files_wait_for_each_pdf_password_and_resume_after_dismissal() {
+        use crate::ui::dialogs::Dialog;
+        let dir = std::env::temp_dir().join(format!("tracedraw-queued-pdfs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("test directory");
+        let first = protected_pdf(&dir);
+        let second = dir.join("second.pdf");
+        std::fs::copy(&first, &second).expect("another file");
+        let mut app = App::headless();
+        app.settings.formats.pdf_ask_text = true;
+        for path in [&first, &second] {
+            app.pdf_text_chosen = true;
+            let read = app.take_pdf_open_read(path).expect("answered");
+            app.pdf_open_reads.insert(path.to_path_buf(), read);
+            app.opening_next.push((path.to_path_buf(), String::new()));
+        }
+        // Small files run synchronously here. The queue must stop at a
+        // question, even when the next file is already available.
+        app.open_queue.push_back(dir.join("third.pdf"));
+        assert!(!app.open_next_queued());
+        assert!(!app.poll_opening());
+        assert!(matches!(&app.dialog, Dialog::PdfPassword(st) if st.path == first));
+        assert_eq!(app.opening_next.len(), 1);
+        assert!(!app.poll_opening());
+        assert!(matches!(&app.dialog, Dialog::PdfPassword(st) if st.path == first));
+        app.dialog = Dialog::None;
+        assert!(!app.open_next_queued());
+        assert!(!app.poll_opening());
+        assert!(matches!(&app.dialog, Dialog::PdfPassword(st) if st.path == second));
+        assert!(app.opening_next.is_empty());
+        app.dialog = Dialog::None;
+        assert!(app.open_next_queued());
+        assert!(matches!(app.dialog, Dialog::PdfText(_)));
+        let _ = std::fs::remove_file(first);
+        let _ = std::fs::remove_file(second);
+        let _ = std::fs::remove_dir(dir);
+    }
+
+    #[test]
     fn protected_pdfs_ask_for_their_password() {
         let dir = std::env::temp_dir().join(format!("tracedraw-pdfpw-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
