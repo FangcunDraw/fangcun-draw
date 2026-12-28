@@ -15,30 +15,36 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, space: Rect) -> f32 {
         details.push(trf("save_state.last", &[("time", clock.as_str())]));
         compact.push(clock.clone());
     }
-    if dirty {
-        if let Some(seconds) = app.backup_in(web_time::Instant::now()) {
-            let time = format!("{}:{:02}", seconds / 60, seconds % 60);
-            details.push(trf("save_state.backup", &[("time", &time)]));
-            compact.push(format!("↻ {time}"));
-        }
+    let countdown = dirty
+        .then(|| app.backup_in(web_time::Instant::now()))
+        .flatten();
+    if let Some(seconds) = countdown {
+        let time = format!("{}:{:02}", seconds / 60, seconds % 60);
+        details.push(trf("save_state.backup", &[("time", &time)]));
+        compact.push(format!("↻ {time}"));
     }
     let painter = ui.painter_at(space);
     let ink = Tokens::text();
     let label = painter.layout_no_wrap(compact.join("  "), egui::FontId::proportional(12.0), ink);
     let extra = label.size().x.ceil();
     let wide = extra > 0.0 && space.width() >= extra + 80.0;
-    if dirty && !compact.is_empty() && wide && app.backup_in(web_time::Instant::now()).is_some() {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_secs(1));
-    }
     let width = if wide { 28.0 + extra } else { 24.0 };
     let rect = Rect::from_min_size(space.min, Vec2::new(width, space.height()));
     let response = ui.interact(rect, egui::Id::new("status_save"), Sense::click());
     let tip = details.join("\n");
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), &tip)
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            response.enabled(),
+            tr("toolbar.save"),
+        )
     });
     if response.hovered() || response.has_focus() {
+        // Refresh on interaction without keeping an idle drawing awake.
+        if countdown.is_some() && response.hovered() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
+        }
         painter.rect_filled(rect.shrink(1.0), 3.0, Tokens::border());
     }
     let center = egui::pos2(rect.left() + 10.0, rect.center().y);
