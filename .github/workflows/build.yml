@@ -106,6 +106,10 @@ jobs:
           done
       - name: Compile editor tests
         id: compile
+        # Optimize the two test invocations together, keeping the same test profile,
+        # assertions, overflow checks and cache restore settings.
+        env: &editor_test_profile
+          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
         shell: bash
         run: |
           cargo test -p tracedraw --lib --bins --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/build.jsonl"
@@ -209,6 +213,7 @@ jobs:
           if not all(row[2] for row in results):
               raise SystemExit("Editor tests failed or the executed counts did not match the list")
       - name: Run editor binary tests
+        env: *editor_test_profile
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: cargo test -p tracedraw --bins --no-fail-fast
 
