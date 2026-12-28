@@ -53,31 +53,22 @@ fn save(list: &mut Vec<Preset>, draft: &Draft) -> Result<PresetNotice, Failure> 
     if name.is_empty() {
         return Err(Failure::Preset(PresetError::NameEmpty));
     }
-    let candidate = Preset {
-        name: format!("{} {name}", draft.icon).trim().to_owned(),
-        category: draft.category.trim().into(),
-        instruction: draft.template.trim().into(),
-    };
-    candidate.validate().map_err(Failure::Preset)?;
-    variables::interpolate(&candidate.instruction, &Variables::default())
-        .map_err(|_| Failure::InvalidTemplate)?;
+    let name = format!("{} {name}", draft.icon).trim().to_owned();
+    let instruction = draft.template.trim();
     // Stage the rename and replacement together so errors leave the list intact.
     let mut staged = list.clone();
     if let Some(old) = &draft.original {
         if !staged.contains(old) {
             return Err(Failure::Stale);
         }
-        presets::rename_custom(&mut staged, &old.name, &candidate.name).map_err(Failure::Preset)?;
-    } else if staged.iter().any(|p| p.name.trim() == candidate.name) {
+        presets::rename_custom(&mut staged, &old.name, &name).map_err(Failure::Preset)?;
+    } else if staged.iter().any(|p| p.name.trim() == name) {
         return Err(Failure::Preset(PresetError::DuplicateName));
     }
-    let notice = presets::save_custom(
-        &mut staged,
-        &candidate.name,
-        &candidate.category,
-        &candidate.instruction,
-    )
-    .map_err(Failure::Preset)?;
+    let notice = presets::save_custom(&mut staged, &name, draft.category.trim(), instruction)
+        .map_err(Failure::Preset)?;
+    variables::interpolate(instruction, &Variables::default())
+        .map_err(|_| Failure::InvalidTemplate)?;
     *list = staged;
     Ok(notice)
 }
