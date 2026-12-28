@@ -118,7 +118,8 @@ fn terminal_transitions_are_coalesced_and_sanitized() {
     assert_eq!(region.label, Event::Offline("conn.cap_text").label());
     let ctx = crate::theme::ui_context();
     ctx.enable_accesskit();
-    let out = ctx.run_ui(Default::default(), |ui| update(&app, ui.ctx()));
+    let mut out = ctx.run_ui(Default::default(), |ui| update(&app, ui.ctx()));
+    out.textures_delta.clear();
     let tree = out.platform_output.accesskit_update.unwrap();
     assert!(tree
         .nodes
