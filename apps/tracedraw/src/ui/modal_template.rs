@@ -55,6 +55,100 @@ pub(super) fn restore_focus(ctx: &Context) {
     });
 }
 
+/// The close prompt has three actions. A held Enter must not select Save
+/// while a new drawing's prompt is appearing.
+pub(super) fn unsaved(
+    ctx: &Context,
+    prompt: &crate::unsaved_changes_guard::Prompt,
+) -> Option<crate::unsaved_changes_guard::Choice> {
+    use crate::unsaved_changes_guard::{Choice, PromptKey};
+    resume_invoker(ctx);
+    let focused = ctx.memory(|m| m.focused());
+    let opening = ctx.data_mut(|data| {
+        let id = Id::new(RETURN_FOCUS);
+        if data.get_temp::<Option<Id>>(id).is_some() {
+            return false;
+        }
+        data.insert_temp(id, focused);
+        true
+    });
+    let (escape, enter, tab) = ctx.input_mut(|i| {
+        let escape = i.consume_key(Modifiers::NONE, Key::Escape);
+        let ime = i.events.iter().any(|e| matches!(e, egui::Event::Ime(_)));
+        let enter = i.consume_key(Modifiers::NONE, Key::Enter) && !ime;
+        let tab = if i.consume_key(Modifiers::SHIFT, Key::Tab) {
+            Some(true)
+        } else if i.consume_key(Modifiers::NONE, Key::Tab) {
+            Some(false)
+        } else {
+            None
+        };
+        (escape, enter, tab)
+    });
+    if tab.is_some() {
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    }
+    let mut controls = Vec::with_capacity(3);
+    let mut clicked = None;
+    let modal = egui::Modal::new(Id::new("unsaved_changes_guard"))
+        .backdrop_color(egui::Color32::from_black_alpha(100))
+        .frame(
+            egui::Frame::new()
+                .inner_margin(12.)
+                .corner_radius(8.)
+                .fill(Tokens::panel())
+                .stroke(egui::Stroke::new(1., Tokens::border())),
+        )
+        .show(ctx, |ui| {
+            let screen = ui.ctx().content_rect();
+            ui.set_width((screen.width() - 44.).clamp(88., 380.));
+            egui::ScrollArea::vertical()
+                .max_height((screen.height() - 154.).clamp(36., 150.))
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(prompt.detail()).strong()).wrap());
+                });
+            ui.add_space(8.);
+            ui.horizontal_wrapped(|ui| {
+                for &choice in prompt.choices() {
+                    let icon = match choice {
+                        Choice::Save => "preset.save",
+                        Choice::Discard => "pixel.delete",
+                        Choice::Cancel => "pixel.cancel",
+                    };
+                    let key = choice.label_key();
+                    let response = ui.add(Ib::with_text(icon, tr(key)).small())
+                        .rich_tip(tips::keyed(key));
+                    controls.push((choice, response.id));
+                    if response.clicked() {
+                        clicked = Some(choice);
+                    }
+                }
+            });
+        });
+    let current = controls.iter().find(|(_, id)| Some(*id) == focused).map(|(c, _)| *c);
+    let action = if escape || modal.backdrop_response.clicked() {
+        Some(prompt.escape_choice())
+    } else if enter && !opening {
+        prompt.key_choice(PromptKey::Enter, current.unwrap_or(prompt.initial_focus()))
+    } else {
+        clicked
+    };
+    if action.is_some() {
+        restore_focus(ctx);
+    } else {
+        let target = match (opening, current, tab) {
+            (true, _, _) | (_, None, _) => Some(prompt.initial_focus()),
+            (_, Some(c), Some(true)) => Some(prompt.focus_prev(c)),
+            (_, Some(c), Some(false)) => Some(prompt.focus_next(c)),
+            _ => None,
+        };
+        if let Some((_, id)) = controls.iter().find(|(c, _)| Some(*c) == target) {
+            ctx.memory_mut(|m| m.request_focus(*id));
+        }
+    }
+    action
+}
+
 pub(super) fn danger(ctx: &Context, title: &str, body: &str, action: &str) -> Option<bool> {
     let model = DialogModel::destructive_confirm(title, body);
     show(ctx, &model, None, action).map(Button::is_primary)
@@ -351,6 +445,47 @@ mod tests {
         }
         let focus = ctx.memory(|memory| memory.focused());
         assert!(focus.is_some() && focus != Some(Id::new("invoker")));
+    }
+
+    #[test]
+    fn close_prompt_enter_defaults_to_cancel_and_escape_stops_quitting() {
+        let mut app = App::headless();
+        app.engine.mark_unsaved();
+        let ctx = crate::theme::ui_context();
+        app.request_exit();
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![]);
+        }
+        frame(&ctx, &mut app, key(Key::Enter));
+        assert!(app.engine.is_dirty() && app.has_document());
+        assert!(!app.quit_now && !app.closing_all && !app.quit_after_closing);
+        assert!(matches!(app.dialog, Dialog::None));
+        app.request_exit();
+        frame(&ctx, &mut app, vec![]);
+        let input = egui::RawInput { events: key(Key::Escape), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            app.keyboard(ui.ctx());
+            dialogs::show(&mut app, ui.ctx());
+        });
+        out.textures_delta.clear();
+        assert!(app.engine.is_dirty() && !app.quit_now && !app.quit_after_closing);
+        assert!(app.pending_close.is_none() && !app.closing_all);
+    }
+
+    #[test]
+    fn close_prompt_tab_twice_then_enter_explicitly_discards() {
+        let mut app = App::headless();
+        app.engine.mark_unsaved();
+        let ctx = crate::theme::ui_context();
+        app.close_document();
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![]);
+        }
+        frame(&ctx, &mut app, key(Key::Tab));
+        frame(&ctx, &mut app, key(Key::Tab));
+        frame(&ctx, &mut app, key(Key::Enter));
+        assert!(!app.has_document() && !app.quit_now);
+        assert!(app.pending_close.is_none());
     }
 
     fn mask_click(ctx: &Context, app: &mut App) {
