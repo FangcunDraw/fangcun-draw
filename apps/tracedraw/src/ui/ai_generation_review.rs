@@ -38,7 +38,7 @@ pub(super) fn show(app: &mut App, ui: &Ui, ready: bool) {
     let count = if svg {
         1
     } else {
-        image.count.clamp(1, MAX_COUNT)
+        image.count.clamp(1, MAX_COUNT) * image.image_groups()
     };
     let aspect = match (image.aspect, &image.source) {
         _ if remix => Aspect::MatchSource,
@@ -65,6 +65,9 @@ pub(super) fn show(app: &mut App, ui: &Ui, ready: bool) {
                 ui.separator();
                 ui.label(format!("{}: {}", tr("aigen.aspect"), tr(aspect.key())));
                 ui.label(format!("{}: {count}", tr("aigen.images")));
+                if image.comparing() {
+                    super::compare::review(app, ui);
+                }
                 ui.add(egui::Label::new(tr(cost_key(app.settings.ai.mock))).wrap());
             });
         ui.horizontal_wrapped(|ui| {
@@ -87,6 +90,51 @@ pub(super) fn show(app: &mut App, ui: &Ui, ready: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comparison_needs_explicit_confirmation_and_rechecks_both_models() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = false;
+        app.ai_image_set_provider(crate::ai_image::ImageProvider::OpenAi);
+        app.ai.key = "fake".into();
+        app.ai_image.fake = Some(|_| {
+            Ok(crate::net::HttpResponse {
+                status: 400,
+                body: "{}".into(),
+                retry_after: None,
+            })
+        });
+        app.ai_image.prompt = "Example".into();
+        app.ai_image.toggle_comparison();
+        app.sync_comparison();
+        let mut summary = ctx.run_ui(egui::RawInput::default(), |ui| {
+            super::super::compare::review(&app, ui);
+        });
+        summary.textures_delta.clear();
+        let service = tr(crate::ai_image::ImageProvider::OpenAi.key());
+        let planned = crate::i18n::trf("aigen.round_requests", &[("n", "2"), ("service", &service)]);
+        for text in [&app.ai_image.compare.a.model, &app.ai_image.compare.b.model, &planned] {
+            assert!(summary.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text().contains(text.as_str()))
+            }), "missing review text: {text}");
+        }
+        open(&ctx);
+        finish(&ctx, &mut app, true, false);
+        finish(&ctx, &mut app, true, true);
+        assert!(app.ai_image.sent.is_empty());
+        open(&ctx);
+        let second = app.ai_image.compare.b.model.clone();
+        app.ai_image.compare.b.model = app.ai_image.compare.a.model.clone();
+        finish(&ctx, &mut app, true, true);
+        assert!(app.ai_image.sent.is_empty());
+        app.ai_image.compare.b.model = second;
+        open(&ctx);
+        finish(&ctx, &mut app, true, true);
+        finish(&ctx, &mut app, true, true);
+        assert_eq!(app.ai_image.sent.len(), 2);
+    }
 
     #[test]
     fn review_consumes_one_decision_and_never_sends_on_cancel() {

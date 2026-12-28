@@ -26,6 +26,8 @@ mod mode_strip;
 mod controls;
 #[path = "ai_generation_review.rs"]
 mod review;
+#[path = "ai_compare.rs"]
+mod compare;
 
 #[path = "ai_generation_progress.rs"]
 mod progress;
@@ -70,7 +72,8 @@ fn model_note(model: &str) -> String {
 
 pub fn ai_generate(app: &mut App, ui: &mut Ui) {
     mode_strip::show(app, ui);
-    if (app.ai_image.info || app.ai_image.mode == Mode::Draw || app.ai_image.results.is_empty())
+    if (app.ai_image.info || app.ai_image.mode == Mode::Draw || app.ai_image.results.is_empty()
+        || app.ai_image.comparing())
         && crate::ai_gallery::gallery(|g| g.enlarged)
     {
         close_enlarged(ui.ctx());
@@ -141,8 +144,12 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
         }
         image_failure_notice(app, ui, mode, ready);
         ui.add_enabled_ui(ready && !app.ai_image.busy(), |ui| body(app, ui, mode, svg));
-        results(app, ui);
-        candidates(app, ui);
+        if app.ai_image.comparing() {
+            compare::results(app, ui);
+        } else {
+            results(app, ui);
+            candidates(app, ui);
+        }
         ui.add_space(6.0);
         if !app.settings.ai.mock {
             ui.label(
@@ -449,6 +456,10 @@ fn model_row(app: &mut App, ui: &mut Ui, svg: bool) {
                 });
         });
     });
+    model_refresh(app, ui, svg);
+}
+
+fn model_refresh(app: &mut App, ui: &mut Ui, svg: bool) {
     if !svg && !app.settings.ai.mock && app.ai_image_prefs().is_some() {
         if ui
             .add_enabled(!app.ai_image.busy(), crate::ui::btn_icons::Ib::with_text("ai.refresh_models", ""))
@@ -500,7 +511,7 @@ fn create_body(app: &mut App, ui: &mut Ui) {
     prompt_template_library(app, ui);
     negative_prompt_card(app, ui);
     quick_presets(app, ui);
-    if ui.is_enabled() {
+    if ui.is_enabled() && !(app.ai_image.comparing() && app.ai_image.compare.last.is_some()) {
         empty_card::show(app, ui, Mode::Create, true);
     }
     if ui
@@ -517,7 +528,7 @@ fn create_body(app: &mut App, ui: &mut Ui) {
     }
     reference_materials(app, ui);
     provider_row(app, ui);
-    model_row(app, ui, false);
+    compare::models(app, ui);
     size_row(app, ui);
     generation_row(app, ui);
     style_section(app, ui);
@@ -701,6 +712,9 @@ fn size_row(app: &mut App, ui: &mut Ui) {
                 ui.selectable_value(&mut app.ai_image.aspect, a, tr(a.key()));
             }
         });
+    if app.ai_image.comparing() {
+        return;
+    }
     let resolution = app.ai_image.resolution;
     let prefs = app.ai_image_prefs();
     crate::ui::keynav::ComboBox::from_id_salt("aigen_resolution").named("dialog.resolution")
@@ -1519,6 +1533,8 @@ fn generation_blocker(app: &App, mode: Mode, ready: bool) -> Option<&'static str
         Some("ai.empty.title.no_prompt")
     } else if text.chars().nth(MAX_PROMPT).is_some() {
         Some("aigen.preset_no_room")
+    } else if mode == Mode::Create && app.ai_image.comparing() {
+        app.comparison_blocker()
     } else if mode == Mode::Remix && app.ai_image.source.is_none() && app.ai_source_bitmap().is_none() {
         Some("aigen.select_bitmap")
     } else {
@@ -1607,6 +1623,7 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
             (_, Some(p)) if mode == Mode::Create => {
                 let requests = app.ai_image.create_plan().map_or(0, |plan| {
                     plan.requests(p.provider, app.ai_image.source.is_some())
+                        * usize::from(app.ai_image.image_groups())
                 });
                 (tr(p.provider.key()), requests)
             }
@@ -1632,9 +1649,13 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
         if !svg {
             // The local estimate of the rounds this run makes; the
             // service's own pricing is never queried (E112, #428).
-            let rounds = estimate_rounds(app.ai_image.count, app.ai_image.per_round);
+            let (key, rounds) = if app.ai_image.comparing() {
+                ("ai.compare.rounds", app.ai_image.create_plan().map_or(0, |plan| usize::from(plan.rounds)))
+            } else {
+                ("aigen.estimate_note", estimate_rounds(app.ai_image.count, app.ai_image.per_round))
+            };
             ui.label(
-                RichText::new(trf("aigen.estimate_note", &[("n", &rounds.to_string())]))
+                RichText::new(trf(key, &[("n", &rounds.to_string())]))
                     .color(Tokens::text_dim())
                     .size(11.0),
             );
@@ -2788,6 +2809,63 @@ mod tests {
             width: 8,
             height: 8,
         }
+    }
+
+    #[test]
+    fn compared_models_keep_both_previews_side_by_side_in_a_narrow_panel() {
+        use crate::ai_model_compare::Side;
+        crate::i18n::with_thread_language("en", || {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            app.settings.ai_enabled = true;
+            app.settings.ai.mock = true;
+            app.ai_image.prompt = "River".to_owned();
+            app.ai_image.seed = Some(42);
+            app.ai_image.seed_locked = true;
+            assert!(click_label(&ctx, &mut app, 320., 900., &tr("ai.compare.mode")));
+            assert!(app.ai_image.comparing());
+            assert!(app.ai_image.sent.is_empty() && !app.ai_image.busy());
+            app.generate_from_panel();
+            for _ in 0..4 {
+                app.poll_ai_image();
+            }
+            assert_eq!(app.ai_image.status, ImageStatus::Done(2));
+            for width in [180., 240., 320.] {
+                let mut over = (0., 0., String::new());
+                for _ in 0..4 {
+                    over = overflow(&ctx, &mut app, width, 360.);
+                }
+                assert!(over.0 <= 0.5 && over.1 <= 0.5, "{width}: {over:?}");
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.));
+                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| compare::results(&mut app, ui));
+                out.textures_delta.clear();
+                let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
+                let run = app.ai_image.compare.last.as_mut().expect("preview");
+                let [a, b] = Side::ALL.map(|side| {
+                    let preview = run.group_mut(side).pictures.first().expect("sample");
+                    let id = preview.texture.as_ref().expect("cached thumbnail").id();
+                    primitives.iter().find_map(|p| match &p.primitive {
+                        egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == id => {
+                            let mut bounds = egui::Rect::NOTHING;
+                            for vertex in &mesh.vertices {
+                                bounds = bounds.union(egui::Rect::from_min_size(vertex.pos, Vec2::ZERO));
+                            }
+                            Some(bounds)
+                        }
+                        _ => None,
+                    }).expect("painted picture")
+                });
+                assert!(a.width() > 0. && b.width() > 0. && a.right() <= b.left());
+                assert!((a.center().y - b.center().y).abs() <= 1.);
+                assert!(a.left() >= 0. && b.right() <= width + 0.5);
+            }
+            let label = trf("ai.compare.use", &[("side", &tr(Side::B.label_key()))]);
+            assert!(click_label(&ctx, &mut app, 320., 900., &label));
+            assert!(!app.ai_image.comparing());
+            assert_eq!(app.ai_image.results.len(), 1);
+            assert!(app.ai_image.sent.is_empty() && !app.ai_image.busy());
+        });
     }
 
     #[test]
