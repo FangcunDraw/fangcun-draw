@@ -6358,6 +6358,7 @@ aigen.results_sort_new = "Newest first"
 aigen.results_sort_size = "Largest first"
 aigen.results_none = "Nothing matches this view."
 aigen.place_again = "드로잉에 삽입"
+aigen.drag_result = "Drag onto the canvas to insert this picture. Press Esc to cancel, or click to select." # review
 aigen.privacy = "생성을 누르면 프롬프트(리믹스 또는 배경 제거 시에는 선택한 그림 포함)가 도구 > 옵션 > AI > 서비스에 설정된 AI 서비스로 사용자의 키와 함께 전송됩니다. 생성을 누르기 전에는 아무것도 전송되지 않습니다."
 aigen.mock = "Offline mock"
 aigen.mock_tip = "Generate fixed-seed sample pictures without a network connection or key. Results are labelled as mocks and must not be mistaken for real paid results."

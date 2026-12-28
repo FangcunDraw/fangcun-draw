@@ -6344,6 +6344,7 @@ aigen.results_sort_new = "Newest first"
 aigen.results_sort_size = "Largest first"
 aigen.results_none = "Nothing matches this view."
 aigen.place_again = "ແຊກລົງໃນຮູບແຕ້ມ"
+aigen.drag_result = "Drag onto the canvas to insert this picture. Press Esc to cancel, or click to select." # review
 aigen.privacy = "ການກົດ 'ສ້າງ' ຈະສົ່ງຂໍ້ຄວາມຄຳສັ່ງ (ແລະ ຮູບພາບທີ່ເລືອກ ສຳລັບການຣີມິກ ຫຼື ການລຶບພື້ນຫຼັງ) ໄປຍັງລະບົບ AI ທີ່ຕັ້ງຄ່າໄວ້ໃນ Tools > Options > AI > Service ດ້ວຍລະຫັດຄີຂອງທ່ານ. ຈະບໍ່ມີຂໍ້ມູນໃດໆ ຖືກສົ່ງໄປກ່ອນທີ່ທ່ານຈະກົດ 'ສ້າງ'."
 aigen.mock = "Offline mock"
 aigen.mock_tip = "Generate fixed-seed sample pictures without a network connection or key. Results are labelled as mocks and must not be mistaken for real paid results."

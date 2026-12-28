@@ -6264,6 +6264,7 @@ aigen.results_sort_new = "Newest first"
 aigen.results_sort_size = "Largest first"
 aigen.results_none = "Nothing matches this view."
 aigen.place_again = "Beszúrás a rajzba"
+aigen.drag_result = "Drag onto the canvas to insert this picture. Press Esc to cancel, or click to select." # review
 aigen.privacy = "A Generálás elküldi a leírást (átalakításhoz vagy háttéreltávolításhoz pedig a kijelölt képet is) az Eszközök > Beállítások > AI > Szolgáltatás menüpontban beállított AI-szolgáltatásnak, a saját kulcsoddal. Semmi nem kerül elküldésre, amíg meg nem nyomod a Generálás gombot."
 aigen.mock = "Offline mock"
 aigen.mock_tip = "Generate fixed-seed sample pictures without a network connection or key. Results are labelled as mocks and must not be mistaken for real paid results."
