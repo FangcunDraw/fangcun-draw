@@ -431,15 +431,15 @@ pub fn rows(faces: &[FaceRecord]) -> Vec<Row> {
         first_faces.entry(face.family.as_str()).or_insert(i);
     }
     let mut order: Vec<usize> = (0..faces.len()).collect();
-    order.sort_by(|&a, &b| {
-        let (x, y) = (&faces[a], &faces[b]);
-        x.family
-            .to_lowercase()
-            .cmp(&y.family.to_lowercase())
-            .then(x.italic.cmp(&y.italic))
-            .then(x.width.cmp(&y.width))
-            .then(x.weight.cmp(&y.weight))
-            .then(x.style.cmp(&y.style))
+    order.sort_by_cached_key(|&i| {
+        let face = &faces[i];
+        (
+            face.family.to_lowercase(),
+            face.italic,
+            face.width,
+            face.weight,
+            face.style.as_str(),
+        )
     });
     let mut out = Vec::new();
     let mut last: Option<&str> = None;
@@ -2985,6 +2985,28 @@ mod tests {
             10_001..10_001
         );
         assert_eq!(visible_font_rows(&[0.0], 0.0, 80.0), 0..0);
+    }
+
+    #[test]
+    fn rows_sort_family_names_case_insensitively_and_keep_equal_faces_in_order() {
+        let faces = vec![
+            face("beta", "Regular", 400, false),
+            face("Zulu", "Regular", 400, false),
+            face("beta", "Regular", 400, false),
+            face("Alpha", "Regular", 400, false),
+        ];
+        assert_eq!(
+            rows(&faces),
+            vec![
+                Row::Family(3),
+                Row::Face(3),
+                Row::Family(0),
+                Row::Face(0),
+                Row::Face(2),
+                Row::Family(1),
+                Row::Face(1),
+            ]
+        );
     }
 
     #[test]
