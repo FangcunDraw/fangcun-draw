@@ -77,7 +77,7 @@ pub fn templates_folder() -> Option<std::path::PathBuf> {
 }
 
 /// The thumbnail of template `t`, drawn once per session.
-fn thumbnail(ctx: &Context, t: &Template) -> Option<egui::TextureHandle> {
+pub(super) fn thumbnail(ctx: &Context, t: &Template) -> Option<egui::TextureHandle> {
     let key = egui::Id::new(("template_thumb", format!("{:?}", t.source)));
     if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
         return Some(tex);
