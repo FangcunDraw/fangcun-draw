@@ -615,6 +615,10 @@ pub struct Settings {
     /// button stay, #1344).
     #[serde(default = "default_true")]
     pub show_scrollbars: bool,
+    /// The canvas's mini map (its bottom right corner) is folded away
+    /// (E147). Off: it shows.
+    #[serde(default)]
+    pub mini_map_collapsed: bool,
     /// The Create a New Document dialog's last used settings.
     #[serde(default)]
     pub new_document: crate::new_document::NewDocSettings,
@@ -4089,6 +4093,7 @@ impl Default for Settings {
             thesaurus_file: None,
             show_new_document_dialog: true,
             show_scrollbars: true,
+            mini_map_collapsed: false,
             new_document: crate::new_document::NewDocSettings::default(),
             transparent_page_preview: true,
             desktop_rgb: default_desktop(),
