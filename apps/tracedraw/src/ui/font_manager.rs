@@ -35,9 +35,6 @@ const DETAILS_W: f32 = 270.0;
 const DETAILS_GAP: f32 = 20.0;
 /// Pictures kept before the oldest go.
 const MAX_PICTURES: usize = 600;
-/// The green of installed fonts' bar.
-const INSTALLED: Color32 = Color32::from_rgb(0x66, 0xBB, 0x6A);
-const NOT_INSTALLED: Color32 = Color32::from_rgb(0xBD, 0xBD, 0xBD);
 const SECTION_BLUE: Color32 = Color32::from_rgb(0x1E, 0x9B, 0xE0);
 
 /// What the Font Manager keeps between sessions.
@@ -419,17 +416,20 @@ pub fn passes(r: &FaceRecord, filters: &BTreeSet<Filter>, search: &str, duplicat
     })
 }
 
-/// A row of the list: a family's header, or a face (index into the
-/// faces).
+/// A family header or a face card, each referring to an index in the face list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Row {
-    Family(String),
+    Family(usize),
     Face(usize),
 }
 
 /// The rows for `faces`, sorted by family, each family's header first,
 /// then its faces upright first, by width and weight.
 pub fn rows(faces: &[FaceRecord]) -> Vec<Row> {
+    let mut first_faces = HashMap::new();
+    for (i, face) in faces.iter().enumerate() {
+        first_faces.entry(face.family.as_str()).or_insert(i);
+    }
     let mut order: Vec<usize> = (0..faces.len()).collect();
     order.sort_by(|&a, &b| {
         let (x, y) = (&faces[a], &faces[b]);
@@ -446,7 +446,7 @@ pub fn rows(faces: &[FaceRecord]) -> Vec<Row> {
     for i in order {
         let fam = faces[i].family.as_str();
         if last != Some(fam) {
-            out.push(Row::Family(fam.to_string()));
+            out.push(Row::Family(first_faces[fam]));
             last = Some(fam);
         }
         out.push(Row::Face(i));
@@ -987,7 +987,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut FontManagerState, close: &m
                             // Fonts the drawing names that are not installed.
                             if !app.missing_fonts.is_empty() {
                                 ui.colored_label(
-                                    Color32::from_rgb(180, 80, 0),
+                                    Tokens::warning(),
                                     trf(
                                         "dialog.missing_fonts",
                                         &[("f", &crate::ops2::with_stand_ins(&app.missing_fonts))],
@@ -2406,6 +2406,32 @@ fn sample_and_search(ui: &mut Ui, st: &mut FontManagerState, prefs: &mut FontMan
     });
 }
 
+/// Row boundaries in content coordinates, including the end of the last row.
+fn font_row_edges(rows: &[Row], header_height: f32, card_height: f32) -> Vec<f32> {
+    let mut edges = Vec::with_capacity(rows.len() + 1);
+    let mut bottom = 0.0;
+    edges.push(bottom);
+    for row in rows {
+        bottom += match row {
+            Row::Family(_) => header_height,
+            Row::Face(_) => card_height,
+        };
+        edges.push(bottom);
+    }
+    edges
+}
+
+fn visible_font_rows(
+    edges: &[f32],
+    viewport_top: f32,
+    viewport_bottom: f32,
+) -> std::ops::Range<usize> {
+    let (tops, bottoms) = (&edges[..edges.len() - 1], &edges[1..]);
+    let first = bottoms.partition_point(|bottom| *bottom <= viewport_top);
+    let end = tops.partition_point(|top| *top < viewport_bottom);
+    first..end
+}
+
 #[allow(clippy::too_many_arguments)]
 fn font_list(
     ui: &mut Ui,
@@ -2420,20 +2446,8 @@ fn font_list(
     let em = prefs.sample_px();
     let card_h = em * 1.45 + CARD_EXTRA;
     let header_h = HEADER_H.min(em * 1.2 + 26.0).max(40.0);
-    let heights: Vec<f32> = rows
-        .iter()
-        .map(|r| match r {
-            Row::Family(_) => header_h,
-            Row::Face(_) => card_h,
-        })
-        .collect();
-    let mut tops = Vec::with_capacity(rows.len() + 1);
-    let mut y = 0.0;
-    for h in &heights {
-        tops.push(y);
-        y += h;
-    }
-    let total = y;
+    let edges = font_row_edges(rows, header_h, card_h);
+    let total = edges[rows.len()];
     // The search field sits on the sample row's right.
     let ctx = ui.ctx().clone();
     egui::Frame::new().fill(Tokens::field()).show(ui, |ui| {
@@ -2450,29 +2464,21 @@ fn font_list(
             .show_viewport(ui, |ui, viewport| {
                 let width = ui.available_width();
                 let (area, _) = ui.allocate_exact_size(Vec2::new(width, total), Sense::hover());
-                let first = tops.partition_point(|t| *t + card_h.max(header_h) < viewport.min.y);
-                for (i, row) in rows.iter().enumerate().skip(first) {
-                    if tops[i] > viewport.max.y {
-                        break;
-                    }
+                for i in visible_font_rows(&edges, viewport.min.y, viewport.max.y) {
                     let rect = Rect::from_min_size(
-                        egui::pos2(area.left(), area.top() + tops[i]),
-                        Vec2::new(width, heights[i]),
+                        egui::pos2(area.left(), area.top() + edges[i]),
+                        Vec2::new(width, edges[i + 1] - edges[i]),
                     );
-                    match row {
-                        Row::Family(name) => {
-                            let picture = faces
-                                .iter()
-                                .find(|r| &r.family == name)
-                                .cloned()
-                                .and_then(|r| {
-                                    app.font_catalog.picture(
-                                        &ctx,
-                                        &r,
-                                        name,
-                                        (header_h - 22.0).max(16.0),
-                                    )
-                                });
+                    match &rows[i] {
+                        Row::Family(fi) => {
+                            let face = &faces[*fi];
+                            let name = &face.family;
+                            let picture = app.font_catalog.picture(
+                                &ctx,
+                                face,
+                                name,
+                                (header_h - 22.0).max(16.0),
+                            );
                             let p = ui.painter_at(rect);
                             match picture {
                                 Some(pic) => {
@@ -2587,27 +2593,25 @@ fn card(
         egui::pos2(card.right() - 16.0, card.top() + 3.0),
         egui::pos2(card.right() - 3.0, card.bottom() - 3.0),
     );
-    p.rect_filled(
-        bar,
-        0.0,
-        if r.installed {
-            INSTALLED
-        } else {
-            NOT_INSTALLED
-        },
-    );
+    let status_color = if r.installed {
+        Tokens::success()
+    } else {
+        Tokens::text_dim()
+    };
+    p.rect_filled(bar, 0.0, status_color);
     if r.system {
-        // A small lock on the bar.
+        // The status bar may be light in a dark or high contrast theme.
+        let lock = Tokens::panel();
         let c = bar.center();
         p.rect_filled(
             Rect::from_center_size(c + Vec2::new(0.0, 2.0), Vec2::new(8.0, 6.0)),
             1.0,
-            Color32::WHITE,
+            lock,
         );
         p.circle_stroke(
             c + Vec2::new(0.0, -2.0),
             2.6,
-            Stroke::new(1.3, Color32::WHITE),
+            Stroke::new(1.3, lock),
         );
     }
     let glyph = if r.kind == FontKind::TrueType {
@@ -2666,15 +2670,7 @@ fn card(
         ui.label(egui::RichText::new(&r.family).font(crate::theme::bold(12.0)));
         ui.horizontal(|ui| {
             let (sq, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-            ui.painter().rect_filled(
-                sq,
-                0.0,
-                if r.installed {
-                    INSTALLED
-                } else {
-                    NOT_INSTALLED
-                },
-            );
+            ui.painter().rect_filled(sq, 0.0, status_color);
             ui.label(&status);
         });
     });
@@ -2958,14 +2954,37 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                Row::Family("Alpha".into()),
+                Row::Family(1),
                 Row::Face(3),
                 Row::Face(2),
                 Row::Face(1),
-                Row::Family("Zeta".into()),
+                Row::Family(0),
                 Row::Face(0),
             ]
         );
+    }
+
+    #[test]
+    fn font_row_window_handles_mixed_heights_and_large_lists() {
+        let mut rows = vec![Row::Family(0)];
+        rows.extend((0..10_000).map(Row::Face));
+        let edges = font_row_edges(&rows, 40.0, 80.0);
+        assert_eq!(visible_font_rows(&edges, 0.0, 40.0), 0..1);
+        assert_eq!(visible_font_rows(&edges, 39.0, 120.0), 0..2);
+        assert_eq!(visible_font_rows(&edges, 40.0, 120.0), 1..2);
+        assert_eq!(
+            visible_font_rows(&edges, 400_040.0, 400_200.0),
+            5_001..5_003
+        );
+        assert_eq!(
+            visible_font_rows(&edges, 800_000.0, 800_080.0),
+            10_000..10_001
+        );
+        assert_eq!(
+            visible_font_rows(&edges, 800_040.0, 800_080.0),
+            10_001..10_001
+        );
+        assert_eq!(visible_font_rows(&[0.0], 0.0, 80.0), 0..0);
     }
 
     #[test]

@@ -613,6 +613,9 @@ pub struct Settings {
     /// Colour of the area around the page (Customization > Appearance).
     #[serde(default = "default_desktop")]
     pub desktop_rgb: [u8; 3],
+    /// Preview new pages with a transparency checkerboard.
+    #[serde(default = "default_true")]
+    pub transparent_page_preview: bool,
     /// The desktop colour was picked: white too is then white, not the
     /// theme's colour that white stood for (#530).
     #[serde(default)]
@@ -929,6 +932,17 @@ pub struct Settings {
     /// last.
     #[serde(default)]
     pub tracecut: crate::tracecut::TraceCutPrefs,
+    #[serde(default)]
+    pub(crate) fc_materials: crate::ui::fc_materials::Library,
+    #[serde(default)]
+    pub(crate) fc_history: crate::ui::fc_history::History,
+    #[serde(default)]
+    pub(crate) fc_next_order: u64,
+    /// The day ("YYYY-MM-DD") `fc_next_order` counts: it starts over daily.
+    #[serde(default)]
+    pub(crate) fc_order_day: String,
+    #[serde(default)]
+    pub(crate) fc_jobs: crate::ui::fc_jobs::Register,
     #[serde(default)]
     pub hide_bbox_curve_tools: bool,
     /// Options > Display: the Pick tool selects and drags the nodes of a
@@ -3901,6 +3915,11 @@ impl Default for Settings {
             arrowhead_list_preview: false,
             font_manager: Default::default(),
             tracecut: Default::default(),
+            fc_materials: Default::default(),
+            fc_history: Default::default(),
+            fc_next_order: 1,
+            fc_order_day: String::new(),
+            fc_jobs: Default::default(),
             hide_bbox_curve_tools: false,
             node_tracking: false,
             live_transform_preview: false,
@@ -4061,6 +4080,7 @@ impl Default for Settings {
             show_new_document_dialog: true,
             show_scrollbars: true,
             new_document: crate::new_document::NewDocSettings::default(),
+            transparent_page_preview: true,
             desktop_rgb: default_desktop(),
             desktop_custom: false,
             status_info: crate::ui::status::StatusInfo::default(),
@@ -4311,9 +4331,16 @@ const WEB_KEY: &str = "tracedraw.settings";
 impl Settings {
     /// The preferences as TraceDraw comes, keeping what is history rather
     /// than choice: the recent drawings, the last folder, the bookmarked
-    /// folders and the window's size.
+    /// folders and the window's size. The shop's own records (material
+    /// prices, archived quotes, the order counter and the production
+    /// register with its payments) are records too, never a preference.
     pub fn reset_keeping_history(&self) -> Settings {
         Settings {
+            fc_materials: self.fc_materials.clone(),
+            fc_history: self.fc_history.clone(),
+            fc_next_order: self.fc_next_order,
+            fc_order_day: self.fc_order_day.clone(),
+            fc_jobs: self.fc_jobs.clone(),
             saved_palettes: self.saved_palettes.clone(),
             assistant_presets: self.assistant_presets.clone(),
             image_prompt_presets: self.image_prompt_presets.clone(),
@@ -5650,6 +5677,18 @@ mod tests {
         );
         assert!(r.shortcuts.is_empty() && r.shown_bars.is_none());
         assert_eq!((r.ui_size, r.language.as_str()), (0.0, ""));
+    }
+
+    #[test]
+    fn shop_records_survive_a_reset_of_preferences() {
+        let mut s = Settings::default();
+        s.fc_next_order = 7;
+        s.fc_order_day = "2026-12-28".into();
+        s.ui_size = 1.5;
+        let r = s.reset_keeping_history();
+        assert_eq!(r.fc_next_order, 7);
+        assert_eq!(r.fc_order_day, "2026-12-28");
+        assert_eq!(r.ui_size, 0.0);
     }
 
     #[test]

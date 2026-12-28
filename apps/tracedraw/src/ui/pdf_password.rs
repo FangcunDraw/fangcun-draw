@@ -3,11 +3,10 @@
 
 use crate::app::App;
 use crate::i18n::{tr, trf};
+use crate::theme::Tokens;
 use crate::ui::dialogs::{ok_cancel, window};
-use egui::{Color32, Context, RichText};
+use egui::{Context, RichText};
 use std::path::PathBuf;
-
-const ERROR: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
 
 /// The dialog's state.
 #[derive(Clone, PartialEq)]
@@ -79,7 +78,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PdfPasswordState, close: &m
             }
         });
         if st.wrong {
-            ui.label(RichText::new(tr("pdf_password.wrong")).color(ERROR));
+            ui.label(RichText::new(tr("pdf_password.wrong")).color(Tokens::error()));
         }
         if ok_cancel(ui, close) {
             let path = st.path.clone();

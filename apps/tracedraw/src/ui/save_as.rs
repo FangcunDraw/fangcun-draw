@@ -20,7 +20,6 @@ use std::path::{Path, PathBuf};
 use tracedraw_core::document::{TDRAW_FORMAT_VERSION, TDRAW_RELEASES};
 use tracedraw_core::Command;
 
-const ERROR: egui::Color32 = egui::Color32::from_rgb(0xC4, 0x2B, 0x1C);
 /// The dialog's width and the height of the folder list.
 const WIDTH: f32 = 760.0;
 const LIST_H: f32 = 250.0;
@@ -1051,7 +1050,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut SaveAsState, close: &mut bo
         }
         fields(ui, st);
         if let Some(note) = &st.note {
-            ui.label(RichText::new(note.as_str()).color(ERROR));
+            ui.label(RichText::new(note.as_str()).color(Tokens::error()));
         }
         if files::WEB {
             ui.label(RichText::new(tr("dialog.download_hint")).color(Tokens::text_dim()));

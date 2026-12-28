@@ -1997,12 +1997,9 @@ fn preview(
             );
         }
         None => {
-            painter.text(
-                area.center(),
-                egui::Align2::CENTER_CENTER,
-                tr("font_list.no_preview"),
-                egui::FontId::proportional(12.0),
-                Color32::from_gray(0x80),
+            crate::ui::panel_components::preview_message(
+                &painter, area, egui::Align2::CENTER_CENTER,
+                tr("font_list.no_preview"), 12., Tokens::info(),
             );
         }
     }

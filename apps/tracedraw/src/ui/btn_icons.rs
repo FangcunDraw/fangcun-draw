@@ -993,11 +993,29 @@ fn b_atoms(key: &str, side: f32, text: egui::WidgetText) -> egui::Atoms<'static>
     }
 }
 
+fn icon_button_name(key: &str, text: &str) -> String {
+    if text.trim().is_empty() {
+        tr(key)
+    } else {
+        text.to_owned()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn icon_button_name_preserves_the_action_when_the_caption_is_empty() {
+    let key = "menu.edit.copy";
+    assert_eq!(icon_button_name(key, ""), tr(key));
+    assert_eq!(icon_button_name(key, "Copy selection"), "Copy selection");
+}
+
 impl Widget for Ib {
     fn ui(self, ui: &mut Ui) -> Response {
         let side = icon_side(ui) - if self.small { 2.0 } else { 0.0 };
         let alone = picture_alone(&self.key);
-        let name = alone.then(|| self.text.text().to_string());
+        let text = self.text.text();
+        let name = (alone || (text.trim().is_empty() && has(&self.key)))
+            .then(|| icon_button_name(&self.key, text));
         let atoms = b_atoms(&self.key, side, self.text);
         let mut b = if self.selectable {
             egui::Button::selectable(self.selected, atoms)
@@ -1014,6 +1032,16 @@ impl Widget for Ib {
             b = b.min_size(s);
         }
         let out = b.atom_ui(ui);
+        if let Some(name) = &name {
+            out.response.widget_info(|| {
+                let enabled = out.response.enabled();
+                if self.selectable || self.selected {
+                    egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, self.selected, name)
+                } else {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name)
+                }
+            });
+        }
         if let Some(r) = out.rect(icon_id(&self.key)) {
             paint(ui, r, &self.key, out.response.enabled());
         }

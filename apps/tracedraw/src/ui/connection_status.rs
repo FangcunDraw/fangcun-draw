@@ -90,7 +90,7 @@ fn row(app: &App, channel: Channel, configured: bool) -> Row {
 fn summary(status: [ChannelStatus; 2]) -> (&'static str, Color32) {
     match OverviewState::from_channels(status) {
         OverviewState::AllAvailable => ("conn.overview_all", ok_ink()),
-        OverviewState::PartiallyAvailable => ("conn.overview_partial", accent_ink()),
+        OverviewState::PartiallyAvailable => ("conn.overview_partial", Tokens::warning()),
         OverviewState::Offline => ("conn.overview_offline", error_ink()),
         OverviewState::NotConfigured if status.contains(&ChannelStatus::Pending) => {
             ("conn.cap_state_unchecked", Tokens::text_dim())

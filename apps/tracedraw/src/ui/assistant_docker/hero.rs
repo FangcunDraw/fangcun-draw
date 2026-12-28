@@ -48,25 +48,23 @@ fn connection(app: &mut App) -> State {
             ChannelStatus::NotConfigured
         }
     });
-    let partial = OverviewState::from_channels(states) == OverviewState::PartiallyAvailable;
-    if states.contains(&ChannelStatus::Offline) {
+    let offline = states.contains(&ChannelStatus::Offline);
+    if OverviewState::from_channels(states) == OverviewState::PartiallyAvailable {
+        State {
+            status: PillStatus::Warn,
+            label: "conn.overview_partial",
+            tip: if offline { "assistant.hero_error_desc" } else { "assistant.hero_ready_desc" },
+        }
+    } else if offline {
         State {
             status: PillStatus::Error,
-            label: if partial {
-                "conn.overview_partial"
-            } else {
-                "conn.cap_state_failed"
-            },
+            label: "conn.cap_state_failed",
             tip: "assistant.hero_error_desc",
         }
     } else if states.contains(&ChannelStatus::Online) {
         State {
             status: PillStatus::Ok,
-            label: if partial {
-                "conn.overview_partial"
-            } else {
-                "conn.overview_online"
-            },
+            label: "conn.overview_online",
             tip: "assistant.hero_ready_desc",
         }
     } else if states.contains(&ChannelStatus::Pending) {
@@ -124,13 +122,7 @@ pub(super) fn summary(app: &mut App, ui: &mut Ui) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
-    let ink = match state.status {
-        PillStatus::Ok if crate::theme::theme().is_dark() => Color32::from_rgb(116, 201, 124),
-        PillStatus::Ok => Color32::from_rgb(46, 125, 50),
-        PillStatus::Busy => crate::theme::link_color(),
-        PillStatus::Error => ui.visuals().error_fg_color,
-        PillStatus::Off | PillStatus::Warn => Tokens::text_dim(),
-    };
+    let ink = state.status.status_ink();
     egui::Frame::new()
         .fill(Tokens::panel())
         .corner_radius(8)
@@ -341,9 +333,13 @@ mod tests {
         let mut app = fixture(PillStatus::Ok);
         assert_eq!(connection(&mut app).label, "conn.overview_online");
         app.settings.connections.image.model.clear();
-        assert_eq!(connection(&mut app).label, "conn.overview_partial");
+        let partial = connection(&mut app);
+        assert_eq!(partial.label, "conn.overview_partial");
+        assert_eq!(partial.status, PillStatus::Warn);
         app.settings.connections.image.model = "other-image".into();
-        assert_eq!(connection(&mut app).label, "conn.overview_partial");
+        let partial = connection(&mut app);
+        assert_eq!(partial.label, "conn.overview_partial");
+        assert_eq!(partial.status, PillStatus::Warn);
         app.settings.connections.text.model = "replacement".into();
         let unchecked = connection(&mut app);
         assert_eq!(unchecked.label, "conn.cap_state_unchecked");
