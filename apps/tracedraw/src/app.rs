@@ -1337,6 +1337,7 @@ pub struct App {
     /// `.tdraw` files (faces whose licence allows it).
     pub tdraw_embed_fonts: bool,
     pub status: String,
+    pub(crate) notifications: crate::ui::notifications::Notifications,
     /// The status message that opens the Options dialog at a page when
     /// clicked, while it is the one shown: the hint that hardware
     /// acceleration is off (General), the note of missing fonts when the
@@ -3973,6 +3974,7 @@ impl App {
             cdr_embed_fonts: false,
             tdraw_embed_fonts: false,
             status: String::new(),
+            notifications: Default::default(),
             status_opens_options: None,
             fit_pending: true,
             page_views: Default::default(),
@@ -12558,12 +12560,7 @@ impl App {
         // Another drawing is the active one now: the file is written,
         // and that is all there is to say here.
         if self.engine.instance() != job.state.0 {
-            self.status = match result {
-                Ok(()) => {
-                    crate::i18n::trf("status.saved", &[("p", &job.path.display().to_string())])
-                }
-                Err(e) => crate::i18n::trf("status.save_failed", &[("e", &e)]),
-            };
+            self.save_status(&job.path, &result);
             return;
         }
         let changed_since = self.engine.revision() != job.state.1;
@@ -12579,28 +12576,22 @@ impl App {
     /// After writing the drawing to `path`: its state, the status line and
     /// the recent files.
     fn saved_to(&mut self, path: PathBuf, result: Result<(), String>) {
-        match result {
-            Ok(()) => {
-                self.engine.mark_saved();
-                if self.is_lossy_cdr_source(&path) {
-                    self.cdr_lossy_source = None;
-                }
-                self.file = Some(path.clone());
-                // A file that was not there to be held is now.
-                self.file_holds.written(&path);
-                // The drawing is the saved file's now, not the one it was
-                // read from.
-                self.opened_from = None;
-                self.status =
-                    crate::i18n::trf("status.saved", &[("p", &path.display().to_string())]);
-                self.settings.touch_recent(&path);
-                self.settings.save();
-                self.store_thumbnail(&path);
-                crate::thumbnails::tell_explorer_changed(&path);
+        self.save_status(&path, &result);
+        if result.is_ok() {
+            self.engine.mark_saved();
+            if self.is_lossy_cdr_source(&path) {
+                self.cdr_lossy_source = None;
             }
-            Err(e) => {
-                self.status = crate::i18n::trf("status.save_failed", &[("e", &e.to_string())])
-            }
+            self.file = Some(path.clone());
+            // A file that was not there to be held is now.
+            self.file_holds.written(&path);
+            // The drawing is the saved file's now, not the one it was
+            // read from.
+            self.opened_from = None;
+            self.settings.touch_recent(&path);
+            self.settings.save();
+            self.store_thumbnail(&path);
+            crate::thumbnails::tell_explorer_changed(&path);
         }
     }
 

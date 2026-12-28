@@ -271,7 +271,7 @@ impl App {
     /// Export to the chosen desktop folder.
     pub fn quick_export_to_folder(&mut self, folder: PathBuf) {
         if !files::is_dir(&folder) {
-            self.status = tr("dialog.no_such_folder");
+            self.notify_missing_export_folder();
             return;
         }
         self.remember_quick_export_folder(&folder);
