@@ -1765,12 +1765,13 @@ fn quarantined_panel_fits_the_narrow_column() {
     let tab = DockerTab::Properties;
     let id = egui::Id::new(("docker_health", tab.key()));
     ctx.data_mut(|data| data.insert_temp(id, PageHealth { failed: true, generation: 0 }));
-    let _ = ctx.run_ui(Default::default(), |ui| {
+    let mut output = ctx.run_ui(Default::default(), |ui| {
         ui.set_max_width(180.);
         docker_page(&mut app, ui, tab);
         assert!(ui.min_rect().width() <= 181.);
         assert!(ui.min_rect().height() > 20.);
     });
+    output.textures_delta.clear();
 }
 
 fn docker_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
