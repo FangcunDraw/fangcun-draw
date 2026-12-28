@@ -1,5 +1,5 @@
 //! Text-only CSV records. Values are never interpreted as paths or templates.
-use crate::{app::App, i18n::tr, ui::btn_icons::Ib};
+use crate::{app::App, i18n::tr, ui::btn_icons::Ib, ui::tips::RichTip};
 use std::{
     collections::{BTreeSet, HashSet},
     sync::Arc,
