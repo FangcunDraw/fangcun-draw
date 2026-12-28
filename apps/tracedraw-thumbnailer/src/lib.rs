@@ -19,7 +19,7 @@
 //! On macOS the same pictures reach Finder and Quick Look (#5501): the
 //! app bundle carries a Quick Look thumbnail extension
 //! (`packaging/macos/quicklook`) linked with this crate built as a static
-//! library, which calls [`quicklook::tracedraw_ql_thumbnail`].
+//! library, which calls [`quicklook::tracedraw_ql_file_thumbnail`].
 //!
 //! The pictures are made by [`thumbnail_rgba`], [`preview_layout`] and
 //! [`page_bgra`], which every platform builds and tests; only the COM glue
@@ -875,6 +875,17 @@ mod pane;
 /// every platform so the tests reach them; only the macOS bundle links
 /// them.
 pub mod quicklook {
+    /// How much Swift should read from the open file. Oversized drawings
+    /// can still supply a stored picture, without decoding the drawing.
+    #[no_mangle]
+    pub extern "C" fn tracedraw_ql_read_size(file_len: u64) -> usize {
+        if file_len > super::MAX_BYTES {
+            tracedraw_core::document::PREVIEW_HEAD_BYTES
+        } else {
+            file_len as usize
+        }
+    }
+
     /// The first page of the drawing in `bytes[..len]` with its long side
     /// `size` pixels, as straight RGBA rows; its width and height go to
     /// `width` and `height`. Null when the file cannot be drawn. The
@@ -892,12 +903,49 @@ pub mod quicklook {
         width: *mut u32,
         height: *mut u32,
     ) -> *mut u8 {
-        if bytes.is_null() || len == 0 || width.is_null() || height.is_null() {
+        if len as u64 > super::MAX_BYTES {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: the same pointers and buffer length are passed through.
+        unsafe { tracedraw_ql_file_thumbnail(bytes, len, len as u64, size, width, height) }
+    }
+
+    /// Like the original entry point, but distinguishes a bounded prefix
+    /// from a complete drawing. Never parse a prefix as a full document.
+    ///
+    /// # Safety
+    /// The pointer requirements are those of [`tracedraw_ql_thumbnail`].
+    /// Only `len` bytes need to be readable, regardless of `file_len`.
+    #[no_mangle]
+    pub unsafe extern "C" fn tracedraw_ql_file_thumbnail(
+        bytes: *const u8,
+        len: usize,
+        file_len: u64,
+        size: u32,
+        width: *mut u32,
+        height: *mut u32,
+    ) -> *mut u8 {
+        if bytes.is_null()
+            || width.is_null()
+            || height.is_null()
+            || len == 0
+            || len != tracedraw_ql_read_size(file_len)
+        {
             return std::ptr::null_mut();
         }
         // SAFETY: the caller hands `len` readable bytes.
         let data = unsafe { std::slice::from_raw_parts(bytes, len) };
-        let drawn = std::panic::catch_unwind(|| super::thumbnail_rgba(data, size));
+        let drawn = std::panic::catch_unwind(|| {
+            if file_len > super::MAX_BYTES {
+                let picture = tracedraw_core::file_preview::stored_picture(data)?;
+                return Some(tracedraw_core::file_preview::fitted(&picture, size.clamp(16, 2048)));
+            }
+            // A timed-out worker can outlive the Swift buffer.
+            let mut owned = Vec::new();
+            owned.try_reserve_exact(len).ok()?;
+            owned.extend_from_slice(data);
+            super::thumbnail_rgba_within(std::sync::Arc::new(owned), size, super::DRAW_WAIT, ())
+        });
         let Ok(Some((w, h, rgba))) = drawn else {
             return std::ptr::null_mut();
         };
@@ -985,6 +1033,20 @@ mod tests {
         assert_eq!(w.max(h), 256);
         assert_eq!(&rgba[..4], &[255, 255, 255, 255]);
         assert_eq!(thumbnail_rgba(head, 256).map(|(w, h, _)| (w, h)), Some((64, 32)));
+        // Quick Look can use the prefix of an oversized file too.
+        let mut prefix = head.to_vec();
+        prefix.resize(PREVIEW_HEAD_BYTES, 0);
+        let (mut w, mut h) = (0, 0);
+        // SAFETY: only the prefix is supplied, with its actual length.
+        let px = unsafe {
+            quicklook::tracedraw_ql_file_thumbnail(
+                prefix.as_ptr(), prefix.len(), MAX_BYTES + 1, 256, &mut w, &mut h,
+            )
+        };
+        assert!(!px.is_null());
+        assert_eq!((w, h), (64, 32));
+        // SAFETY: the pixels and dimensions came from the call above.
+        unsafe { quicklook::tracedraw_ql_free(px, w, h) };
         // A large file with its picture, and any file past the limit, is
         // read at its start only.
         assert!(!start_is_enough(file.len() as u64, head));
@@ -1021,6 +1083,30 @@ mod tests {
             quicklook::tracedraw_ql_thumbnail(std::ptr::null(), 0, 128, &mut w, &mut h)
         };
         assert!(none.is_null());
+    }
+
+    #[test]
+    fn quick_look_bounds_the_read_before_decoding_a_drawing() {
+        use super::quicklook::tracedraw_ql_read_size as read_size;
+        use tracedraw_core::document::PREVIEW_HEAD_BYTES;
+
+        assert_eq!(read_size(0), 0);
+        assert_eq!(read_size(MAX_BYTES), MAX_BYTES as usize);
+        assert_eq!(read_size(MAX_BYTES + 1), PREVIEW_HEAD_BYTES);
+        assert_eq!(read_size(u64::MAX), PREVIEW_HEAD_BYTES);
+
+        let head = vec![0u8; PREVIEW_HEAD_BYTES];
+        let (mut w, mut h) = (0, 0);
+        for len in [0, head.len() - 1, head.len()] {
+            // SAFETY: all lengths fit the real buffer. Only the file is large.
+            let px = unsafe {
+                quicklook::tracedraw_ql_file_thumbnail(
+                    head.as_ptr(), len, MAX_BYTES + 1, 128, &mut w, &mut h,
+                )
+            };
+            assert!(px.is_null());
+            assert_eq!((w, h), (0, 0));
+        }
     }
 
     /// A `.cdr` file gets its first page drawn too; a broken one never
