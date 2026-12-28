@@ -1,7 +1,7 @@
 //! The live E69 dashboard. Only an explicit button press queues probes.
 use super::{
     accent_ink, capability_declared, connection_for, error_ink, error_key, key_ref_supported,
-    ok_ink, section_icon, session_key_for, status_dot, tile, tr, trf, App, Channel,
+    ok_ink, section_icon, session_key_for, status_dot, tile, tr, App, Channel,
     CheckCapability as Cap, Color32, Id, Outcome, Tokens, Ui, SESSION_KEYS,
 };
 use crate::assistant::capability_check::Failure;
@@ -90,7 +90,7 @@ fn row(app: &App, channel: Channel, configured: bool) -> Row {
 fn summary(status: [ChannelStatus; 2]) -> (&'static str, Color32) {
     match OverviewState::from_channels(status) {
         OverviewState::AllAvailable => ("conn.overview_all", ok_ink()),
-        OverviewState::PartiallyAvailable => ("conn.overview_partial", accent_ink()),
+        OverviewState::PartiallyAvailable => ("conn.overview_partial", Tokens::warning()),
         OverviewState::Offline => ("conn.overview_offline", error_ink()),
         OverviewState::NotConfigured if status.contains(&ChannelStatus::Pending) => {
             ("conn.cap_state_unchecked", Tokens::text_dim())
@@ -215,18 +215,18 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ready: [(Channel, bool); 2]) -> O
         }
         if let Some(age) = panel.last_check_age() {
             let seconds = age.as_secs();
-            let (text, delay) = if seconds < 60 {
-                (trf("conn.overview_ago", &[("s", &seconds.to_string())]), 1)
+            let delay = if seconds < 60 {
+                1
+            } else if seconds < 3600 {
+                60 - seconds % 60
             } else {
-                (
-                    trf(
-                        "conn.overview_ago_min",
-                        &[("m", &(seconds / 60).to_string())],
-                    ),
-                    60 - seconds % 60,
-                )
+                3600 - seconds % 3600
             };
-            let stamp = ui.label(RichText::new(text).size(11.).color(Tokens::text_dim()));
+            let stamp = ui.label(
+                RichText::new(crate::ui::time_text::ago_text(seconds))
+                    .size(11.)
+                    .color(Tokens::text_dim()),
+            );
             if ui.is_rect_visible(stamp.rect) {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_secs(delay));

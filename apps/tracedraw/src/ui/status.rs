@@ -483,6 +483,29 @@ fn status_zoom(app: &mut App, ui: &mut Ui, rect: Rect) {
     });
 }
 
+/// How ready the assistant's two connections are (E142).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnLevel {
+    /// Both channels ready.
+    All,
+    /// One channel ready, or everything set up but not ready yet.
+    Partial,
+    /// The assistant is off or nothing is configured: nothing is ready.
+    None,
+}
+
+/// The status bar's connection dot: green while both the text and the
+/// image channel are ready, yellow while part of the service is usable,
+/// red while the assistant is off or nothing is configured.
+pub fn conn_level(text_ready: bool, image_ready: bool, any_configured: bool) -> ConnLevel {
+    match (text_ready, image_ready) {
+        (true, true) => ConnLevel::All,
+        (true, false) | (false, true) => ConnLevel::Partial,
+        (false, false) if any_configured => ConnLevel::Partial,
+        (false, false) => ConnLevel::None,
+    }
+}
+
 pub fn status_bar(app: &mut App, ui: &mut Ui) {
     if app.pixel_edit.is_some() {
         crate::ui::pixel_mode::status_bar(app, ui);
@@ -627,8 +650,56 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
     let proof = Rect::from_center_size(Pos2::new(row.max.x - 17.0, cy), Vec2::splat(26.0));
     // The light and dark interface button, left of it.
     let theme_btn = proof.translate(Vec2::new(-30.0, 0.0));
-    // A line sets the two buttons apart.
-    let sep_x = (theme_btn.min.x - 8.0).round() + 0.5;
+    // The connection status dot (E142), left of that: green while both
+    // the text and the image channel are ready, yellow while part of the
+    // service is usable, red while the assistant is off or nothing is
+    // configured. Clicking it opens the connection manager.
+    let level = conn_level(
+        app.ai_drawing_ready(),
+        app.ai_image_ready(),
+        app.ai_features_on()
+            && app.settings.connections.problems().len() < crate::connections::Channel::ALL.len(),
+    );
+    use crate::ui::panel_components::PillStatus;
+    let (state_key, tip_key, status) = match level {
+        ConnLevel::All => ("conn.overview_all", "status.conn_tip_all", PillStatus::Ok),
+        ConnLevel::Partial => (
+            "conn.overview_partial",
+            "status.conn_tip_partial",
+            PillStatus::Warn,
+        ),
+        ConnLevel::None => (
+            "conn.overview_none",
+            "status.conn_tip_none",
+            PillStatus::Error,
+        ),
+    };
+    let mut conn_ink = status.status_ink();
+    let conn_state = tr(state_key);
+    let conn_tip = tr(tip_key);
+    // On a narrow bar the label yields and only the dot stays (#E142).
+    let show_conn_text = row.width() >= 340.0;
+    let conn_w = if show_conn_text {
+        12.0 + 6.0
+            + painter
+                .layout_no_wrap(
+                    conn_state.clone(),
+                    egui::FontId::proportional(TEXT),
+                    conn_ink,
+                )
+                .size()
+                .x
+                .ceil()
+            + 10.0
+    } else {
+        26.0
+    };
+    let conn_btn = Rect::from_center_size(
+        Pos2::new(theme_btn.min.x - 8.0 - conn_w / 2.0, cy),
+        Vec2::new(conn_w, 26.0),
+    );
+    // A line sets the dot's group apart from the swatches.
+    let sep_x = (conn_btn.min.x - 8.0).round() + 0.5;
     if show_end_buttons {
         painter.line_segment(
             [
@@ -643,7 +714,7 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
     // about 70 %, outline about 82 %) while their swatches and values fit
     // there, else further left, so a narrow window cuts the hints before
     // them (#1004).
-    let outline_end = theme_btn.min.x - 8.0;
+    let outline_end = conn_btn.min.x - 8.0;
     let gear_end = gear.max.x + 3.0;
     let (fill_x, outline_x) = part_positions(
         row,
@@ -900,6 +971,49 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
         app.settings.theme = crate::theme::toggled(crate::theme::theme())
             .id()
             .to_string();
+    }
+
+    // The connection dot: its short summary of the two channels carries
+    // no key, model or address; clicking opens the connection manager.
+    let conn_resp = ui
+        .interact(conn_btn, egui::Id::new("status_conn"), Sense::click())
+        .rich_tip(conn_tip);
+    conn_resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            conn_resp.enabled(),
+            &format!("{}: {}", tr("conn.title"), conn_state),
+        )
+    });
+    if conn_resp.hovered() {
+        let fill = if crate::theme::theme() == crate::theme::Theme::HighContrast {
+            conn_ink = crate::theme::on_highlight();
+            Tokens::tool_active()
+        } else {
+            Tokens::tool_hover()
+        };
+        painter.rect_filled(conn_btn, 2.0, fill);
+    }
+    let dot_x = if show_conn_text {
+        conn_btn.min.x + 12.0
+    } else {
+        conn_btn.center().x
+    };
+    status.paint_marker(&painter, Pos2::new(dot_x, cy), 4.0, conn_ink);
+    if show_conn_text {
+        let galley = painter.layout_no_wrap(conn_state, egui::FontId::proportional(TEXT), conn_ink);
+        painter.galley(
+            Pos2::new(dot_x + 10.0, cy - galley.size().y / 2.0),
+            galley,
+            conn_ink,
+        );
+    }
+    if conn_resp.clicked() {
+        if app.settings.assistant_panel {
+            app.open_docker(crate::app::DockerTab::Assistant);
+        } else {
+            crate::ui::ai_ui::open_options(app, crate::ui::dialogs::OptionsPage::AiService);
+        }
     }
 
     if proof_resp.clicked() && doc {
@@ -1468,6 +1582,121 @@ mod tests {
         app.units = crate::app::Units::Points;
         assert!(outline_text(&app, &s).ends_with("0.567 pt"));
         assert_eq!(outline_text(&app, &None), "None");
+    }
+    /// The connection dot's level (E142): both channels ready is green,
+    /// part of the service usable is yellow, and with the assistant off
+    /// or nothing configured nothing is ready and the dot is red.
+    #[test]
+    fn conn_level_maps_the_two_channels_to_three_states() {
+        assert_eq!(conn_level(true, true, false), ConnLevel::All);
+        assert_eq!(conn_level(true, true, true), ConnLevel::All);
+        assert_eq!(conn_level(true, false, false), ConnLevel::Partial);
+        assert_eq!(conn_level(false, true, false), ConnLevel::Partial);
+        // Set up but not ready yet is still partly available.
+        assert_eq!(conn_level(false, false, true), ConnLevel::Partial);
+        // The assistant off, or nothing configured: red.
+        assert_eq!(conn_level(false, false, false), ConnLevel::None);
+    }
+
+    #[test]
+    fn semantic_status_connection_hover_uses_the_highlight_pair() {
+        use crate::theme::{self, Theme};
+        use egui::Shape;
+        let before = theme::theme();
+        let mut app = App::headless();
+        app.settings.ai_enabled = false;
+        for palette in [Theme::Light, Theme::HighContrast] {
+            theme::set_theme(palette);
+            let ctx = theme::ui_context();
+            let mut frame = |events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640., 60.))),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| status_bar(&mut app, ui));
+                out.textures_delta.clear();
+                out.shapes
+            };
+            let _ = frame(vec![]);
+            let button = ctx.read_response(egui::Id::new("status_conn")).unwrap().rect;
+            let shapes = frame(vec![egui::Event::PointerMoved(button.center())]);
+            let (fill, ink) = if palette == Theme::HighContrast {
+                (Tokens::tool_active(), theme::on_highlight())
+            } else {
+                (Tokens::tool_hover(), Tokens::error())
+            };
+            assert!(shapes.iter().any(|s| matches!(&s.shape,
+                Shape::Rect(r) if r.rect == button && r.fill == fill
+            )), "{palette:?}: button");
+            let label = tr("conn.overview_none");
+            assert!(shapes.iter().any(|s| matches!(&s.shape,
+                Shape::Text(t) if t.galley.text() == label && t.fallback_color == ink
+            )), "{palette:?}: label");
+            if palette == Theme::HighContrast {
+                let strokes = shapes.iter().filter(|s| matches!(&s.shape,
+                    Shape::LineSegment { points, stroke } if button.contains(points[0]) && stroke.color == ink
+                )).count();
+                assert_eq!(strokes, 2, "the error cross stays visible");
+            }
+        }
+        theme::set_theme(before);
+    }
+
+    /// The connection dot belongs to the end buttons: it is missing on a
+    /// bar too narrow for them, and clicking it opens the Fangcun
+    /// Assistant panel, where the connection manager lives.
+    #[test]
+    fn the_connection_dot_shows_with_the_end_buttons_and_opens_the_manager() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.settings.assistant_panel = true;
+        let frame = |app: &mut App, width: f32, events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 60.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| status_bar(app, ui),
+            );
+            out.textures_delta.clear();
+        };
+        frame(&mut app, 200.0, vec![]);
+        assert!(
+            ctx.read_response(egui::Id::new("status_conn")).is_none(),
+            "no end buttons, no dot"
+        );
+        frame(&mut app, 300.0, vec![]);
+        let Some(dot) = ctx
+            .read_response(egui::Id::new("status_conn"))
+            .map(|r| r.rect.center())
+        else {
+            panic!("the dot shows once the bar has room");
+        };
+        let press = |app: &mut App, pressed: bool| {
+            frame(
+                app,
+                300.0,
+                vec![
+                    egui::Event::PointerMoved(dot),
+                    egui::Event::PointerButton {
+                        pos: dot,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        };
+        assert!(!app.docker_open(crate::app::DockerTab::Assistant));
+        press(&mut app, true);
+        press(&mut app, false);
+        assert!(
+            app.docker_open(crate::app::DockerTab::Assistant),
+            "the click opened the assistant panel"
+        );
     }
 }
 

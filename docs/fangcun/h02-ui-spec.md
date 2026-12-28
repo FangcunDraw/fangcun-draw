@@ -29,7 +29,7 @@ Palette 字段（`theme.rs`）：`panel / menu_bar / panel_dark / border / icon_
 | 文字 | `Tokens::text()` / `text_dim()` | 以当前主题为准（Light/Dark/HighContrast） |
 | 强调 | `Tokens::ACCENT`（靛蓝 `#261CE5`，全主题一致） | 仅用于选中/悬停/主按钮；品牌橙 `#FD8601` 仅作 `brand::NAME_ACCENT` 用于品牌区 |
 | 链接 | `link_color()`：浅色 `Tokens::ACCENT`，暗色 `#8C8AF8`，高对比用 `hot_light` | 统一走该函数 |
-| 危险 | `#D02B2B`（`ui/bars.rs` 私有常量 `ROWS_ALERT_RED`） | 后续可上移到 `theme.rs` 统一管理 |
+| 状态 | `Tokens::success()`、`warning()`、`error()`、`info()` | 成功、警告、错误、信息按[状态色规范](e198-semantic-colours.md)选择，保留文字或符号 |
 | 品牌渐变 | `brand.rs` 三色 | 仅用于启动页/About 等品牌区 |
 
 **禁止**：在面板中直接使用未注册的 `Color32::from_rgb` 硬编码值；新增颜色先落到 `Tokens` 或 `theme.rs` 的 Palette。具体 RGB 取值在 H02 细化时以 Theme 实测值为准，本表不预设。
@@ -80,6 +80,20 @@ Palette 字段（`theme.rs`）：`panel / menu_bar / panel_dark / border / icon_
 - 主窗口内页采用 8px 网格；
 - 侧边栏宽度建议 320–420px，可拖拽；
 - 工具栏行高 48px（双图标行）。
+
+### 8. 按钮、提示和错误文案
+
+| 场景 | 写法 | 示例 |
+|---|---|---|
+| 按钮、菜单动作 | 用动词开头，对象在上下文不明确时写全。标签用短语，省略句号。 | 清除筛选 / Clear filters |
+| 开关、选项与字段 | 用短语说明所控制的对象。选中状态由控件表达。 | 高对比度 / High contrast |
+| 悬停提示 | 补充动作范围、结果或不可用原因。通常一句即可。 | 清除字体筛选，保留搜索词。 / Clear font filters and keep the search text. |
+| 空状态 | 先说当前缺少什么。有可用的下一步时，在提示或主按钮给出。 | 没有匹配的字体。 / No matching fonts. |
+| 错误 | 先写失败的动作和已知原因，再给可执行的下一步。界面只显示用户能够安全分享的摘要。 | 无法打开文件。请检查文件是否仍在原位置，然后重试。 / Could not open the file. Check that it is still in the same location and try again. |
+
+审查新文案时，复用含义和使用场景相同的语言键。新增或改动的键同步 24 个语言包，保留每个键的占位符名称和数量。可插值的句子用一个完整的翻译键，方便各语言调整词序。中文使用全角标点，英文使用句首大写的句式。
+
+用 180–340px 宽的面板检查按钮、提示和错误详情，至少核对简体中文和英文。图标按钮的提示和可访问名称应能独立说明动作。若文案过长，优先压缩标签，把动作说明放入提示，把错误原因和下一步放入可换行的正文。
 
 ## 执行规则
 

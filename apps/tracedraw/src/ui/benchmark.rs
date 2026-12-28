@@ -18,14 +18,6 @@ use egui::{Color32, ColorImage, Context, RichText, TextureHandle, TextureOptions
 /// made, the window settled).
 const WARM_FRAMES: usize = 5;
 
-/// The colour of a low score, a slow task and the warning, readable on
-/// light and dark themes.
-const WARN: Color32 = Color32::from_rgb(0xD8, 0x3B, 0x2B);
-/// A task that feels at once.
-const GOOD: Color32 = Color32::from_rgb(0x2E, 0x9E, 0x4F);
-/// A task that takes a moment.
-const FAIR: Color32 = Color32::from_rgb(0xD9, 0x9A, 0x1B);
-
 /// What the measuring thread tells the window.
 enum Msg {
     /// A task begins: its key, and how many steps were done of how many.
@@ -431,7 +423,11 @@ fn scores(ui: &mut Ui, m: &Measured) {
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new(tr("benchmark.overall")).size(16.0));
-        let color = if m.slow() { WARN } else { Tokens::text() };
+        let color = if m.slow() {
+            Tokens::error()
+        } else {
+            Tokens::text()
+        };
         ui.label(
             RichText::new(format!("{:.1}", m.overall()))
                 .size(26.0)
@@ -444,9 +440,9 @@ fn scores(ui: &mut Ui, m: &Measured) {
 
 fn rating_color(r: Rating) -> Color32 {
     match r {
-        Rating::Good => GOOD,
-        Rating::Fair => FAIR,
-        Rating::Slow => WARN,
+        Rating::Good => Tokens::success(),
+        Rating::Fair => Tokens::warning(),
+        Rating::Slow => Tokens::error(),
     }
 }
 
@@ -519,7 +515,11 @@ fn group(n: u64) -> String {
 fn results(app: &App, ui: &mut Ui, m: &Measured) {
     let comfortable = m.comfortable_objects();
     if comfortable > 0 {
-        let color = if m.slow() { WARN } else { GOOD };
+        let color = if m.slow() {
+            Tokens::error()
+        } else {
+            Tokens::success()
+        };
         ui.label(
             RichText::new(trf("benchmark.comfortable", &[("n", &group(comfortable))]))
                 .size(16.0)
@@ -540,7 +540,7 @@ fn results(app: &App, ui: &mut Ui, m: &Measured) {
                     ("part", &tr(m.weakest())),
                 ],
             ))
-            .color(WARN),
+            .color(Tokens::error()),
         );
         if m.software && m.graphics() < bench::SLOW_SCORE {
             ui.label(tr("benchmark.slow_software"));
@@ -579,7 +579,7 @@ fn zoom(app: &mut App, ui: &mut Ui) {
                 ui.label(
                     RichText::new(tr("benchmark.recommended"))
                         .strong()
-                        .color(GOOD),
+                        .color(Tokens::success()),
                 );
             }
         });
