@@ -17,8 +17,9 @@ text) and the password of a protected file, so nothing is asked twice:
   its size in the document's units and its orientation, ticked when it
   is chosen; ticking a page writes the range. Pages typed out of order
   or twice come in once each, in the file's order; numbers past the
-  last page are left out. OK with no page chosen says so and keeps the
-  dialog open.
+  last page are left out. A range may omit one end (`-3` or `4-`).
+  Spaces around the dash are allowed. A malformed entry such as `2-x`
+  or `-` is skipped. OK with no page chosen keeps the dialog open.
 - Place them:
   - As new pages after the current page (the default): each chosen page
     becomes a document page with that page's size and orientation (its
@@ -35,6 +36,23 @@ text) and the password of a protected file, so nothing is asked twice:
 - The file's spot inks join the drawing's as below, and everything
   (inks, pages, objects) is one undo step ("Import"). Pictures of the
   chosen pages that came in smaller are told as below.
+
+The confirmation summary (#483) uses the same page list, placement and
+content mode as the import. New pages always keep their original sizes.
+On the current page a click places the top left corner at the chosen
+point. A drag scales the objects to fit the box proportionally, and a
+grid cell also centers them. A contact sheet with Rasterize enabled
+converts the placed objects to a picture at the requested resolution,
+subject to the bitmap size limit. Without a placement cursor the file
+positions or the view center apply.
+If the import fails, the previous selection stays in place.
+
+The summary shows the PDF choice made before the file was read, including
+whether to join editable lines into paragraphs, convert text to curves,
+or make pictures at the requested resolution. Import also uses the page
+dialog for a `.cdr` or `.cmx` drawing with objects on at least two pages
+and no symbol definitions. These drawings keep their objects and text
+regardless of the PDF preference.
 
 A file of one page comes in without the dialog, as before. Taking pages
 of several files into one drawing this way merges PDFs; Export or
@@ -241,8 +259,16 @@ the dialog keeps what was read until OK or Cancel.
   for a single page's objects; the pictures are selected, and the import
   and the conversion are one undo step "Import"
   (`pdf_pages::tests::import_as_picture_makes_each_page_one_picture`).
-  Opening a file offers no Picture: with Picture chosen, an opened file
-  reads its text as curves.
+  File > Open also offers Picture for this file only, with its own page
+  range and an optional paper size. If none of the requested pages
+  exist, Open reports the error and leaves the current drawing alone;
+  it does not rasterize the whole file. Each page fits the paper in its
+  original orientation. Explicitly choosing Text when opening keeps the
+  text editable even if File > Import still uses Picture. When the
+  question is disabled and Picture is the import preference, Open reads
+  text as curves. Each pending read keeps its own answer through
+  background loading and password retries. Dismissing a password
+  prompt discards that answer.
 
 ## Not read
 
@@ -300,6 +326,11 @@ their own crypt filter and signature contents are left alone.
   `a_pdf_of_one_page_comes_in_without_asking`,
   `page_lists_read_and_write_ranges`, and in the core
   `command::tests::inserted_pages_keep_their_sizes_and_undo_as_one_step`.
+- Import options (#483) are covered by `only_missing_page_endpoints_are_open`,
+  `page_summary_uses_the_mode_chosen_before_reading`,
+  `drawing_summary_and_import_use_the_same_size_and_placement`,
+  `current_page_summary_tracks_the_cursor_and_contact_sheet_conversion` and
+  `failed_current_page_import_never_recenters_the_previous_selection`.
 - Checked by hand: files protected by an independent PDF tool in
   revisions 2, 3, 4, 5 and 6, with and without object streams, convert to
   the same SVG as the unprotected file.

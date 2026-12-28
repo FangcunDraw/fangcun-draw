@@ -1914,6 +1914,9 @@ pub struct App {
     pub open_queue: std::collections::VecDeque<PathBuf>,
     /// The PDF about to be opened comes in as pictures (#2570).
     pub pdf_open_picture: Option<crate::ui::pdf_import_dialog::PdfOpenPicture>,
+    /// File > Open answers for pending reads, keyed by the file being resumed.
+    pub(crate) pdf_open_reads:
+        std::collections::HashMap<PathBuf, crate::ui::pdf_import_dialog::PdfOpenRead>,
     /// The pictures of the PDF just opened that came in smaller than the
     /// file holds them, for the message after opening (#1835).
     pub pdf_shrunk: Vec<tracedraw_io::pdf_import::ShrunkPicture>,
@@ -4222,6 +4225,7 @@ impl App {
             pdf_text_chosen: false,
             open_queue: Default::default(),
             pdf_open_picture: None,
+            pdf_open_reads: Default::default(),
             pdf_shrunk: Vec::new(),
             open_limits: None,
             text_link_drag: None,
@@ -11262,6 +11266,10 @@ impl App {
     pub fn open_next_queued(&mut self) -> bool {
         let mut opened = false;
         while !self.closing_all && matches!(self.dialog, crate::ui::dialogs::Dialog::None) {
+            // A large PDF can still ask for its password after its read.
+            if !self.pdf_open_reads.is_empty() {
+                break;
+            }
             let Some(p) = self.open_queue.pop_front() else {
                 break;
             };
@@ -11842,30 +11850,23 @@ impl App {
                 })
         } else if ext == "pdf" || ext == "ai" {
             use tracedraw_io::pdf_import::ImportError;
-            if self.ask_pdf_text(&path, false) {
+            let Some(read) = self.take_pdf_open_read(&path) else {
                 return;
-            }
-            // Each page as one picture, as the Import PDF dialog said
-            // (#2570): its text drawn from the fonts the file embeds.
-            let as_picture = self.pdf_open_picture.take();
-            let mut options = self.pdf_options();
-            if as_picture.is_some() {
-                options.text_as_curves = true;
-            }
+            };
+            let options = read.options;
             // A large PDF is read off the interface's thread, with the
             // window that shows how far it got; the open goes on here
             // once it is read (#5126).
             if background && opened_read.is_none() {
                 if let Some(size) = crate::opening::wants_background(&path) {
+                    // A later file may use different text or picture options.
+                    self.pdf_open_reads.insert(path.clone(), read);
                     if let Some(old) = &self.opening {
                         if old.path != path {
                             self.opening_next.push((path, password.to_string()));
                         }
                         return;
                     }
-                    // The answers given stand when the open goes on.
-                    self.pdf_text_chosen = true;
-                    self.pdf_open_picture = as_picture;
                     self.opening = Some(crate::opening::Opening::start_pdf(
                         path,
                         password.to_string(),
@@ -11893,12 +11894,12 @@ impl App {
             };
             if matches!(parsed, Err(ImportError::NeedsPassword)) {
                 // The answer stands for the password's retry.
-                self.pdf_text_chosen = true;
-                self.pdf_open_picture = as_picture;
+                self.pdf_open_reads.insert(path.clone(), read);
                 self.ask_pdf_password(path, false, !password.is_empty());
                 return;
             }
-            parsed.map_err(|e| e.to_string()).map(|mut imported| {
+            let as_picture = read.picture;
+            parsed.map_err(|e| e.to_string()).and_then(|mut imported| {
                 if options.text_as_curves {
                     crate::ui::pdf_import_dialog::remaining_text_to_curves(&mut imported.pages);
                 }
@@ -11911,7 +11912,7 @@ impl App {
                 }
                 shrunk = std::mem::take(&mut imported.shrunk_pictures);
                 if let Some(pic) = &as_picture {
-                    crate::ui::pdf_import_dialog::pages_for_pictures(&mut imported.pages, pic);
+                    crate::ui::pdf_import_dialog::pages_for_pictures(&mut imported.pages, pic)?;
                     pictures = Some(pic.dpi);
                 }
                 let pages = imported.pages.len();
@@ -11964,7 +11965,7 @@ impl App {
                         s.data = data;
                     }
                 }
-                (
+                Ok((
                     doc2,
                     crate::i18n::trf(
                         "status.opened_pages",
@@ -11974,7 +11975,7 @@ impl App {
                             ("objects", &n.to_string()),
                         ],
                     ),
-                )
+                ))
             })
         } else if ext == "pmd" {
             // What a desktop publishing file holds that can be read: its
@@ -13470,22 +13471,32 @@ impl App {
         }
     }
 
+    fn pdf_question_pending(&self) -> bool {
+        use crate::ui::dialogs::Dialog;
+        matches!(self.dialog, Dialog::PdfText(_) | Dialog::PdfPassword(_) | Dialog::PdfPages(_))
+    }
+
     /// A large drawing read off the interface's thread (#2849): once it
     /// is read, finish opening it. Whether it is still being read.
     pub fn poll_opening(&mut self) -> bool {
-        let Some(job) = &self.opening else {
+        // Never overwrite a pending answer. The next UI frame after the
+        // prompt closes can resume even if the old job already finished.
+        if self.pdf_question_pending() {
             return false;
-        };
-        let Some(read) = job.poll() else {
-            return true;
-        };
-        if let Some(job) = self.opening.take() {
+        }
+        if let Some(job) = &self.opening {
+            let Some(read) = job.poll() else {
+                return true;
+            };
+            let Some(job) = self.opening.take() else {
+                return false;
+            };
             self.opened_read = Some((job.path.clone(), read));
             self.open_path_with_password(job.path, &job.password);
             self.opened_read = None;
         }
         // The next drawing opened with it (#4496).
-        while self.opening.is_none() && !self.opening_next.is_empty() {
+        while self.opening.is_none() && !self.opening_next.is_empty() && !self.pdf_question_pending() {
             let (path, password) = self.opening_next.remove(0);
             self.open_path_with_password(path, &password);
         }
@@ -13495,8 +13506,11 @@ impl App {
     /// Stop reading the large drawing being opened, and the ones waiting
     /// for it.
     pub fn cancel_opening(&mut self) {
-        self.opening_next.clear();
+        for (path, _) in self.opening_next.drain(..) {
+            self.pdf_open_reads.remove(&path);
+        }
         if let Some(job) = self.opening.take() {
+            self.pdf_open_reads.remove(&job.path);
             job.cancel();
             self.status = crate::i18n::tr("status.open_cancelled");
         }
@@ -14136,7 +14150,6 @@ impl App {
                 )
             });
         if matches!(parsed, Err(ImportError::NeedsPassword)) {
-            self.pdf_text_chosen = true;
             self.ask_pdf_password(path.to_path_buf(), true, !password.is_empty());
             return;
         }
