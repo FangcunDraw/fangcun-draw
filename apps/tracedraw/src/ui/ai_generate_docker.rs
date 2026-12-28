@@ -3,11 +3,12 @@
 //! an information page. The work is in `ai_image.rs`; see
 //! docs/behavior/ai-generate.md.
 
+use crate::ai_image::{ResultFilter, ResultSort};
 use crate::ui::btn_icons::IconUi;
 use crate::ai_image::{
-    Aspect, ImageGenMode, ImageProvider, ImageResolution, ImageStatus, Mode, ResultFilter,
-    ResultSort, VectorEngine, IDEAS, MAX_COUNT, MAX_PROMPT, MAX_REFERENCES, PALETTES,
-    QUICK_PRESETS, REMIX_IDEAS, STYLES, VECTOR_STYLES,
+    Aspect, ImageGenMode, ImageProvider, ImageResolution, ImageStatus, Mode, VectorEngine, IDEAS,
+    MAX_COUNT, MAX_PROMPT, MAX_REFERENCES, PALETTES, QUICK_PRESETS, REMIX_IDEAS, STYLES,
+    VECTOR_STYLES,
 };
 use crate::app::App;
 use crate::i18n::{tr, trf};
@@ -989,15 +990,16 @@ fn result_chip(ui: &mut Ui, key: &str, selected: bool) -> egui::Response {
     if selected {
         text = text.strong();
     }
-    ui.add(egui::Button::new(text).small().corner_radius(9.0))
-        .widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::WidgetType::SelectableLabel,
-                true,
-                selected,
-                &name,
-            )
-        })
+    let response = ui.add(egui::Button::new(text).small().corner_radius(9.0));
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            true,
+            selected,
+            &name,
+        )
+    });
+    response
 }
 
 /// The indices of the pictures in the order they are drawn (E105):
