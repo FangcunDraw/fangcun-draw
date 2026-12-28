@@ -1843,15 +1843,21 @@ mod render_tests {
         draw: fn(&mut App, &mut Ui),
     ) -> Vec<String> {
         let mut found = Vec::new();
+        // Measure the full layout on the settling frame. The panel scrolls in
+        // the app, but this helper collects painted text without scrolling.
+        let mut height = 2000.0_f32;
         for _ in 0..2 {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(width, 2000.0),
+                    egui::vec2(width, height),
                 )),
                 ..Default::default()
             };
-            let mut out = ctx.run_ui(input, |ui| draw(app, ui));
+            let mut out = ctx.run_ui(input, |ui| {
+                draw(app, ui);
+                height = height.max((ui.min_rect().bottom() + ui.spacing().item_spacing.y).ceil());
+            });
             out.textures_delta.clear();
             found.clear();
             fn walk(s: &egui::Shape, texts: &mut Vec<String>) {
@@ -1864,6 +1870,17 @@ mod render_tests {
             out.shapes.iter().for_each(|c| walk(&c.shape, &mut found));
         }
         found
+    }
+
+    #[test]
+    fn section_texts_reaches_controls_below_the_initial_viewport() {
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        let drawn = section_texts(&mut app, 320.0, &ctx, |_, ui| {
+            ui.add_space(2400.0);
+            ui.label(tr("assistant.preview_cancel"));
+        });
+        assert!(drawn.iter().any(|t| *t == tr("assistant.preview_cancel")));
     }
 
     #[test]
