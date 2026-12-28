@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::app::App;
+use crate::connections::{LocalRate, SessionUsage};
 use crate::i18n::{tr, trf};
 use crate::net::{HttpRequest, HttpResponse, HttpResult};
 use tracedraw_core::document::{Shape, ShapeKind};
@@ -1369,6 +1370,7 @@ impl LinkJob {
 
 /// The image service's state for the session.
 pub struct ImageSession {
+    pub(crate) usage: SessionUsage,
     pub mode: Mode,
     pub(crate) compare: comparison::Comparison,
     pub prompt: String,
@@ -1480,6 +1482,7 @@ fn clock_seed() -> u64 {
 impl Default for ImageSession {
     fn default() -> Self {
         ImageSession {
+            usage: SessionUsage::default(),
             mode: Mode::default(),
             compare: Default::default(),
             prompt: String::new(),
@@ -1921,7 +1924,15 @@ impl App {
     /// request, by how it ended.
     fn usage_record_mock(&mut self) {
         let ok = matches!(self.ai_image.status, ImageStatus::Done(_));
-        self.settings.connections.usage.record(ok);
+        self.record_image_reply(ok, LocalRate::Unpriced);
+    }
+
+    /// Count the final service reply once, after retries. Downloading a
+    /// returned link or placing the result never adds another request.
+    fn record_image_reply(&mut self, ok: bool, rate: LocalRate) {
+        self.ai_image
+            .usage
+            .record(&mut self.settings.connections.usage, ok, rate);
     }
 
     /// The sample picture for `seed`, or records why none was made.
@@ -2547,13 +2558,11 @@ impl App {
             match got {
                 Some(result) => {
                     let p = self.ai_image.pending.remove(i);
-                    // E136: every answered request is counted locally, by
-                    // whether the service answered it successfully.
-                    self.settings.connections.usage.record(result.is_ok());
                     if matches!(p.job, Job::Models)
                         && p.model_scope
                             != self.ai_image_prefs().map(|prefs| (prefs.provider, prefs.endpoint()))
                     {
+                        // Ignore a superseded lookup, just as for a cancellation.
                         self.ai_image.status = ImageStatus::Idle;
                         continue;
                     }
@@ -2580,7 +2589,9 @@ impl App {
             .unwrap_or_default();
         let done = self.ai_image.total - self.ai_image.pending.len();
         if let Job::Models = job {
-            match result.and_then(|r| parse_models(provider, &r)) {
+            let models = result.and_then(|r| parse_models(provider, &r));
+            self.record_image_reply(models.is_ok(), LocalRate::Unpriced);
+            match models {
                 Ok(m) => {
                     self.ai_image.status = ImageStatus::Listed(m.len());
                     self.ai_image.models_fallback = m.is_empty();
@@ -2600,6 +2611,7 @@ impl App {
             let svg = result
                 .and_then(|r| crate::ai::parse_reply(self.settings.ai.provider, &r))
                 .and_then(|reply| extract_svg(&reply).ok_or_else(|| tr("aiimg.no_svg")));
+            self.record_image_reply(svg.is_ok(), LocalRate::Svg);
             match svg {
                 Ok(svg) => self.ai_place_svg(&svg),
                 Err(e) => self.ai_image.errors.push(e),
@@ -2622,6 +2634,7 @@ impl App {
         // there, with every hop of it checked before it is asked for, and
         // a refused hop leaves the pool as it was.
         if crate::ai_candidates::answer_has_link(&answer_body) {
+            self.record_image_reply(true, LocalRate::Picture);
             let params = crate::ai_candidates::current_params(self);
             self.ai_image_start_link(answer_body.clone(), params, job);
             self.ai_image_finish(done);
@@ -2647,6 +2660,7 @@ impl App {
                     Ok(pngs)
                 }
             });
+        self.record_image_reply(images.is_ok(), LocalRate::Picture);
         match images {
             Err(e) => self.ai_image.errors.push(e),
             Ok(images) => match job {
@@ -4160,6 +4174,40 @@ mod tests {
         );
         app.undo();
         assert!(app.doc().all_layers().all(|l| l.shapes.is_empty()));
+    }
+
+    #[test]
+    fn usage_rejects_http_errors_and_broken_picture_replies_without_pricing_them() {
+        let mut app = ready_app(ImageProvider::Gemini);
+        for status in [403, 200] {
+            app.ai_image_begin(1);
+            let response = HttpResponse {
+                status,
+                body: "{}".into(),
+                retry_after: None,
+            };
+            app.ai_image_receive(Ok(response), Job::Generate { vector: false });
+        }
+        assert_eq!(app.ai_image.usage.counts.failed, 2);
+        assert_eq!(app.ai_image.usage.estimated_fen, 0);
+        app.ai_image_begin(1);
+        let reply = gemini_reply(&png(8, 8, |_, _| [1, 2, 3, 255]));
+        app.ai_image_receive(reply, Job::Generate { vector: false });
+        assert_eq!(app.ai_image.usage.counts.ok, 1);
+        assert_eq!(app.ai_image.usage.estimated_fen, LocalRate::Picture.fen());
+        assert_eq!(app.settings.connections.usage, app.ai_image.usage.counts);
+    }
+
+    #[test]
+    fn offline_image_replies_update_counts_but_not_the_estimate() {
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = true;
+        app.ai_image.prompt = "sample".into();
+        app.ai_create(false);
+        assert_eq!(app.ai_image.usage.counts.ok, 1);
+        assert_eq!(app.ai_image.usage.estimated_fen, 0);
+        assert!(app.ai_image.sent.is_empty());
     }
 
     #[test]

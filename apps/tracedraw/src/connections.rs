@@ -355,17 +355,59 @@ pub struct Usage {
 impl Usage {
     /// Count one answered request, by whether it succeeded.
     pub fn record(&mut self, ok: bool) {
-        self.requests += 1;
+        self.requests = self.requests.saturating_add(1);
         if ok {
-            self.ok += 1;
+            self.ok = self.ok.saturating_add(1);
         } else {
-            self.failed += 1;
+            self.failed = self.failed.saturating_add(1);
         }
     }
 
     /// Back to zero; the next request starts a new count.
     pub fn reset(&mut self) {
         *self = Usage::default();
+    }
+}
+
+/// Example local prices for a completed request, in whole fen. They
+/// describe a budgeting scenario, never a particular provider's rates.
+#[derive(Clone, Copy)]
+pub(crate) enum LocalRate {
+    Unpriced,
+    Picture,
+    Svg,
+}
+
+impl LocalRate {
+    pub(crate) const fn fen(self) -> u64 {
+        match self {
+            Self::Unpriced => 0,
+            Self::Picture => 10,
+            Self::Svg => 1,
+        }
+    }
+}
+
+/// Session estimates stay out of saved settings. Old counts have no
+/// request types and cannot be priced retroactively.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SessionUsage {
+    pub counts: Usage,
+    pub estimated_fen: u64,
+}
+
+impl SessionUsage {
+    pub(crate) fn record(&mut self, totals: &mut Usage, ok: bool, rate: LocalRate) {
+        totals.record(ok);
+        self.counts.record(ok);
+        if ok {
+            self.estimated_fen = self.estimated_fen.saturating_add(rate.fen());
+        }
+    }
+
+    pub(crate) fn clear(&mut self, totals: &mut Usage) {
+        totals.reset();
+        *self = Self::default();
     }
 }
 
@@ -477,6 +519,33 @@ mod tests {
         assert!(c.resolve_key().is_none());
         c.key_ref = "credential:x".into();
         assert!(!key_ref_supported(&c.key_ref));
+    }
+
+    #[test]
+    fn only_successful_priced_replies_add_to_this_session() {
+        let mut totals = Usage::default();
+        totals.record(true);
+        let mut session = SessionUsage::default();
+        session.record(&mut totals, true, LocalRate::Picture);
+        session.record(&mut totals, false, LocalRate::Picture);
+        session.record(&mut totals, true, LocalRate::Unpriced);
+        session.record(&mut totals, true, LocalRate::Svg);
+        assert_eq!(session.estimated_fen, 11);
+        assert_eq!(session.counts, Usage { requests: 4, ok: 3, failed: 1 });
+        assert_eq!(totals, Usage { requests: 5, ok: 4, failed: 1 });
+        session.clear(&mut totals);
+        assert_eq!(session, SessionUsage::default());
+        assert_eq!(totals, Usage::default());
+    }
+
+    #[test]
+    fn a_full_saved_counter_cannot_wrap_or_hide_the_session() {
+        let mut totals = Usage { requests: u32::MAX, ok: 0, failed: u32::MAX };
+        let mut session = SessionUsage::default();
+        session.record(&mut totals, false, LocalRate::Svg);
+        assert_eq!((totals.requests, totals.failed), (u32::MAX, u32::MAX));
+        assert_eq!(session.counts.failed, 1);
+        assert_eq!(session.estimated_fen, 0);
     }
 
     #[test]
