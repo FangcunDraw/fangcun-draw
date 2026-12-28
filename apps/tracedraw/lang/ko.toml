@@ -15586,6 +15586,12 @@ conn.cap_err_http = "The service answered with an error."
 conn.cap_err_bad_response = "The answer did not have the expected shape."
 conn.cap_err_timeout = "No answer in time. The outcome of a billed request is unknown, so it is not retried automatically."
 conn.cap_err_transport = "The request could not be sent."
+conn.usage_title = "Local usage"
+conn.usage_requests = "Requests"
+conn.usage_ok = "Succeeded"
+conn.usage_failed = "Failed"
+conn.usage_reset = "Clear"
+conn.usage_note = "Counted on this device and saved with the settings; a local statistic, not a bill."
 p08.changed = "내보내기 설정이 변경되었습니다. 기존 파일을 유지하고 별도 폴더에서 시작할까요?"
 p08.confirm = "확인 후 별도 폴더에서 시작"
 aigen.chars = "{n} / {max}" # mt
@@ -15674,6 +15680,13 @@ aigen.round_current = "회차 {current}/{rounds}" # mt
 aigen.round_partial = "일부 완료" # mt
 aigen.round_timeout = "요청 시간 초과" # mt
 aigen.round_requests = "{service}에서 사용자 API 키로 약 {n}건의 요청에 대한 요금을 청구합니다. 자동 재시도로 요청 수가 늘어날 수 있습니다." # mt
+aigen.template_library = "Prompt template library"
+aigen.negative_prompt = "Negative prompt"
+aigen.negative_hint = "Words to avoid, separated by commas"
+aigen.negative_unsupported = "This service does not support negative prompts"
+aigen.negative_low_quality = "low quality"
+aigen.negative_watermark = "watermark"
+aigen.negative_blurry = "blurry"
 
 # The Fangcun Assistant's first-use coach marks (E128).
 coach.step1 = "Step 1: type an instruction here, for example 上移 3 毫米, and press Enter to submit."

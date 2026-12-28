@@ -15586,6 +15586,12 @@ conn.cap_err_http = "The service answered with an error."
 conn.cap_err_bad_response = "The answer did not have the expected shape."
 conn.cap_err_timeout = "No answer in time. The outcome of a billed request is unknown, so it is not retried automatically."
 conn.cap_err_transport = "The request could not be sent."
+conn.usage_title = "Local usage"
+conn.usage_requests = "Requests"
+conn.usage_ok = "Succeeded"
+conn.usage_failed = "Failed"
+conn.usage_reset = "Clear"
+conn.usage_note = "Counted on this device and saved with the settings; a local statistic, not a bill."
 p08.changed = "রপ্তানি সেটিং বদলেছে। পুরোনো ফাইল রেখে আলাদা ফোল্ডারে শুরু করবেন?"
 p08.confirm = "নিশ্চিত করে আলাদা ফোল্ডারে শুরু করুন"
 aigen.chars = "{n} / {max}" # mt
@@ -15674,6 +15680,13 @@ aigen.round_current = "ধাপ {current}/{rounds}" # mt
 aigen.round_partial = "আংশিক সম্পন্ন" # mt
 aigen.round_timeout = "অনুরোধের সময়সীমা শেষ হয়েছে" # mt
 aigen.round_requests = "{service} আপনার API কী দিয়ে করা আনুমানিক {n}টি অনুরোধের জন্য চার্জ করবে। স্বয়ংক্রিয়ভাবে আবার চেষ্টা করলে অনুরোধের সংখ্যা বাড়তে পারে।" # mt
+aigen.template_library = "Prompt template library"
+aigen.negative_prompt = "Negative prompt"
+aigen.negative_hint = "Words to avoid, separated by commas"
+aigen.negative_unsupported = "This service does not support negative prompts"
+aigen.negative_low_quality = "low quality"
+aigen.negative_watermark = "watermark"
+aigen.negative_blurry = "blurry"
 
 # The Fangcun Assistant's first-use coach marks (E128).
 coach.step1 = "Step 1: type an instruction here, for example 上移 3 毫米, and press Enter to submit."

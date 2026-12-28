@@ -15586,6 +15586,12 @@ conn.cap_err_http = "服務回傳了錯誤。"
 conn.cap_err_bad_response = "回傳內容格式不符預期。"
 conn.cap_err_timeout = "未在規定時間內收到回覆。計費請求的結果未知，因此不會自動重試。"
 conn.cap_err_transport = "請求無法送出。"
+conn.usage_title = "本機用量"
+conn.usage_requests = "請求數"
+conn.usage_ok = "成功"
+conn.usage_failed = "失敗"
+conn.usage_reset = "清零"
+conn.usage_note = "統計保存在本機設定中，僅供本地參考，非帳單資料。"
 p08.changed = "匯出配方已變更。保留現有檔案並在獨立資料夾開始？"
 p08.confirm = "確認並在獨立資料夾開始"
 aigen.chars = "{n} / {max} 字" # mt
@@ -15674,6 +15680,13 @@ aigen.round_current = "第 {current} 輪，共 {rounds} 輪" # mt
 aigen.round_partial = "部分生成失敗" # mt
 aigen.round_timeout = "請求逾時" # mt
 aigen.round_requests = "預計向 {service} 發出 {n} 次請求，由服務商依你的金鑰計費。自動重試可能增加請求次數。" # mt
+aigen.template_library = "提示詞模板庫"
+aigen.negative_prompt = "負向提示詞"
+aigen.negative_hint = "要避免的詞語，以逗號分隔"
+aigen.negative_unsupported = "此服務不支援負向提示詞"
+aigen.negative_low_quality = "低品質"
+aigen.negative_watermark = "浮水印"
+aigen.negative_blurry = "模糊"
 
 # The Fangcun Assistant's first-use coach marks (E128).
 coach.step1 = "第 1 步：在這裡輸入指令，例如「上移 3 毫米」，按 Enter 送出。"
