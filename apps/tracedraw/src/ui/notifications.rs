@@ -251,8 +251,14 @@ fn room(app: &App, ctx: &Context) -> Rect {
     area.shrink(GAP)
 }
 
-pub(super) fn show(app: &mut App, ctx: &Context) {
+pub(super) fn show(app: &mut App, ctx: &Context, tour_visible: bool) {
     if app.notifications.slots.iter().all(Option::is_none) {
+        return;
+    }
+    // The tour takes the frame's input before other UI runs. Hidden time
+    // must not spend the user's remaining time to act on a notification.
+    if tour_visible {
+        app.notifications.pause();
         return;
     }
     let area = room(app, ctx);
@@ -432,6 +438,19 @@ mod tests {
         assert_eq!(info.advance(7., false), Some(0.));
     }
 
+    #[test]
+    fn a_tour_preserves_the_remaining_time_for_a_backup_action() {
+        let mut app = App::headless();
+        app.notify_backup_saved();
+        let toast = app.notifications.slots.iter_mut().flatten().next().unwrap();
+        assert_eq!(toast.advance(10., false), Some(6.));
+        assert_eq!(toast.advance(12., false), Some(4.));
+        show(&mut app, &theme::ui_context(), true);
+        let toast = app.notifications.slots.iter_mut().flatten().next().unwrap();
+        assert_eq!(toast.advance(190., false), Some(4.));
+        assert_eq!(toast.advance(194., false), Some(0.));
+    }
+
     fn frame(ctx: &Context, app: &mut App, width: f32, time: f64, events: Vec<Event>) -> egui::FullOutput {
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 620.))),
@@ -442,7 +461,7 @@ mod tests {
         let mut output = ctx.run_ui(input, |ui| {
             let before = ui.available_rect_before_wrap();
             focus_shortcut(app, ui.ctx());
-            show(app, ui.ctx());
+            show(app, ui.ctx(), false);
             assert_eq!(ui.available_rect_before_wrap(), before);
         });
         output.textures_delta.clear();
@@ -543,7 +562,7 @@ mod tests {
             app.notify_missing_export_folder();
             app.notifications.post(Notice::SaveFailed);
             crate::batch_shot::render(&format!("314-{width}"), width, 600., |ui| {
-                show(&mut app, ui.ctx());
+                show(&mut app, ui.ctx(), false);
             });
         }
     }

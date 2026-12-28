@@ -480,9 +480,7 @@ pub fn root(app: &mut App, ui: &mut Ui) {
         );
     }
     let ctx = ui.ctx().clone();
-    if tour.is_none() {
-        notifications::show(app, &ctx);
-    }
+    notifications::show(app, &ctx, tour.is_some());
     // The drawings in windows of their own (#2904).
     detached::show(app, &ctx);
     // Sample from Screen: a cover over everything takes the next click.
