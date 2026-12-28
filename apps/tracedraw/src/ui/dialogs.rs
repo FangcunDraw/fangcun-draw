@@ -5851,9 +5851,9 @@ fn export_preview_key(app: &App, st: &ExportState) -> u64 {
     h.finish()
 }
 
-/// What a PDF's estimated size depends on besides the preview: the
-/// picture compression and the target size (#4452).
-fn pdf_estimate_key(preview_key: u64, st: &ExportState) -> u64 {
+/// The contrast switch only changes the displayed texture. Keep the PDF
+/// estimate when it changes, but refresh it for new content or settings.
+fn pdf_estimate_key((preview_key, _contrast): (u64, bool), st: &ExportState) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     preview_key.hash(&mut h);
@@ -5867,6 +5867,16 @@ fn pdf_estimate_key(preview_key: u64, st: &ExportState) -> u64 {
     st.bleed_mm.to_bits().hash(&mut h);
     st.pdf_standard.hash(&mut h);
     h.finish()
+}
+
+#[test]
+fn pdf_size_cache_ignores_display_contrast_but_tracks_export_changes() {
+    let mut st = ExportState::default();
+    let normal = pdf_estimate_key((7, false), &st);
+    assert_eq!(normal, pdf_estimate_key((7, true), &st));
+    assert_ne!(normal, pdf_estimate_key((8, false), &st));
+    st.pdf_compress = !st.pdf_compress;
+    assert_ne!(normal, pdf_estimate_key((7, false), &st));
 }
 
 /// The Export dialog's PDF size: the one shown and the key it was made
@@ -5886,7 +5896,7 @@ type PdfEstimateSlot = std::sync::Arc<std::sync::Mutex<Option<Option<usize>>>>;
 /// large drawing it took long enough for the system to call the window
 /// not responding. `None` until the size for the settings shown is
 /// known; one size is made at a time.
-fn pdf_estimate(app: &App, ui: &Ui, st: &ExportState, preview_key: u64) -> Option<usize> {
+fn pdf_estimate(app: &App, ui: &Ui, st: &ExportState, preview_key: (u64, bool)) -> Option<usize> {
     let id = egui::Id::new("export_pdf_estimate");
     let key = pdf_estimate_key(preview_key, st);
     let mut est = ui
@@ -5948,7 +5958,15 @@ fn export_preview_box(app: &App, ui: &mut Ui, st: &ExportState, size: egui::Vec2
     let id = egui::Id::new("export_preview");
     let contrast_id = id.with("high_contrast");
     let mut high_contrast = ui.data(|d| d.get_temp::<bool>(contrast_id)).unwrap_or_default();
-    if ui.checkbox(&mut high_contrast, tr("options.theme_high_contrast")).changed() {
+    if ui
+        .checkbox(&mut high_contrast, tr("options.theme_high_contrast"))
+        .rich_tip(format!(
+            "{} · {}",
+            tr("dialog.preview"),
+            tr("options.theme_high_contrast")
+        ))
+        .changed()
+    {
         ui.data_mut(|d| d.insert_temp(contrast_id, high_contrast));
     }
     let key = export_preview_key(app, st);
