@@ -304,7 +304,47 @@ fn ruler_menu_rows(app: &mut App, ui: &mut Ui) -> bool {
             _ => {}
         }
     }
+    if crate::ui::context_menu_filter::is_visible("rulers.ruler_setup") {
+        sep(ui);
+        ui.horizontal_wrapped(|ui| {
+            use crate::app::Units;
+            for unit in [
+                Units::Millimeters,
+                Units::Centimeters,
+                Units::Inches,
+                Units::Pixels,
+            ] {
+                if ui
+                    .selectable_label(app.units == unit, unit.id())
+                    .rich_tip(unit.label())
+                    .clicked()
+                {
+                    set_display_units(app, unit);
+                    clicked = true;
+                }
+            }
+        });
+    }
     clicked
+}
+
+pub(super) fn set_display_units(app: &mut App, unit: crate::app::Units) {
+    app.units = unit;
+    app.settings.units = unit.id().into();
+}
+
+#[test]
+fn ruler_units_round_trip_and_preserve_the_drawing() {
+    use crate::app::Units;
+    let mut app = App::headless();
+    let revision = app.engine.revision();
+    for unit in Units::ALL {
+        set_display_units(&mut app, unit);
+        assert_eq!(Units::from_id(&app.settings.units), unit);
+        assert!((app.units.to_mm(unit.from_mm(25.4)) - 25.4).abs() < 1e-9);
+        assert!((app.units.world_to_mm(value_of(&app, 30.4, 5.0)) - 25.4).abs() < 1e-9);
+    }
+    assert_eq!(app.engine.revision(), revision);
 }
 
 /// Follow the pointer while a guideline or the ruler origin is dragged out
