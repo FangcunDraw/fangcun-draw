@@ -2275,13 +2275,14 @@ fn named_combo_and_glyph_expose_action_and_selection() {
     let ctx = crate::theme::ui_context();
     ctx.enable_accesskit();
     let name = crate::i18n::tr("ai.model");
-    let output = ctx.run_ui(Default::default(), |ui| {
+    let mut output = ctx.run_ui(Default::default(), |ui| {
         ComboBox::from_id_salt("test_model")
             .named("ai.model")
             .selected_text("Sample")
             .show_ui(ui, |_| {});
         crate::ui::tips::named_small(ui, "?", name.clone());
     });
+    output.textures_delta.clear();
     let tree = output.platform_output.accesskit_update.unwrap();
     assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(name.as_str())
         && n.value() == Some("Sample")));
