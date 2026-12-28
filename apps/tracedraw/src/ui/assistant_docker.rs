@@ -67,6 +67,8 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         |app, ui| preset_section(app, ui),
     );
     ui.add_space(10.0);
+    command_editor::show(app, ui);
+    ui.add_space(10.0);
     section(
         app,
         ui,
@@ -866,6 +868,8 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
         timeline::show(app, ui);
     });
 }
+
+mod command_editor;
 
 /// Quick instruction presets (E11, #181): the built-in common
 /// instructions, the user's saved presets filtered by category, saving
