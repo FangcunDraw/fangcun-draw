@@ -2068,7 +2068,9 @@ pub fn page_bar(app: &mut App, ui: &mut Ui) {
         })
         .response
         .rich_tip(crate::ui::tips::keyed("toolbar.units"));
-    app.units = u;
+    if app.units != u {
+        crate::ui::rulers::set_display_units(app, u);
+    }
     crate::ui::dimension_bar::drawing_scale_combo(app, ui, "page_drawing_scale");
     sep(ui);
     nudge_part(app, ui);
