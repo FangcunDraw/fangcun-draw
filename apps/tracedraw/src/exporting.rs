@@ -65,6 +65,14 @@ impl Exporting {
     }
 }
 
+/// Estimate from completed files only. A single file has no usable sample.
+fn seconds_left(waited: std::time::Duration, done: usize, steps: usize) -> Option<u64> {
+    if done == 0 || done >= steps {
+        return None;
+    }
+    Some((waited.as_secs_f64() * (steps - done) as f64 / done as f64).ceil() as u64)
+}
+
 /// The window of an export on its way, once it has taken
 /// [`WINDOW_AFTER`]: the file's name and a bar, which fills file by file
 /// when the export writes several (a file for each page) and moves on its
@@ -86,13 +94,14 @@ pub fn window(app: &mut crate::app::App, ctx: &egui::Context) {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
     let done = job.done.load(Ordering::Relaxed).min(job.steps);
+    let width = (ctx.content_rect().width() - 32.0).clamp(64.0, 360.0);
     egui::Window::new(trf("exporting.title", &[("name", &name)]))
         .id(egui::Id::new("exporting_window"))
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
-            ui.set_width(360.0);
+            ui.set_width(width);
             if job.steps > 1 {
                 ui.label(trf(
                     "exporting.pages",
@@ -104,6 +113,14 @@ pub fn window(app: &mut crate::app::App, ctx: &egui::Context) {
                 ui.add(
                     egui::ProgressBar::new(done as f32 / job.steps as f32).show_percentage(),
                 );
+                if let Some(seconds) = seconds_left(waited, done, job.steps) {
+                    let (key, amount) = if seconds < 60 {
+                        ("updates.left_seconds", seconds)
+                    } else {
+                        ("updates.left_minutes", seconds.div_ceil(60))
+                    };
+                    ui.label(trf(key, &[("n", &amount.to_string())]));
+                }
             } else {
                 ui.label(tr("exporting.writing"));
                 ui.add(egui::ProgressBar::new(1.0).animate(true));
@@ -136,4 +153,22 @@ pub fn opening_notice(app: &mut crate::app::App, ctx: &egui::Context) {
             ui.add(egui::ProgressBar::new(1.0).animate(true));
         });
     ctx.request_repaint();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::seconds_left;
+    use std::time::Duration;
+
+    #[test]
+    fn export_estimate_requires_a_completed_file_and_remaining_work() {
+        let elapsed = Duration::from_millis(2500);
+        assert_eq!(seconds_left(elapsed, 0, 4), None);
+        assert_eq!(seconds_left(elapsed, 1, 4), Some(8));
+        assert_eq!(seconds_left(elapsed, 2, 4), Some(3));
+        assert_eq!(seconds_left(elapsed, 4, 4), None);
+        assert_eq!(seconds_left(elapsed, 5, 4), None);
+        assert_eq!(seconds_left(elapsed, 0, 1), None);
+        assert_eq!(seconds_left(elapsed, 0, 0), None);
+    }
 }
