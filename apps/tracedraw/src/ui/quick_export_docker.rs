@@ -245,7 +245,7 @@ fn folder_field(ui: &mut Ui, app: &mut App, label: Id, width: f32) {
             if files::is_dir(&folder) {
                 app.remember_quick_export_folder(&folder);
             } else {
-                app.status = tr("dialog.no_such_folder");
+                app.notify_missing_export_folder();
             }
         }
     }
@@ -305,7 +305,7 @@ fn folder_field(ui: &mut Ui, app: &mut App, label: Id, width: f32) {
         if files::is_dir(&folder) {
             app.remember_quick_export_folder(&folder);
         } else {
-            app.status = tr("dialog.no_such_folder");
+            app.notify_missing_export_folder();
         }
     }
 }

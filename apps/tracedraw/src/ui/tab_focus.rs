@@ -240,6 +240,7 @@ pub fn end(ctx: &Context) {
                             .iter()
                             .rev()
                             .filter(|l| l.order == o && l.id != selection_bar)
+                            .filter(|l| !super::notifications::is_area(l.id))
                             .map(|l| (*l, focusable(*l)))
                             .find(|(_, ids)| !ids.is_empty())
                     });

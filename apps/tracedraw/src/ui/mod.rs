@@ -113,6 +113,7 @@ pub mod menu_glyphs;
 pub mod menu_pics;
 pub mod menus;
 pub mod missing_fonts;
+pub(crate) mod notifications;
 pub mod fx_panel;
 pub mod objects_docker;
 pub mod options;
@@ -478,8 +479,11 @@ pub fn root(app: &mut App, ui: &mut Ui) {
             egui::InteractOptions { move_to_top: true },
         );
     }
-    // The drawings in windows of their own (#2904).
     let ctx = ui.ctx().clone();
+    if tour.is_none() {
+        notifications::show(app, &ctx);
+    }
+    // The drawings in windows of their own (#2904).
     detached::show(app, &ctx);
     // Sample from Screen: a cover over everything takes the next click.
     app.screen_pick_cover(&ctx);
@@ -638,6 +642,7 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     if !app.fullscreen_preview {
         ai_result_drag::cancel_on_escape(&ctx);
         keynav::frame(&ctx, app.shortcut_editor.capture.is_some());
+        notifications::focus_shortcut(app, &ctx);
         app.keyboard(&ctx);
     }
     // A menu command run by a shortcut of the user's.
@@ -737,7 +742,7 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     app.update_tick(crate::recovery::now_secs(), Some(ctx.clone()));
     // Options > Save > Auto-backup.
     if app.auto_backup_tick(web_time::Instant::now()) {
-        app.status = tr("status.auto_backup_saved");
+        app.notify_backup_saved();
     }
     // The open drawings keep their files (Windows, #2130).
     app.sync_file_holds();

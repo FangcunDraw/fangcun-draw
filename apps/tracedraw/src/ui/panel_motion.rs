@@ -24,6 +24,10 @@ pub(super) fn begin(ui: &Ui, reduce: bool) {
     ui.data_mut(|d| d.insert_temp(Id::new("panel_motion_mode"), mode));
 }
 
+pub(super) fn enabled(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<MotionMode>(Id::new("panel_motion_mode"))) == Some(MotionMode::Full)
+}
+
 fn now(ui: &Ui) -> u64 {
     ui.input(|i| (i.time * 1000.).round() as u64)
 }
