@@ -353,10 +353,7 @@ fn spell_tab(app: &mut App, ui: &mut Ui, st: &mut WritingToolsState) {
     });
     let t = &mut st.spell;
     if t.started && t.dictionary_words == 0 {
-        ui.colored_label(
-            egui::Color32::from_rgb(180, 80, 0),
-            tr("dialog.no_dictionary"),
-        );
+        ui.colored_label(Tokens::warning(), tr("dialog.no_dictionary"));
     }
     let refresh = |app: &App, t: &mut SpellTab, scope: CheckScope| {
         let ids = scope_ids(app, scope);

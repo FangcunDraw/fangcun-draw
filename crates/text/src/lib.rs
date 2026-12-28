@@ -9879,9 +9879,15 @@ mod tests {
     /// yet share one layout (#6082: each made its own).
     #[test]
     fn concurrent_first_requests_share_one_layout() {
-        let f = fonts();
+        // Keep the four callers on one cache. Unrelated tests can evict
+        // this layout from the process-wide cache before the final read.
+        let f = system_with(&[SELAWIK]);
         let para = ParagraphStyle::default();
-        let spans = [span("four at once 6082 four at once 6082 four at once")];
+        let spans = [TextSpan::new(
+            "four at once 6082 four at once 6082 four at once",
+            "Selawik",
+            12.0,
+        )];
         let frame = Some(tracedraw_core::geometry::Size::new(25.0, 60.0));
         let req = TextRequest {
             spans: &spans,
@@ -9909,6 +9915,7 @@ mod tests {
                 .collect();
             handles.into_iter().map(|h| h.join().expect("thread")).collect()
         });
+        assert!(got[0].fitted_chars > 0);
         assert!(got.iter().all(|l| Arc::ptr_eq(l, &got[0])));
         assert!(Arc::ptr_eq(&got[0], &f.layout_shared(&req)));
     }

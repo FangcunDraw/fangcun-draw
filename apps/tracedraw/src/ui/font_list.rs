@@ -129,6 +129,9 @@ pub struct FontPreviews {
     generation: u64,
     pictures: HashMap<PictureKey, Option<Picture>>,
     infos: HashMap<String, Option<FamilyInfo>>,
+    /// Synthetic families belonging to this test window survive catalogue changes.
+    #[cfg(test)]
+    fixture_infos: HashMap<String, Option<FamilyInfo>>,
     /// The folders of the installed font files, read once (#867).
     folders: Option<Vec<std::path::PathBuf>>,
     /// Families to download that were asked for, each once.
@@ -152,6 +155,10 @@ impl FontPreviews {
             self.generation = g;
             self.pictures.clear();
             self.infos.clear();
+            #[cfg(test)]
+            if !self.fixture_infos.is_empty() {
+                self.infos.clone_from(&self.fixture_infos);
+            }
             self.folders = None;
         }
     }
@@ -1990,12 +1997,9 @@ fn preview(
             );
         }
         None => {
-            painter.text(
-                area.center(),
-                egui::Align2::CENTER_CENTER,
-                tr("font_list.no_preview"),
-                egui::FontId::proportional(12.0),
-                Color32::from_gray(0x80),
+            crate::ui::panel_components::preview_message(
+                &painter, area, egui::Align2::CENTER_CENTER,
+                tr("font_list.no_preview"), 12., Tokens::info(),
             );
         }
     }

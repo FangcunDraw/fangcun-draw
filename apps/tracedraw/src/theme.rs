@@ -163,6 +163,12 @@ fn contrast_palette_of(c: crate::system_prefs::ContrastColors) -> Palette {
         icon_off: gray,
         text: btn_text,
         text_dim: gray,
+        // Keep the desktop's text and warning colours. Status text and
+        // symbols must still distinguish outcomes without the hue.
+        success: btn_text,
+        warning: hot,
+        error: btn_text,
+        info: btn_text,
         page_shadow: gray,
         page_border: text,
         ruler_bg: face,
@@ -314,6 +320,10 @@ struct Palette {
     icon_off: Color32,
     text: Color32,
     text_dim: Color32,
+    success: Color32,
+    warning: Color32,
+    error: Color32,
+    info: Color32,
     page_shadow: Color32,
     page_border: Color32,
     ruler_bg: Color32,
@@ -353,6 +363,10 @@ const LIGHT: Palette = Palette {
     icon_off: rgb(0xB9BDD2),
     text: rgb(0x1B1E3C),
     text_dim: rgb(0x666B8C),
+    success: rgb(0x116335),
+    warning: rgb(0x774900),
+    error: rgb(0xB12227),
+    info: rgb(0x125599),
     page_shadow: rgb(0xB4B9D4),
     page_border: rgb(0x9EA4C4),
     ruler_bg: rgb(0xF6F7FB),
@@ -391,6 +405,10 @@ const MEDIUM_LIGHT: Palette = Palette {
     icon_off: rgb(0x9DA2BC),
     text: rgb(0x181B36),
     text_dim: rgb(0x555A7A),
+    success: rgb(0x085729),
+    warning: rgb(0x693F00),
+    error: rgb(0x9D1B26),
+    info: rgb(0x114F90),
     page_shadow: rgb(0x9AA0BE),
     page_border: rgb(0x868CAC),
     ruler_bg: rgb(0xE3E5F0),
@@ -429,6 +447,10 @@ const MEDIUM_DARK: Palette = Palette {
     icon_off: rgb(0x7C80A0),
     text: rgb(0xECEDF8),
     text_dim: rgb(0xB4B7D0),
+    success: rgb(0xA7FFCE),
+    warning: rgb(0xFFEC96),
+    error: rgb(0xFFDEDE),
+    info: rgb(0xCCEDFF),
     page_shadow: rgb(0x2A2C40),
     page_border: rgb(0x26283B),
     ruler_bg: rgb(0x4A4D6A),
@@ -467,6 +489,10 @@ const DARK: Palette = Palette {
     icon_off: rgb(0x565A7A),
     text: rgb(0xE6E7F5),
     text_dim: rgb(0x9C9FBE),
+    success: rgb(0x78E6A3),
+    warning: rgb(0xFFD173),
+    error: rgb(0xFF999D),
+    info: rgb(0x94CFFF),
     page_shadow: rgb(0x101120),
     page_border: rgb(0x0C0D18),
     ruler_bg: rgb(0x23253A),
@@ -524,6 +550,14 @@ tokens!(
     icon_off,
     text,
     text_dim,
+    /// A successful operation or a ready service.
+    success,
+    /// A condition worth checking that need not block the operation.
+    warning,
+    /// A failed action or invalid input.
+    error,
+    /// Progress and informational messages.
+    info,
     /// The page's drop shadow, offset right and down behind the page.
     page_shadow,
     page_border,
@@ -789,6 +823,8 @@ pub fn visuals() -> Visuals {
     v.window_fill = Tokens::panel();
     v.extreme_bg_color = Tokens::field();
     v.faint_bg_color = Tokens::panel_dark();
+    v.warn_fg_color = Tokens::warning();
+    v.error_fg_color = Tokens::error();
     v.code_bg_color = Tokens::panel_dark();
     v.override_text_color = None;
     v.widgets.noninteractive.bg_fill = Tokens::panel();
@@ -840,7 +876,6 @@ pub fn visuals() -> Visuals {
         v.widgets.active.bg_stroke = egui::Stroke::new(2.0, col(c.hot_light));
         v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, col(c.window_text));
         v.hyperlink_color = col(c.hot_light);
-        v.warn_fg_color = col(c.hot_light);
     }
     // Fangcun look: softly rounded controls, windows and menus.
     v.widgets.noninteractive.corner_radius = 5.0.into();
@@ -1501,6 +1536,52 @@ mod theme_tests {
         };
         let (x, y) = (lum(a), lum(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn semantic_status_text_meets_contrast_in_every_theme() {
+        let before = theme();
+        for t in Theme::ALL {
+            set_theme(t);
+            let v = visuals();
+            assert_eq!(v.warn_fg_color, Tokens::warning());
+            assert_eq!(v.error_fg_color, Tokens::error());
+            let inks = [Tokens::success(), Tokens::warning(), Tokens::error(), Tokens::info()];
+            for (index, ink) in inks.iter().copied().enumerate() {
+                if t != Theme::HighContrast {
+                    assert!(!inks[..index].contains(&ink), "{t:?}: repeated {ink:?}");
+                }
+                for bg in [
+                    Tokens::panel(), Tokens::panel_dark(), Tokens::field(),
+                    Tokens::button(), Tokens::control_fill(), Tokens::tab_strip(),
+                ] {
+                    let ratio = contrast(ink, bg);
+                    assert!(ratio >= 4.5, "{t:?}: {ink:?} on {bg:?} = {ratio}");
+                }
+                // Banners and pills put a wash of their own ink under the text.
+                for bg in [Tokens::panel(), Tokens::control_fill(), Tokens::field()] {
+                    for alpha in [20, 24] {
+                        let tinted = bg.blend(ink.gamma_multiply_u8(alpha));
+                        let ratio = contrast(ink, tinted);
+                        assert!(ratio >= 4.5, "{t:?}: {ink:?} on {tinted:?} = {ratio}");
+                    }
+                }
+            }
+        }
+        set_theme(before);
+    }
+
+    #[test]
+    fn semantic_status_respects_both_system_contrast_palettes() {
+        use crate::system_prefs::ContrastColors;
+        for c in [ContrastColors::BLACK, ContrastColors::WHITE] {
+            let p = contrast_palette_of(c);
+            assert_eq!([p.success, p.error, p.info], [p.text; 3]);
+            assert_eq!(p.warning.to_array()[..3], c.hot_light);
+            for ink in [p.text, p.warning] {
+                assert!(contrast(ink, p.panel) >= 4.5 && contrast(ink, p.field) >= 4.5);
+            }
+        }
     }
 
     /// Text drawn in a field (a list, the Glyphs panel's recent glyphs)

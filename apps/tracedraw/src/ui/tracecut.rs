@@ -43,8 +43,6 @@ const SCORED: Color32 = Color32::from_rgb(
 const GUIDE: Color32 = Color32::from_rgb(0x33, 0x33, 0xFF);
 const GROMMET_METAL: Color32 = Color32::from_rgb(0xB8, 0xBC, 0xC2);
 const GROMMET_SHINE: Color32 = Color32::from_rgb(0xE6, 0xE9, 0xED);
-/// The status line under the preview.
-const STRIP: Color32 = Color32::from_rgb(0xFF, 0xF4, 0xB0);
 
 /// Which bottom button was pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +107,17 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TraceCutState, close: &mut 
                 pressed = Some(Button::Ok);
             }
         });
+    if let Some(text) = ctx.data_mut(|d| d.remove_temp::<String>(super::fc_ticket::preview_key())) {
+        match super::fc_ticket::sheet(&text) {
+            Ok(doc) => {
+                *close = true;
+                app.open_document(doc, None);
+                app.zoom_to_page();
+            }
+            Err(e) => app.status = e,
+        }
+        return;
+    }
     match pressed {
         Some(Button::Apply) => {
             st.worked = Some(app.tracecut_work_out(st.tool, &st.settings));
@@ -237,6 +246,7 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
         }
     }
     let before = st.settings.clone();
+    let mut backup = None;
     // A long list of settings scrolls; the preview keeps its room.
     let action = egui::ScrollArea::vertical()
         .id_salt(("tracecut_settings", st.tool.id()))
@@ -244,7 +254,72 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             let a = crate::ui::tracecut_cut::settings(ui, app.units, st);
+            if st.tool == ToolId::Cost {
+                let old = app.settings.fc_materials.clone();
+                let io = super::fc_materials::show(ui, &mut st.settings.cost, &mut app.settings.fc_materials);
+                if !old.same_prices(&app.settings.fc_materials) && !app.settings.try_save() {
+                    app.settings.fc_materials = old;
+                    app.status = tr("fc_print.storage");
+                }
+                match io {
+                    super::fc_materials::Io::Export => super::fc_materials::export_csv(app),
+                    super::fc_materials::Io::Import => super::fc_materials::import_csv(app),
+                    super::fc_materials::Io::None => {}
+                }
+            }
             crate::ui::tracecut_nest::settings(ui, app.units, st);
+            if st.tool == ToolId::Cost {
+                let current = st.worked.as_ref()
+                    .filter(|w| app.tracecut_current(w, st.tool, &st.settings))
+                    .and_then(|w| match &w.outcome {
+                        crate::tracecut::Outcome::Report(r) => r.customer_text.as_deref(),
+                        _ => None,
+                    });
+                // The estimate's figures, to become the order's receivable.
+                let deal = st.worked.as_ref()
+                    .filter(|w| app.tracecut_current(w, st.tool, &st.settings))
+                    .and_then(|w| match &w.outcome {
+                        crate::tracecut::Outcome::Report(r) => r.deal.clone(),
+                        _ => None,
+                    });
+                let count = app.settings.fc_history.len();
+                let printable = super::fc_history::show(ui, &mut app.settings.fc_history, current);
+                if count != app.settings.fc_history.len() && !app.settings.try_save() {
+                    app.status = tr("fc_print.storage");
+                }
+                if let Some(text) = printable {
+                    super::fc_print::save(app, &text, false);
+                }
+                super::fc_jobs::show(app, ui);
+                ui.push_id(("fc_ticket", app.engine.instance(), app.page), |ui| {
+                    ui.collapsing(tr("fc_ticket.title"), |ui| {
+                        {
+                            let b = app.tracecut_selection_box().unwrap_or_else(|| app.page_rect());
+                            let size = format!("{:.2} × {:.2} mm", b.width(), b.height());
+                            let print = super::fc_ticket::show(ui, st.settings.cost.copies, app.doc().pages.len() as u32, &size, app, deal.as_ref());
+                            if let Some(text) = print {
+                                super::fc_print::save(app, &text, true);
+                            }
+                        }
+                    });
+                });
+                ui.horizontal_wrapped(|ui| {
+                    use crate::ui::btn_icons::Ib;
+                    if ui.add(Ib::with_text("menu.file.save", tr("fc_bak.export"))).clicked() {
+                        backup = Some(0);
+                    }
+                    if ui.add(Ib::with_text("menu.file.open", tr("fc_bak.import"))).clicked() {
+                        backup = Some(1);
+                    }
+                    if ui.add(Ib::with_text("menu.file.export", tr("fc_bak.jobs"))).clicked() {
+                        backup = Some(2);
+                    }
+                });
+                let has_selection = !app.selection.is_empty();
+                super::fc_diecut::show(ui, app, has_selection);
+                super::fc_grommet::show(ui, app);
+                super::production::show(ui, app);
+            }
             let take =
                 crate::ui::tracecut_make::settings(ui, app.units, st, !app.selection.is_empty());
             settings(ui, app.units, st);
@@ -255,6 +330,12 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
         })
         .inner;
     let (action, take_size) = action;
+    match backup {
+        Some(0) => super::fc_backup::export(app),
+        Some(1) => super::fc_backup::import(app),
+        Some(2) => super::fc_backup::jobs_csv(app),
+        _ => {}
+    }
     if take_size {
         // Folded Tray's face takes the selection's size.
         if let Some(b) = app.tracecut_selection_box() {
@@ -342,11 +423,11 @@ fn preview_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, width: f32) 
     } else {
         preview(ui, Vec2::new(width - 4.0, h), &input, view)
     };
-    let line = match (current, &st.worked) {
-        _ if !has_targets => tr("tracecut.select_first"),
-        (Some(w), _) => w.outcome.summary(),
-        (None, Some(_)) => tr("tracecut.out_of_date"),
-        (None, None) => tr("tracecut.press_apply"),
+    let (line, ink) = match (current, &st.worked) {
+        _ if !has_targets => (tr("tracecut.select_first"), Tokens::warning()),
+        (Some(w), _) => (w.outcome.summary(), Tokens::info()),
+        (None, Some(_)) => (tr("tracecut.out_of_date"), Tokens::warning()),
+        (None, None) => (tr("tracecut.press_apply"), Tokens::info()),
     };
     st.set_view(view);
     if let Some(at) = input.click.get() {
@@ -355,7 +436,7 @@ fn preview_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, width: f32) 
         st.settings.weed_clicks.push((at, up));
         st.worked = Some(app.tracecut_work_out(st.tool, &st.settings));
     }
-    status_strip(ui, width - 4.0, &line);
+    status_strip(ui, width - 4.0, &line, ink);
     ui.add_space(8.0);
     buttons(ui, has_targets, app.settings.tracecut.send_button)
 }
@@ -1109,20 +1190,44 @@ fn report_box(ui: &mut Ui, size: Vec2, r: &crate::tracecut_nest::Report) {
                         .wrap(),
                     );
                 }
+                if let Some(text) = &r.customer_text {
+                    ui.add_space(6.0);
+                    let copy = crate::ui::btn_icons::Ib::with_text(
+                        "menu.edit.copy",
+                        tr("tracecut.quote_copy"),
+                    );
+                    let response = ui.add(copy);
+                    let ui_quote_time = ui.input(|i| i.time);
+                    let feedback = response.id.with(text);
+                    if response.clicked() {
+                        ui.ctx().copy_text(text.clone());
+                        ui.data_mut(|d| d.insert_temp(feedback, ui_quote_time));
+                    }
+                    let sent = ui.data(|d| d.get_temp::<f64>(feedback));
+                    if sent.is_some_and(|t| ui_quote_time - t < 2.0) {
+                        ui.small(tr("tracecut.quote_sent"));
+                        ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
+                    }
+                }
+                if let Some(details) = &r.internal {
+                    ui.collapsing(tr("fc_price.internal"), |ui| {
+                        ui.label(details.as_str());
+                    });
+                }
             });
     });
 }
 
 /// The status line under the preview.
-fn status_strip(ui: &mut Ui, width: f32, text: &str) {
+fn status_strip(ui: &mut Ui, width: f32, text: &str, ink: Color32) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
-    ui.painter().rect_filled(r, 0.0, STRIP);
+    ui.painter().rect_filled(r, 0.0, Tokens::field());
     ui.painter().text(
         Pos2::new(r.left() + 6.0, r.center().y),
         Align2::LEFT_CENTER,
         text,
         FontId::proportional(12.0),
-        Color32::from_gray(30),
+        ink,
     );
 }
 

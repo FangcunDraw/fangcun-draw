@@ -7235,6 +7235,44 @@ pub(crate) mod tests {
         assert!(app.objects_open_groups.is_empty());
     }
 
+    /// E156: a group made with Object > Group starts shown open, and the
+    /// groups a drawing shows open are kept with it: saved into the
+    /// drawing and restored when the drawing is opened again. Groups
+    /// undone away are not kept.
+    #[test]
+    fn open_groups_start_open_and_are_restored_on_reopen() {
+        let mut app = App::headless();
+        let a = app.new_shape(rect_kind()).expect("shape");
+        let b = app.new_shape(rect_kind()).expect("shape");
+        app.select(vec![a, b]);
+        app.group_selection();
+        let group = app.selection[0];
+        assert!(
+            app.objects_open_groups.contains(&group),
+            "a new group starts open"
+        );
+
+        // Folded again, and a group that is gone from the drawing: only
+        // the groups that exist are kept.
+        app.objects_open_groups.remove(&group);
+        app.objects_open_groups.insert(ShapeId(999_999));
+        app.keep_objects_open_groups();
+        assert!(app.doc().objects_open_groups.is_empty());
+
+        app.objects_open_groups.insert(group);
+        app.engine.mark_saved();
+        app.keep_objects_open_groups();
+        assert!(app.doc().objects_open_groups.contains(&group));
+        assert!(!app.engine.is_dirty(), "keeping them marks no change");
+
+        // Reopening the drawing (the document a saved file holds) shows
+        // the group as it was.
+        let doc = app.doc().clone();
+        let mut back = App::headless();
+        back.open_document(doc, None);
+        assert!(back.objects_open_groups.contains(&group));
+    }
+
     /// A long flat layer lays out the rows out of sight in runs (#4521):
     /// at every scroll offset the rows in sight have the same places and
     /// ids as when each row is laid out, and the list is as tall.

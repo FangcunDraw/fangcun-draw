@@ -18,9 +18,6 @@ use egui::{Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use kurbo::PathEl;
 use std::sync::Arc;
 
-/// Errors and impossible figures.
-const ERR: Color32 = Color32::from_rgb(0xD0, 0x30, 0x30);
-
 fn c32(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
@@ -231,7 +228,7 @@ fn formula_row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
 fn error_line(ui: &mut Ui, src: &str) {
     if let Err(e) = Expr::parse(src) {
         indented(ui, |ui| {
-            ui.label(RichText::new(error_text(&e)).color(ERR).small());
+            ui.label(RichText::new(error_text(&e)).color(Tokens::error()).small());
         });
     }
 }
@@ -769,7 +766,7 @@ fn figure_controls(ui: &mut Ui, s: &mut MathSettings) {
     section(ui, Some(&tr("math.facts")));
     if facts.is_empty() {
         indented(ui, |ui| {
-            ui.label(RichText::new(tr("math.impossible")).color(ERR));
+            ui.label(RichText::new(tr("math.impossible")).color(Tokens::error()));
         });
     }
     for (key, v, kind) in facts {
@@ -830,7 +827,7 @@ pub fn math_shapes(app: &mut App, ui: &mut Ui) {
                 "math.curve_error",
                 &[("n", &(i + 1).to_string()), ("error", &error_text(e))],
             ))
-            .color(ERR)
+            .color(Tokens::error())
             .small(),
         );
     }

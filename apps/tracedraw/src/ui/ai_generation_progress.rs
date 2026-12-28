@@ -11,7 +11,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     if !app.ai_image.busy() {
         return;
     }
-    notice_frame(crate::theme::link_color()).show(ui, |ui| {
+    notice_frame(Tokens::info()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if let Some(run) = &app.ai_image.progress {
             let round = app.ai_image.current_round();
@@ -80,18 +80,23 @@ fn pictures(ui: &mut Ui, run: &Progress) {
         (rect, width)
     };
     let (bar, width) = row(ui, SEGMENT_HEIGHT, run.total());
+    let high_contrast = crate::theme::theme() == crate::theme::Theme::HighContrast;
     for i in 0..run.total() {
         let origin = bar.min + vec2(i as f32 * (width + gap), 0.0);
-        let fill = if i < run.completed() {
-            crate::theme::link_color()
+        let segment = Rect::from_min_size(origin, vec2(width, SEGMENT_HEIGHT));
+        if i < run.completed() {
+            ui.painter().rect_filled(segment, 3.0, Tokens::info());
+        } else if high_contrast {
+            // The desktop can use the same colour for text and borders.
+            ui.painter().rect_stroke(
+                segment,
+                3.0,
+                Stroke::new(1.0, Tokens::border()),
+                StrokeKind::Inside,
+            );
         } else {
-            Tokens::border()
-        };
-        ui.painter().rect_filled(
-            Rect::from_min_size(origin, vec2(width, SEGMENT_HEIGHT)),
-            3.0,
-            fill,
-        );
+            ui.painter().rect_filled(segment, 3.0, Tokens::border());
+        }
     }
     if run.remaining() == 0 {
         return;
@@ -153,21 +158,47 @@ mod tests {
     fn check_row(out: &egui::FullOutput, done: usize, total: usize) {
         let mut slots = 0;
         let mut segments = 0;
-        let mut complete = 0;
+        let high_contrast = crate::theme::theme() == crate::theme::Theme::HighContrast;
         for shape in &out.shapes {
             if let egui::Shape::Rect(r) = &shape.shape {
                 if r.rect.height() == SLOT_HEIGHT && r.fill == Tokens::control_fill() {
                     slots += 1;
                 }
-                if r.rect.height() == SEGMENT_HEIGHT
-                    && (r.fill == Tokens::border() || r.fill == crate::theme::link_color())
-                {
+                if r.rect.height() == SEGMENT_HEIGHT {
+                    if segments < done {
+                        assert_eq!(r.fill, Tokens::info());
+                    } else if high_contrast {
+                        assert_eq!(r.fill, egui::Color32::TRANSPARENT);
+                        assert_eq!(r.stroke, Stroke::new(1.0, Tokens::border()));
+                    } else {
+                        assert_eq!(r.fill, Tokens::border());
+                    }
                     segments += 1;
-                    complete += usize::from(r.fill == crate::theme::link_color());
                 }
             }
         }
-        assert_eq!((slots, segments, complete), (total - done, total, done));
+        assert_eq!((slots, segments), (total - done, total));
+    }
+
+    #[test]
+    fn unfinished_segments_are_hollow_only_in_high_contrast() {
+        use crate::ai_progress::ProgressConfig;
+        use crate::theme::{self, Theme};
+        let before = theme::theme();
+        let ctx = theme::ui_context();
+        let mut run = Progress::new(ProgressConfig::new(1, 4).expect("four pictures"));
+        assert!(run.start());
+        assert!(run.record_success());
+        for palette in Theme::ALL {
+            theme::set_theme(palette);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(180.);
+                pictures(ui, &run);
+            });
+            out.textures_delta.clear();
+            check_row(&out, 1, 4);
+        }
+        theme::set_theme(before);
     }
 
     #[test]
