@@ -1,5 +1,6 @@
 //! Dockers: Properties, Objects (layer manager) and Hints.
 
+use crate::ui::panel_scroll::PanelScroll;
 use crate::ui::btn_icons::IconUi;
 use crate::app::{App, DockerDrag, DockerPlace, DockerTab};
 use crate::i18n::{tr, trf};
@@ -1719,7 +1720,7 @@ fn clipped_pages_do_no_work_until_revealed() {
 }
 
 /// The page of the docker `tab`: its own layout under the title bar.
-fn docker_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
+fn draw_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
     // Keep the history position and controls above the scrolling list.
     if tab == DockerTab::Undo {
         undo_docker(app, ui);
@@ -1751,6 +1752,94 @@ fn docker_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
     });
 }
 
+/// View state belongs to a single tab across docked and floating hosts.
+#[derive(Clone, Copy, Default)]
+struct PageHealth {
+    failed: bool,
+    generation: u64,
+}
+
+impl PageHealth {
+    fn draw(&mut self, draw: impl FnOnce()) {
+        if !self.failed && std::panic::catch_unwind(std::panic::AssertUnwindSafe(draw)).is_err() {
+            self.failed = true;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.failed = false;
+        self.generation = self.generation.wrapping_add(1);
+    }
+}
+
+#[test]
+fn broken_page_is_quarantined_until_reset() {
+    let mut broken = PageHealth::default();
+    let mut neighbor = PageHealth::default();
+    let mut calls = 0;
+    broken.draw(|| panic!("injected drawing fault"));
+    broken.draw(|| calls += 100);
+    neighbor.draw(|| calls += 1);
+    assert_eq!(calls, 1);
+    assert!(broken.failed && !neighbor.failed);
+    broken.reset();
+    broken.draw(|| calls += 1);
+    assert_eq!(calls, 2);
+    assert_eq!(broken.generation, 1);
+    assert_eq!(neighbor.generation, 0);
+}
+
+#[test]
+fn quarantined_panel_fits_the_narrow_column() {
+    let ctx = crate::theme::ui_context();
+    let mut app = App::headless();
+    let tab = DockerTab::Properties;
+    let id = egui::Id::new(("docker_health", tab.key()));
+    ctx.data_mut(|data| data.insert_temp(id, PageHealth { failed: true, generation: 0 }));
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        ui.set_max_width(180.);
+        docker_page(&mut app, ui, tab);
+        assert!(ui.min_rect().width() <= 181.);
+        assert!(ui.min_rect().height() > 20.);
+    });
+    output.textures_delta.clear();
+}
+
+fn docker_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
+    let id = egui::Id::new(("docker_health", tab.key()));
+    let mut health = ui.data(|data| data.get_temp::<PageHealth>(id)).unwrap_or_default();
+    if !health.failed {
+        let generation = health.generation;
+        health.draw(|| {
+            if generation == 0 {
+                draw_page(app, ui, tab);
+            } else {
+                ui.push_id((tab.key(), generation), |ui| draw_page(app, ui, tab));
+            }
+        });
+        if health.failed {
+            crate::ui::docker_form::end_page(ui);
+            ui.data_mut(|data| data.insert_temp(id, health));
+            ui.ctx().request_repaint();
+        }
+        return;
+    }
+    // Keep the failure summary local and never display panic payloads.
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.add(egui::Label::new(egui::RichText::new(tr("docker.page_failed"))
+            .color(Tokens::error())).wrap());
+        let label = tr("docker.page_reset");
+        if ui.add(egui::Button::new(format!("↻ {label}")).wrap()).on_hover_text(label).clicked() {
+            health.reset();
+            app.settings.panel_widths.remove(tab.key());
+            ui.data_mut(|data| {
+                data.insert_temp(id, health);
+            });
+            ui.ctx().request_repaint();
+        }
+    });
+}
+
 /// A docker page's scroll area. The bar floats over the page, as
 /// everywhere else, but the page leaves it a strip of its own: the
 /// right-hand ends of the rows (the font list's arrow, the spin buttons)
@@ -1758,7 +1847,7 @@ fn docker_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
 fn docker_scroll(ui: &mut Ui, salt: impl egui::AsIdSalt, page: impl FnOnce(&mut Ui)) {
     let scroll = ui.spacing().scroll;
     ui.spacing_mut().scroll.floating_allocated_width = docker_bar_room(&scroll);
-    egui::ScrollArea::vertical().id_salt(salt).show(ui, |ui| {
+    egui::ScrollArea::vertical().id_salt(salt).show_panel(ui, |ui| {
         // Scroll areas inside the page keep the usual style.
         ui.spacing_mut().scroll = scroll;
         page(ui);
@@ -2288,6 +2377,43 @@ pub(crate) fn selection_length_mm(s: &tracedraw_core::Shape) -> Option<(f64, boo
     len.is_finite().then_some((len, closed))
 }
 
+#[derive(Default)]
+struct Measurements {
+    area: Option<f64>,
+    length: Option<(f64, bool)>,
+}
+
+fn measurements(app: &App) -> std::rc::Rc<Measurements> {
+    // Store geometry in mm. Unit changes only need to reformat the labels.
+    app.from_selection("properties.measurements", |shapes| match shapes {
+        [s] => Measurements {
+            area: selection_area_mm2(s),
+            length: selection_length_mm(s),
+        },
+        _ => Measurements::default(),
+    })
+}
+
+#[test]
+fn measurements_are_shared_until_selection_or_revision_changes() {
+    let mut app = App::headless();
+    let id = app.new_shape(ShapeKind::Rect {
+        rect: tracedraw_core::geometry::Rect::new(0., 0., 20., 10.),
+        radius: 0.,
+        corners: None,
+    }).expect("rectangle");
+    app.select(vec![id]);
+    let first = measurements(&app);
+    for _ in 0..100 {
+        assert!(std::rc::Rc::ptr_eq(&first, &measurements(&app)));
+    }
+    app.apply_fill(tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(1, 2, 3)));
+    assert!(!std::rc::Rc::ptr_eq(&first, &measurements(&app)));
+    assert_eq!(measurements(&app).area, Some(200.));
+    app.select(Vec::new());
+    assert!(measurements(&app).length.is_none());
+}
+
 fn properties(app: &mut App, ui: &mut Ui) {
     let cc = app.current_colors;
     ui.data_mut(|d| d.insert_temp(current_colors_id(), cc));
@@ -2369,11 +2495,8 @@ fn properties(app: &mut App, ui: &mut Ui) {
     }
     // One closed object: the area it covers, in the document's unit
     // squared (#2599).
-    if let Some(area) = shapes
-        .first()
-        .filter(|_| shapes.len() == 1)
-        .and_then(selection_area_mm2)
-    {
+    let measured = measurements(app);
+    if let Some(area) = measured.area {
         let k = app.units.world_from_mm(1.0);
         crate::ui::form_grid::row(ui, |r| {
             r.label(4, "docker.area");
@@ -2387,11 +2510,7 @@ fn properties(app: &mut App, ui: &mut Ui) {
             });
         });
     }
-    if let Some((length, closed)) = shapes
-        .first()
-        .filter(|_| shapes.len() == 1)
-        .and_then(selection_length_mm)
-    {
+    if let Some((length, closed)) = measured.length {
         let key = if closed {
             "docker.perimeter"
         } else {

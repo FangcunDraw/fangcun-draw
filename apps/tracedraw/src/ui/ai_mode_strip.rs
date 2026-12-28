@@ -1,4 +1,5 @@
 //! A fixed, keyboard-accessible mode selector for the image docker.
+use crate::ui::panel_scroll::PanelScroll;
 use super::{scrolls_together, tr, App, Mode, RichText, RichTip, Tokens, Ui};
 use crate::ai_panel_chrome::ModeSwitch;
 use crate::ui::{
@@ -180,7 +181,7 @@ pub(super) fn drawing_page(app: &mut App, ui: &mut Ui) {
         scroll.max_height(room - height)
     };
     let shortcut = scroll
-        .show(ui, |ui| {
+        .show_panel(ui, |ui| {
             ui.set_width(ui.available_width() - 10.);
             ui.label(RichText::new(tr("aigen.draw_title")).strong());
             ui.label(

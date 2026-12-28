@@ -319,9 +319,9 @@ fn tree_row(
 fn tree(app: &mut App, ui: &mut Ui, menu: &str, state: &mut EditorState) {
     let rows = collect_rows(menu, &app.settings.context_menus, state);
     if rows.is_empty() {
-        ui.label(
-            egui::RichText::new(tr("options.context_menu_no_results")).color(Tokens::text_dim()),
-        );
+        if super::empty_state::EmptyState::MenuSearch.show(ui, !state.search.is_empty()) {
+            state.search.clear();
+        }
         return;
     }
     let rects: Vec<_> = rows

@@ -4,6 +4,7 @@
 //! Extrude, Bevel, Brush Strokes, Color Mask, Object Data, Links,
 //! Symbols, Pages, Guidelines, Fonts.
 
+use crate::ui::panel_scroll::PanelScroll;
 use crate::ui::btn_icons::IconUi;
 use crate::app::{App, DockerTab};
 use crate::i18n::{tr, trf};
@@ -1315,7 +1316,7 @@ fn scripts(app: &mut App, ui: &mut Ui) {
     egui::ScrollArea::vertical()
         .id_salt("script_src")
         .max_height(220.0)
-        .show(ui, |ui| script_editor(app, ui));
+        .show_panel(ui, |ui| script_editor(app, ui));
     ui.separator();
     ui.strong(tr("docker.output"));
     // One read-only text box, so a drag or Ctrl+A selects every line and
@@ -1326,7 +1327,7 @@ fn scripts(app: &mut App, ui: &mut Ui) {
         .id_salt("script_out")
         .max_height(out_height)
         .stick_to_bottom(true)
-        .show(ui, |ui| {
+        .show_panel(ui, |ui| {
             let text = script_output_text(&app.scripts_output);
             ui.add(
                 egui::TextEdit::multiline(&mut text.as_str())
@@ -2563,7 +2564,7 @@ fn bitmap_mask(app: &mut App, ui: &mut Ui) {
             egui::ScrollArea::vertical()
                 .id_salt("mask_slots")
                 .max_height(200.0)
-                .show(ui, |ui| {
+                .show_panel(ui, |ui| {
                     for i in 0..MASK_SLOTS {
                         let picked = app.mask.picked == i;
                         let row = ui.horizontal(|ui| {
@@ -4202,7 +4203,7 @@ fn fonts(app: &mut App, ui: &mut Ui) {
         .cloned()
         .collect();
     ui.label(trf("dialog.fonts_n", &[("n", &families.len().to_string())]));
-    egui::ScrollArea::vertical().show(ui, |ui| {
+    egui::ScrollArea::vertical().show_panel(ui, |ui| {
         for f in families {
             if ui
                 .selectable_label(app.text_font == f, &f)

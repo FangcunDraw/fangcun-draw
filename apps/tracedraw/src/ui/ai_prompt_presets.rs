@@ -1,5 +1,6 @@
 //! Local image prompts. The only effect of choosing one is editing the
 //! prompt field. No action in this panel runs a command or a generation.
+use crate::ui::panel_scroll::PanelScroll;
 use crate::ai_image::{apply_prompt_preset, MAX_PROMPT};
 use crate::app::App;
 use crate::assistant::presets::{PresetError, PresetNotice, MAX_IMPORT_BYTES};
@@ -179,7 +180,7 @@ fn list(app: &mut App, ui: &mut Ui, state: &mut Editor) {
     egui::ScrollArea::vertical()
         .id_salt("aigen_saved_prompts")
         .max_height(146.)
-        .show(ui, |ui| {
+        .show_panel(ui, |ui| {
             for item in saved.presets() {
                 ui.push_id(&item.name, |ui| {
                     ui.horizontal(|ui| {
@@ -234,7 +235,7 @@ fn preview(ui: &mut Ui, incoming: &Incoming, overwrite: &mut bool) {
     egui::ScrollArea::vertical()
         .id_salt("aigen_incoming_prompts")
         .max_height(126.)
-        .show(ui, |ui| {
+        .show_panel(ui, |ui| {
             for name in &view.names {
                 let item = if view.conflicts.contains(name) {
                     RichText::new(name)

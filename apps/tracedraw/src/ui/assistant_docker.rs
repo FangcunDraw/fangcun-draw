@@ -966,13 +966,8 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         .filter(|preset| presets::matches_filter(preset, filter.as_deref()))
         .cloned()
         .collect();
-    if shown.is_empty() {
-        ui.label(
-            egui::RichText::new(tr("preset.empty"))
-                .color(Tokens::text_dim())
-                .size(11.0),
-        );
-    }
+    let mut import_clicked = shown.is_empty()
+        && super::empty_state::EmptyState::Presets.show(ui, true);
     for preset in &shown {
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -1007,10 +1002,9 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
 
     let import_key = "preset.import";
     let export_key = "preset.export";
-    let mut import_clicked = false;
     let mut export_clicked = false;
     ui.horizontal_wrapped(|ui| {
-        if ui
+        if !shown.is_empty() && ui
             .add(Ib::with_text(import_key, tr(import_key)))
             .on_hover_text(tr("preset.import_hint"))
             .clicked()
