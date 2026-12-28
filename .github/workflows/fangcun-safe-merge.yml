@@ -225,10 +225,10 @@ jobs:
                   try:
                       candidate(row, queue, base)
                   except Hold as reason:
-                      report(f"{tag} — held: {reason}")
+                      report(f"{tag} - held: {reason}")
                       continue
                   if not WRITE:
-                      report(f"{tag} — eligible at {sha[:10]}")
+                      report(f"{tag} - eligible at {sha[:10]}")
                       continue
                   if current() != base:
                       report("Main moved. Rechecking on the next run.")
@@ -237,7 +237,7 @@ jobs:
                   if not result["merged"] or not re.fullmatch("[a-f0-9]{40}", result["sha"]):
                       raise RuntimeError("No confirmed merge")
                   base = result["sha"]
-                  report(f"{tag} — merged as {base[:10]}")
+                  report(f"{tag} - merged as {base[:10]}")
                   count += 1
                   if count == 3:
                       report("Batch limit reached. Remaining requests stay in the queue.")
@@ -250,6 +250,16 @@ jobs:
               ui = "apps/tracedraw/src/ui/panel_header.rs"
               assert not scope([file("docs/behavior/text.md"), file("apps/tracedraw/lang/en.toml")])
               assert scope([file(ui)]) and HOLD.search("do-not-merge") and HOLD.search("暂不合并")
+              repo = {"full_name": REPO}
+              p = dict(state="open", draft=False, auto_merge=None, title="Translate",
+                       author_association="MEMBER", user={"type": "User"}, labels=[],
+                       requested_reviewers=[], requested_teams=[], base=dict(ref="main", repo=repo),
+                       head=dict(ref="translation", repo=repo, sha="a" * 40))
+              assert trusted(p)
+              for change in (dict(draft=True), dict(title="[hold] Translate"), dict(requested_teams=[1]),
+                             dict(labels=[{"name": "do-not-merge"}]), dict(author_association="NONE"),
+                             dict(base=dict(ref="dev", repo=repo)), dict(head=dict(p["head"], repo=None))):
+                  assert not trusted(dict(p, **change))
               for f in (file(".github/workflows/build.yml"), file("en.toml"), file("Cargo.toml"),
                         file(ui, "-assert!(ok)"), file(ui, "+unsafe {"), file(ui, ""),
                         dict(file(ui), status="removed")):
