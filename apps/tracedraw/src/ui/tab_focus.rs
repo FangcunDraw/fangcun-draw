@@ -187,14 +187,16 @@ pub fn end(ctx: &Context) {
                 Some((w.layer_id, focusable(w.layer_id)))
             }
             None => {
-                // The window on top: a window or area over the main one.
+                // The selection bar is part of the drawing. It should not
+                // take Tab from the canvas just because a shape is selected.
+                let selection_bar = super::selection_bar::area_id();
                 let top = [Order::Foreground, Order::Middle]
                     .into_iter()
                     .find_map(|o| {
                         visible
                             .iter()
                             .rev()
-                            .filter(|l| l.order == o)
+                            .filter(|l| l.order == o && l.id != selection_bar)
                             .map(|l| (*l, focusable(*l)))
                             .find(|(_, ids)| !ids.is_empty())
                     });
