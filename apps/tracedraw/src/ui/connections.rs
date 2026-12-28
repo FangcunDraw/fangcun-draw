@@ -339,8 +339,60 @@ fn overview(app: &mut App, ui: &mut Ui) -> (usize, Option<Jump>) {
                 );
             }
         });
+        usage_meter(app, ui);
     });
     (ready_count, jump)
+}
+
+/// E136: the local usage meter inside the overview card. The counters
+/// travel with the connections saved on this device, so they survive a
+/// restart; they stay a local statistic, never a bill.
+fn usage_meter(app: &mut App, ui: &mut Ui) {
+    ui.add_space(6.0);
+    accent_divider(ui);
+    ui.add_space(6.0);
+    ui.label(
+        egui::RichText::new(tr("conn.usage_title"))
+            .strong()
+            .size(11.0),
+    );
+    ui.add_space(2.0);
+    let usage = app.settings.connections.usage;
+    let reset_id = Id::new("conn_usage_reset_at");
+    let cleared_at: Option<f64> = ui.data(|d| d.get_temp(reset_id));
+    let just_cleared = cleared_at.is_some_and(|at| ui.input(|i| i.time) - at < 2.5);
+    if just_cleared {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(500));
+    }
+    ui.horizontal_wrapped(|ui| {
+        for (key, count, ink) in [
+            ("conn.usage_requests", usage.requests, Tokens::text()),
+            ("conn.usage_ok", usage.ok, ok_ink()),
+            ("conn.usage_failed", usage.failed, error_ink()),
+        ] {
+            let text = format!("{} {}", tr(key), count);
+            ui.label(egui::RichText::new(text).size(11.5).color(ink));
+        }
+        // One click clears the counters; no question in between. The green
+        // note below is the acknowledgement, for a moment.
+        if ui.small_button(tr("conn.usage_reset")).clicked() {
+            app.settings.connections.usage.reset();
+            app.autosave_settings(Some(ui.ctx()));
+            let now = ui.input(|i| i.time);
+            ui.data_mut(|d| d.insert_temp(reset_id, now));
+            ui.ctx().request_repaint();
+        }
+    });
+    if just_cleared {
+        HintBanner::plain(ui, BannerVariant::Info, ok_ink(), &tr("conn.usage_note"));
+    } else {
+        ui.label(
+            egui::RichText::new(tr("conn.usage_note"))
+                .size(11.0)
+                .color(Tokens::text_dim()),
+        );
+    }
 }
 
 /// The two connection groups; drawn on their own by the render tests.
@@ -1085,6 +1137,15 @@ mod render_tests {
 
     fn texts(app: &mut App, width: f32) -> Vec<String> {
         draw_texts(app, width, &crate::theme::ui_context(), body)
+    }
+
+    #[test]
+    fn a_recent_reset_keeps_the_usage_note_visible() {
+        let ctx = crate::theme::ui_context();
+        ctx.data_mut(|data| data.insert_temp(Id::new("conn_usage_reset_at"), 0.0_f64));
+        let mut app = App::headless();
+        let shown = draw_texts(&mut app, 320.0, &ctx, usage_meter);
+        assert!(shown.contains(&tr("conn.usage_note")));
     }
 
     fn draw_texts(
