@@ -340,6 +340,7 @@ mod raster;
 mod recognize;
 mod recovery;
 mod resample;
+mod save_dialog_template;
 mod script_debug;
 mod script_filters;
 mod scale_known;

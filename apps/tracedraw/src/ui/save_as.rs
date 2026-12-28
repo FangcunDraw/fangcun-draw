@@ -7,7 +7,8 @@
 //! where every save is a download, it keeps the name, type, version and
 //! properties. See docs/behavior/files.md.
 
-use crate::ui::btn_icons::IconUi;
+use crate::save_dialog_template::{DrawingVersion, SaveButton, SaveDialogTemplate, SaveKind};
+use crate::ui::btn_icons::{Ib, IconUi};
 use crate::app::App;
 use crate::files::{self, DirEntry, Place};
 use crate::i18n::{tr, trf};
@@ -38,6 +39,8 @@ pub const CDR: &str = "cdr";
 /// The dialog's state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SaveAsState {
+    /// Shared path preview, fold state and action order for both entry points.
+    template: SaveDialogTemplate,
     /// The folder shown (desktop).
     pub dir: PathBuf,
     /// The path bar (a folder typed there opens with Enter).
@@ -182,7 +185,10 @@ impl SaveAsState {
         } else {
             Vec::new()
         };
+        let mut template = SaveDialogTemplate::new(SaveKind::SaveAs, "", "");
+        template.set_options_open(true);
         let mut st = SaveAsState {
+            template,
             dir_text: dir.display().to_string(),
             dir: dir.clone(),
             name: String::new(),
@@ -298,6 +304,44 @@ impl SaveAsState {
             .unwrap_or(name)
             .trim_end();
         format!("{stem}.{}", self.extension())
+    }
+
+    fn drawing_version(&self) -> DrawingVersion {
+        if self.cdr {
+            DrawingVersion::Cdr(self.version)
+        } else {
+            DrawingVersion::Native(self.tdraw_version)
+        }
+    }
+
+    /// Preview the same path the writer will use. Never turn a shortened
+    /// preview into the destination, or expose a fictitious download folder.
+    fn path_preview(&mut self) -> String {
+        let name = self.file_name();
+        let mut folder = PathBuf::new();
+        if !files::WEB && !files::ANDROID {
+            folder = if self.dir_text.trim().is_empty() || self.system_chosen.is_some() {
+                self.dir.clone()
+            } else {
+                PathBuf::from(self.dir_text.trim())
+            };
+            if self.packaged() {
+                if let Some(stem) = Path::new(&name).file_stem() {
+                    folder.push(stem);
+                }
+            }
+        }
+        let folder = folder.to_string_lossy();
+        self.template.set_dir(folder.trim_end_matches(std::path::MAIN_SEPARATOR));
+        self.template.set_name(&name);
+        let preview = self.template.display_path().unwrap_or_else(|_| name.clone());
+        if folder == "/" {
+            format!("/{preview}")
+        } else if std::path::MAIN_SEPARATOR != '/' {
+            preview.replace('/', std::path::MAIN_SEPARATOR_STR)
+        } else {
+            preview
+        }
     }
 
     /// The file to write: in the folder (desktop) or a download named so
@@ -607,11 +651,20 @@ pub fn version_choices() -> Vec<u16> {
 impl App {
     /// File > Save As: the Save Drawing dialog.
     pub fn save_as_dialog(&mut self) {
+        self.open_save_dialog(SaveKind::SaveAs);
+    }
+
+    pub(crate) fn open_save_dialog(&mut self, kind: SaveKind) {
         if self.settings.system_save_dialog && !files::WEB && !files::ANDROID {
             self.system_save_as();
             return;
         }
-        self.dialog = crate::ui::dialogs::Dialog::SaveAs(SaveAsState::new(self));
+        let mut st = SaveAsState::new(self);
+        if kind != st.template.kind() {
+            st.template = SaveDialogTemplate::new(kind, "", "");
+            st.template.set_options_open(true);
+        }
+        self.dialog = crate::ui::dialogs::Dialog::SaveAs(st);
     }
 
     /// Save As through the system's save dialog (#2965): the folder and
@@ -694,6 +747,11 @@ impl App {
             .is_none_or(|s| s.trim().is_empty());
         if stem_empty {
             st.note = Some(tr("dialog.need_file_name"));
+            return false;
+        }
+        if !st.drawing_version().supported() {
+            st.note = Some(tr("dialog.save_version_invalid"));
+            st.replace = None;
             return false;
         }
         // A folder typed in the path bar counts without Enter: Save
@@ -1023,40 +1081,28 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut SaveAsState, close: &mut bo
     if let Some(dir) = files::take_picked("save-as-folder") {
         st.open_dir(dir);
     }
-    window(ctx, tr("dialog.save_drawing")).show(ctx, |ui| {
-        ui.set_width(WIDTH);
-        ui.set_max_width(WIDTH);
-        // No folders in a browser (a download) or on Android (the
-        // system's picker chooses the place when Save is pressed).
-        if !files::WEB && !files::ANDROID && st.system_chosen.is_none() {
-            folder_bar(ui, st);
-            ui.add_space(4.0);
-            // The shortcuts and the list keep a fixed height (a vertical
-            // separator would take all there is).
-            ui.allocate_ui(egui::vec2(WIDTH, LIST_H), |ui| {
-                ui.set_min_height(LIST_H);
-                ui.set_max_height(LIST_H);
-                ui.horizontal_top(|ui| {
-                    places(ui, st, &app.settings.context_menus);
-                    ui.separator();
-                    listing(ui, st, &app.settings.context_menus);
-                });
-            });
-            ui.add_space(6.0);
-        }
-        // Bookmarks made or removed here are kept at once (#1391).
-        if st.bookmarks != app.settings.folder_bookmarks {
-            app.settings.folder_bookmarks = st.bookmarks.clone();
-        }
-        fields(ui, st);
+    window(ctx, tr("dialog.save_drawing")).fits_each_content().show(ctx, |ui| {
+        let screen = ctx.content_rect();
+        let width = (screen.width() - 56.0).clamp(100.0, WIDTH);
+        let picker = !files::WEB && !files::ANDROID && st.system_chosen.is_none();
+        let max_height = if picker { 540.0 } else { 300.0 };
+        let height = (screen.height() - 238.0).clamp(62.0, max_height);
+        ui.set_width(width);
+        // The browser, fields and optional properties scroll together. Leave
+        // the path, status and primary action outside that scrolling region.
+        egui::ScrollArea::both()
+            .id_salt("shared_save_body")
+            .max_height(height)
+            .min_scrolled_height(height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| save_body(app, ui, st));
+        let preview = st.path_preview();
+        let seen = tracedraw_text::seen_order(&preview);
+        let line = seen.as_deref().unwrap_or(&preview);
+        ui.add(egui::Label::new(RichText::new(line).color(Tokens::text_dim())).truncate())
+            .on_hover_text(line);
         if let Some(note) = &st.note {
             ui.label(RichText::new(note.as_str()).color(Tokens::error()));
-        }
-        if files::WEB {
-            ui.label(RichText::new(tr("dialog.download_hint")).color(Tokens::text_dim()));
-        }
-        if files::ANDROID {
-            ui.label(RichText::new(tr("dialog.android_save_hint")).color(Tokens::text_dim()));
         }
         ui.add_space(6.0);
         if let Some(path) = st.replace.clone() {
@@ -1078,22 +1124,70 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut SaveAsState, close: &mut bo
             }
             return;
         }
-        let save = tr("dialog.save");
-        let cancel = tr("dialog.cancel");
-        match crate::ui::chrome::button_row(ui, &[&save, &cancel], false) {
-            Some(0) => {
-                if app.finish_save_as(st) {
-                    *close = true;
+        let mut picked = None;
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+            |ui| {
+                for &button in st.template.buttons().iter().rev() {
+                    let (icon, tip) = match button {
+                        SaveButton::Save => ("preset.save", "dialog.save_target_tip"),
+                        SaveButton::Cancel => ("pixel.cancel", "dialog.cancel_desc"),
+                        SaveButton::Options => ("dialog.options", "dialog.save_options_tip"),
+                        SaveButton::Discard => continue,
+                    };
+                    let selected = button == SaveButton::Options && st.template.options_open();
+                    let response = ui.add(
+                        Ib::with_text(icon, tr(button.label_key())).small().selected(selected)
+                    ).rich_tip(tr(tip));
+                    if response.clicked() {
+                        picked = Some(button);
+                    }
                 }
+            },
+        );
+        match picked {
+            Some(SaveButton::Options) => {
+                st.template.toggle_options();
             }
-            Some(_) => *close = true,
-            None => {
-                if enter_pressed(ui) && app.finish_save_as(st) {
-                    *close = true;
-                }
-            }
+            Some(SaveButton::Cancel) => *close = true,
+            Some(SaveButton::Save) => *close = app.finish_save_as(st),
+            None if enter_pressed(ui) => *close = app.finish_save_as(st),
+            _ => {}
         }
     });
+}
+
+fn save_body(app: &mut App, ui: &mut Ui, st: &mut SaveAsState) {
+    ui.set_width(WIDTH);
+    // No folders in a browser (a download) or on Android (the
+    // system's picker chooses the place when Save is pressed).
+    if !files::WEB && !files::ANDROID && st.system_chosen.is_none() {
+        folder_bar(ui, st);
+        ui.add_space(4.0);
+        // The shortcuts and the list keep a fixed height (a vertical
+        // separator would take all there is).
+        ui.allocate_ui(egui::vec2(WIDTH, LIST_H), |ui| {
+            ui.set_min_height(LIST_H);
+            ui.set_max_height(LIST_H);
+            ui.horizontal_top(|ui| {
+                places(ui, st, &app.settings.context_menus);
+                ui.separator();
+                listing(ui, st, &app.settings.context_menus);
+            });
+        });
+        ui.add_space(6.0);
+    }
+    // Bookmarks made or removed here are kept at once (#1391).
+    if st.bookmarks != app.settings.folder_bookmarks {
+        app.settings.folder_bookmarks = st.bookmarks.clone();
+    }
+    fields(ui, st);
+    if files::WEB {
+        ui.label(RichText::new(tr("dialog.download_hint")).color(Tokens::text_dim()));
+    }
+    if files::ANDROID {
+        ui.label(RichText::new(tr("dialog.android_save_hint")).color(Tokens::text_dim()));
+    }
 }
 
 /// Up, the path bar and New folder.
@@ -1685,6 +1779,9 @@ fn fields(ui: &mut Ui, st: &mut SaveAsState) {
         .rich_tip(tr("dialog.save_selected_only_tip"))
         .rich_disabled_tip(tr("dialog.save_selected_only_none"));
         ui.end_row();
+        if !st.template.options_open() {
+            return;
+        }
         if st.cdr {
             // Profiles are stored in the package of version 16 and later.
             let can = st.version >= 16;
@@ -1929,6 +2026,93 @@ mod tests {
             Dialog::SaveAs(st) => st,
             other => panic!("no Save Drawing dialog: {other:?}"),
         }
+    }
+
+    #[test]
+    fn both_save_entries_keep_the_primary_action_visible_when_options_fold() {
+        fn find(shape: &egui::Shape, text: &str) -> Option<Pos2> {
+            match shape {
+                egui::Shape::Text(label) if label.galley.text() == text => Some(label.pos),
+                egui::Shape::Vec(parts) => parts.iter().find_map(|part| find(part, text)),
+                _ => None,
+            }
+        }
+        for kind in SaveKind::ALL {
+            let mut app = drawing();
+            app.file = None;
+            app.remote = None;
+            app.settings.system_save_dialog = false;
+            app.save(kind == SaveKind::SaveAs);
+            assert_eq!(state(&mut app).template.kind(), kind);
+            for width in [340.0, 1100.0] {
+                let ctx = crate::theme::ui_context();
+                let mut positions = Vec::new();
+                for expanded in [true, false] {
+                    state(&mut app).template.set_options_open(expanded);
+                    let mut pos = None;
+                    for _ in 0..4 {
+                        let input = egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 640.0))),
+                            ..Default::default()
+                        };
+                        let mut out = ctx.run_ui(input, |ui| crate::ui::dialogs::show(&mut app, ui.ctx()));
+                        out.textures_delta.clear();
+                        pos = out.shapes.iter().find_map(|s| find(&s.shape, &tr("dialog.save")));
+                    }
+                    let pos = pos.expect("Save visible");
+                    assert!(pos.x >= 0.0 && pos.x < width && pos.y >= 0.0 && pos.y < 640.0);
+                    positions.push(pos);
+                }
+                assert!(positions[0].distance(positions[1]) < 2.0);
+            }
+        }
+    }
+
+    #[test]
+    fn drawing_versions_check_only_the_current_type_before_writing() {
+        let mut app = drawing();
+        app.settings.system_save_dialog = false;
+        app.save_as_dialog();
+        let mut st = state(&mut app).clone();
+        st.name = "sample.tdraw".to_owned();
+        st.set_cdr(true);
+        st.version = u16::MAX;
+        st.replace = Some(st.target());
+        assert!(!app.finish_save_as(&mut st));
+        assert_eq!(st.note, Some(tr("dialog.save_version_invalid")));
+        assert!(st.replace.is_none());
+        st.set_cdr(false);
+        assert!(st.drawing_version().supported());
+        st.tdraw_version = u32::MAX;
+        assert!(!app.finish_save_as(&mut st));
+        assert_eq!(st.note, Some(tr("dialog.save_version_invalid")));
+        st.set_cdr(true);
+        st.version = tracedraw_cdr::write::CHECKED_SINCE;
+        assert!(st.drawing_version().supported());
+    }
+
+    #[test]
+    fn preview_follows_type_package_and_typed_folder_without_changing_the_target() {
+        let mut app = drawing();
+        app.settings.system_save_dialog = false;
+        app.save_as_dialog();
+        let st = state(&mut app);
+        st.name = "draft.CDR".to_owned();
+        st.set_cdr(false);
+        st.package = true;
+        st.selected_only = false;
+        st.dir_text = "Example".to_owned();
+        let old = st.target();
+        let display = st.path_preview();
+        assert_eq!(st.target(), old);
+        if !files::WEB && !files::ANDROID {
+            assert_eq!(display, Path::new("Example").join("draft").join("draft.tdraw").display().to_string());
+        }
+        st.template.toggle_options();
+        st.set_cdr(true);
+        assert!(!st.template.options_open());
+        assert!(!st.packaged());
+        assert!(st.path_preview().ends_with("draft.cdr"));
     }
 
     /// #4404: a folder with a very long name in the list does not widen
