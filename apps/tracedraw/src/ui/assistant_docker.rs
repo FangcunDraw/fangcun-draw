@@ -19,7 +19,6 @@ use egui::Ui;
 pub(crate) mod comparison;
 mod history;
 mod sessions;
-mod command_categories;
 mod suggestions;
 mod timeline;
 
@@ -508,6 +507,7 @@ fn secondary_button(
 }
 
 mod hero;
+mod command_categories;
 
 /// The hero header: the brand icon, the panel's name and tagline, the
 /// drawing context as rounded chips, and the edit-readiness badge.
