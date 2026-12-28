@@ -21,6 +21,7 @@ use crate::net::{HttpRequest, HttpResponse, HttpResult};
 use tracedraw_core::document::{Shape, ShapeKind};
 use tracedraw_core::{Command, Rect, ShapeId};
 
+pub(crate) mod comparison;
 mod generation;
 pub(crate) mod rounds;
 pub(crate) mod sizing;
@@ -1291,6 +1292,7 @@ pub enum ImageStatus {
 
 pub(crate) enum Job {
     Generate { vector: bool },
+    Compare(crate::ai_model_compare::Side),
     Svg,
     Remix { source: Option<ShapeId> },
     Cutout { shape: ShapeId, chroma: bool },
@@ -1339,6 +1341,7 @@ struct PendingLink {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LinkJob {
     Generate { vector: bool },
+    Compare(crate::ai_model_compare::Side),
     Remix { source: Option<ShapeId> },
     Other,
 }
@@ -1348,6 +1351,7 @@ impl LinkJob {
     fn of(job: &Job) -> LinkJob {
         match job {
             Job::Generate { vector } => LinkJob::Generate { vector: *vector },
+            Job::Compare(side) => LinkJob::Compare(*side),
             Job::Remix { source } => LinkJob::Remix { source: *source },
             _ => LinkJob::Other,
         }
@@ -1357,6 +1361,7 @@ impl LinkJob {
 /// The image service's state for the session.
 pub struct ImageSession {
     pub mode: Mode,
+    pub(crate) compare: comparison::Comparison,
     pub prompt: String,
     pub negative_prompt: crate::ai_features::NegativePrompt,
     pub remix_prompt: String,
@@ -1467,6 +1472,7 @@ impl Default for ImageSession {
     fn default() -> Self {
         ImageSession {
             mode: Mode::default(),
+            compare: Default::default(),
             prompt: String::new(),
             negative_prompt: Default::default(),
             remix_prompt: String::new(),
@@ -1620,6 +1626,21 @@ impl App {
             match result {
                 Ok(mut files) => {
                     self.ai_image.limit_pictures(&mut files);
+                    if let LinkJob::Compare(_) = link.job {
+                        let before = self.ai_image.made;
+                        for file in &files {
+                            if let Some((png, width, height)) = to_png(file) {
+                                self.ai_place_linked_picture(
+                                    GenImage { png, width, height },
+                                    link.job,
+                                );
+                            }
+                        }
+                        if self.ai_image.made == before {
+                            self.ai_image.errors.push(tr("aiimg.unreadable_image"));
+                        }
+                        continue;
+                    }
                     // The pictures go into the candidate pool (E10) and
                     // into the results, and are placed as they come.
                     let pictures = crate::ai_candidates::pictures_into_pool(
@@ -1672,6 +1693,9 @@ impl App {
                     self.ai_image.made += 1;
                 }
                 self.ai_keep_result(img);
+            }
+            LinkJob::Compare(side) => {
+                self.ai_image.keep_comparison(side, img, crate::ai_image_result::ImageSource::Url);
             }
             LinkJob::Other => {
                 self.ai_image.made += 1;
@@ -1829,6 +1853,17 @@ impl App {
     /// saying the mock cannot do it.
     fn ai_image_mock(&mut self, job: Job) {
         match job {
+            Job::Compare(side) => {
+                let seed = self.ai_image.seed.unwrap_or(0xF00D_CAFE);
+                let seed = match side {
+                    crate::ai_model_compare::Side::A => seed,
+                    crate::ai_model_compare::Side::B => seed.rotate_left(17) ^ 0x1357_9BDF,
+                };
+                let Some(img) = self.mock_picture(seed.wrapping_add(self.ai_image.made as u64)) else {
+                    return;
+                };
+                self.ai_image.keep_comparison(side, img, crate::ai_image_result::ImageSource::Base64);
+            }
             Job::Generate { vector } => {
                 // The session seed (its default when none was drawn)
                 // picks the sample, so a locked seed gives the same
@@ -1936,7 +1971,9 @@ impl App {
         self.ai_image.outcome = None;
         // The gallery keeps the parameters of this order, so the
         // pictures that come can be made again the same way (#179).
-        crate::ai_gallery::gallery_mut(|g| g.begin_order(crate::ai_gallery::panel_params(self)));
+        if !panel || !self.ai_image.comparing() {
+            crate::ai_gallery::gallery_mut(|g| g.begin_order(crate::ai_gallery::panel_params(self)));
+        }
         match self.ai_image.mode {
             Mode::Create => self.ai_create_order(false, panel),
             Mode::Vector => self.ai_create(true),
@@ -2192,6 +2229,13 @@ impl App {
         if !self.ai_image.seed_locked {
             self.ai_image.seed = next_seed(self.ai_image.seed);
         }
+        let comparing = panel && self.ai_image.comparing();
+        if comparing {
+            if let Err(key) = self.prepare_comparison() {
+                self.ai_image.status = ImageStatus::Failed(tr(key));
+                return;
+            }
+        }
         let s = &self.ai_image;
         let style = if vector { None } else { s.style };
         let mut prompt = compose_prompt(&words, style, s.palette, vector);
@@ -2218,11 +2262,16 @@ impl App {
             return;
         };
         let aspect = self.ai_aspect();
-        let size = match sizing::plan(prefs.provider, &prefs.model(), aspect, self.ai_image.resolution) {
-            Ok(size) => size,
-            Err(message) => {
-                self.ai_image.status = ImageStatus::Failed(tr(message));
-                return;
+        let size = if comparing {
+            let Some(run) = &s.compare.last else { return };
+            run.size(crate::ai_model_compare::Side::A).clone()
+        } else {
+            match sizing::plan(prefs.provider, &prefs.model(), aspect, self.ai_image.resolution) {
+                Ok(size) => size,
+                Err(message) => {
+                    self.ai_image.status = ImageStatus::Failed(tr(message));
+                    return;
+                }
             }
         };
         let reference = self.ai_image.source.as_ref().map(|s| s.png.clone());
@@ -2551,7 +2600,10 @@ impl App {
         }
         // A model that cannot be used says so in words of its own
         // (#2042); every other reply is read as before.
-        let model = self.ai_image_prefs().map(|p| p.model()).unwrap_or_default();
+        let model = match (&job, &self.ai_image.compare.last) {
+            (Job::Compare(side), Some(run)) => run.session.side(*side).model().to_owned(),
+            _ => self.ai_image_prefs().map(|p| p.model()).unwrap_or_default(),
+        };
         // The answer, kept for the candidate pool: it says where the
         // pictures came from (base64 in the answer, a `data:` address, or
         // a link).
@@ -2589,6 +2641,13 @@ impl App {
         match images {
             Err(e) => self.ai_image.errors.push(e),
             Ok(images) => match job {
+                Job::Compare(side) => {
+                    let source = crate::ai_candidates::answer_source(&answer_body)
+                        .unwrap_or(crate::ai_image_result::ImageSource::Base64);
+                    for img in images {
+                        self.ai_image.keep_comparison(side, img, source);
+                    }
+                }
                 Job::Generate { vector } => {
                     // The pictures go into the candidate pool as well, so
                     // they can be placed again later (E10).
