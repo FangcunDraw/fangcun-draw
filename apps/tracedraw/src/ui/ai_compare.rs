@@ -3,11 +3,18 @@ use super::{load_gallery_texture, model_refresh, model_row, tr, trf, App, ImageR
 use crate::ai_image::comparison::{Choice, Preview};
 use crate::ai_model_compare::Side;
 use crate::theme::Tokens;
+use crate::ui::btn_icons::Ib;
 use crate::ui::keynav::ComboBox;
+use crate::ui::tips::RichTip;
 use egui::{Button, Color32, Label, Rect, RichText, Sense, Vec2};
 
 pub(super) fn models(app: &mut App, ui: &mut Ui) {
-    if ui.add(Button::new(tr("ai.compare.mode")).selected(app.ai_image.comparing()).wrap()).clicked() {
+    let switch = ui.scope(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        ui.add(Ib::with_text("aigen.gallery_compare", tr("ai.compare.mode"))
+            .selected(app.ai_image.comparing()))
+    }).inner;
+    if switch.rich_tip(tr("ai.compare.preview")).clicked() {
         app.ai_image.toggle_comparison();
     }
     if !app.ai_image.comparing() {
@@ -176,8 +183,21 @@ pub(super) fn results(app: &mut App, ui: &mut Ui) {
                 ui.add(Label::new(tr(key)).wrap());
             }
             let name = trf("ai.compare.use", &[("side", &tr(side.label_key()))]);
-            let button = Button::new(name).selected(run.session.chosen() == Some(side)).wrap();
-            if ui.add_enabled(enabled, button).clicked() {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            let button = Ib::with_text("docker.apply", name.clone())
+                .small()
+                .selected(run.session.chosen() == Some(side));
+            let tip = if enabled {
+                let model = if run.mock { tr("aigen.mock") } else { run.session.side(side).model().to_owned() };
+                format!("{name} · {model}")
+            } else if busy {
+                tr("ai.compare.preview")
+            } else if run.session.side(side).results().is_empty() {
+                tr("ai.compare.missing")
+            } else {
+                tr("ai.compare.unavailable")
+            };
+            if ui.add_enabled(enabled, button).rich_tip(tip.as_str()).rich_disabled_tip(tip.as_str()).clicked() {
                 chosen = Some(side);
             }
         }
