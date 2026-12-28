@@ -25,6 +25,7 @@ impl std::fmt::Debug for Conversation {
 
 #[derive(Clone)]
 pub(crate) struct Turn {
+    pub(crate) feedback_id: String,
     pub(crate) id: u64,
     pub(crate) input: String,
     pub(crate) elapsed: Duration,
@@ -104,7 +105,9 @@ fn record(app: &mut App, input: String, result: Reply, elapsed: Duration) {
             .unwrap_or(0);
         log.turns.remove(index);
     }
+    let stamp = jiff::Timestamp::now().as_nanosecond();
     log.turns.push_back(Turn {
+        feedback_id: format!("{stamp}-{}-{}", app.engine.instance(), log.next),
         id: log.next,
         input,
         elapsed,

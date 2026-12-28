@@ -392,6 +392,9 @@ pub struct Settings {
     /// computer only; empty at first, every text as the language has it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interface_terms: Vec<(String, String)>,
+    /// Local reply IDs and votes only, never transcript contents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) reply_votes: Vec<(String, bool)>,
     /// The Palette Generator's gallery of saved palettes (#4564).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub saved_palettes: Vec<crate::palette_gen::SavedPalette>,
@@ -3874,6 +3877,7 @@ impl Default for Settings {
             similar_tolerance: 10,
             language: String::new(),
             interface_terms: Vec::new(),
+            reply_votes: Vec::new(),
             saved_palettes: Vec::new(),
             assistant_presets: Vec::new(),
             image_prompt_presets: Default::default(),
@@ -4385,6 +4389,7 @@ impl Settings {
             fc_next_order: self.fc_next_order,
             fc_order_day: self.fc_order_day.clone(),
             fc_jobs: self.fc_jobs.clone(),
+            reply_votes: self.reply_votes.clone(),
             saved_palettes: self.saved_palettes.clone(),
             assistant_presets: self.assistant_presets.clone(),
             image_prompt_presets: self.image_prompt_presets.clone(),
