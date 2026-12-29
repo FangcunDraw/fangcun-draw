@@ -8,7 +8,12 @@ use crate::{
 use egui::{Id, Rect, Ui};
 
 fn eligible(app: &App) -> bool {
-    if app.show_welcome || !matches!(app.dialog, super::dialogs::Dialog::None) {
+    if app.show_welcome
+        || !matches!(app.dialog, super::dialogs::Dialog::None)
+        || app.import_placing.is_some()
+        || app.import_place_waiting.is_some()
+        || !app.drop_question.is_empty()
+    {
         return false;
     }
     !app.has_document()
@@ -18,6 +23,12 @@ fn eligible(app: &App) -> bool {
             && !app.editing_text()
             && matches!(app.drag, crate::app::Drag::None)
             && app.page_layers().iter().all(|l| l.shapes.is_empty()))
+}
+
+fn dropping(app: &App, raw: &egui::RawInput) -> bool {
+    // Windows can keep listing files after FileDrag has resolved a lost drop.
+    !raw.dropped_files.is_empty()
+        || (!raw.hovered_files.is_empty() && (app.file_drag.showing() || app.file_drag.waiting()))
 }
 
 pub(super) fn show(app: &mut App, ui: &mut Ui, canvas: Rect) {
@@ -30,7 +41,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, canvas: Rect) {
         app.has_document(),
     ));
     if ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false)
-        || ui.input(|i| !i.raw.hovered_files.is_empty() || !i.raw.dropped_files.is_empty())
+        || ui.input(|i| dropping(app, &i.raw))
     {
         return;
     }
@@ -83,11 +94,16 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, canvas: Rect) {
                         }
                     }
                     ui.horizontal_wrapped(|ui| {
-                        if ui
+                        let new = ui
                             .add(Ib::new("menu.file.new").small())
-                            .rich_tip(tr("menu.file.new"))
-                            .clicked()
-                        {
+                            .rich_tip(tr("menu.file.new"));
+                        if new.clicked() {
+                            // The new document dialog is drawn later in this same frame.
+                            if new.has_focus() && app.settings.show_new_document_dialog {
+                                ui.input_mut(|i| {
+                                    i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+                                });
+                            }
                             finish = true;
                             app.request_new_document();
                         }
@@ -185,6 +201,108 @@ fn introduction(app: &mut App, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placement_and_drop_questions_get_the_empty_canvas_until_cancelled() {
+        let mut app = App::headless();
+        let revision = app.engine.revision();
+        let path = std::path::Path::new("placement.svg");
+        assert!(eligible(&app));
+        app.settings.formats.import_with_cursor = true;
+        app.import_picked(path);
+        assert!(app.import_placing.is_some());
+        assert!(!eligible(&app));
+        app.cancel_import_placement();
+        assert!(eligible(&app));
+
+        app.drop_file(path, crate::drop_files::DropOn::Unknown, None);
+        assert_eq!(app.drop_question.len(), 1);
+        assert!(!eligible(&app));
+        app.answer_drop_question(None);
+        assert!(eligible(&app));
+        assert_eq!(app.engine.revision(), revision);
+    }
+
+    #[test]
+    fn stale_hover_after_a_lost_drop_does_not_hide_the_shortcuts() {
+        let mut app = App::headless();
+        let files = [std::path::PathBuf::from("first.svg")];
+        let mut raw = egui::RawInput::default();
+        // Browsers can report just the MIME type.
+        raw.hovered_files.push(egui::HoveredFile::default());
+        assert!(dropping(&app, &raw));
+        raw.hovered_files[0].path = Some(files[0].clone());
+        app.file_drag.step(&files, false, true, 0.);
+        assert!(dropping(&app, &raw));
+        app.file_drag.step(&files, false, false, 1.);
+        assert!(app.file_drag.waiting() && dropping(&app, &raw));
+        assert_eq!(app.file_drag.step(&files, false, false, 2.), files);
+        assert!(!dropping(&app, &raw));
+
+        let next = std::path::PathBuf::from("next.svg");
+        raw.hovered_files.push(egui::HoveredFile {
+            path: Some(next.clone()),
+            ..Default::default()
+        });
+        app.file_drag.step(&[files[0].clone(), next], false, true, 3.);
+        assert!(dropping(&app, &raw));
+    }
+
+    #[test]
+    fn enter_on_new_opens_the_wizard_without_also_confirming_it() {
+        let mut app = App::headless();
+        app.settings.show_new_document_dialog = true;
+        app.settings.canvas_team_pending = false;
+        let before = app.docs.len();
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let mut frame = |events| {
+            let canvas = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000., 800.));
+            let input = egui::RawInput {
+                screen_rect: Some(canvas),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                show(&mut app, ui, canvas);
+                if matches!(app.dialog, crate::ui::dialogs::Dialog::NewDocument(_)) {
+                    assert!(!crate::ui::dialogs::enter_pressed(ui));
+                }
+            });
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        frame(vec![]);
+        let tree = frame(vec![]);
+        let label = tr("menu.file.new");
+        let target = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| {
+                n.role() == egui::accesskit::Role::Button && n.label() == Some(label.as_str())
+            })
+            .expect("New button")
+            .0;
+        let focused = frame(vec![egui::Event::AccessKitActionRequest(
+            egui::accesskit::ActionRequest {
+                action: egui::accesskit::Action::Focus,
+                target_node: target,
+                target_tree: egui::accesskit::TreeId::ROOT,
+                data: None,
+            },
+        )]);
+        assert_eq!(focused.focus, target);
+        frame(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(matches!(app.dialog, crate::ui::dialogs::Dialog::NewDocument(_)));
+        assert_eq!(app.docs.len(), before);
+    }
+
     #[test]
     fn first_canvas_meets_the_team_once_and_leaves_the_drawing_untouched() {
         let mut app = App::headless();
