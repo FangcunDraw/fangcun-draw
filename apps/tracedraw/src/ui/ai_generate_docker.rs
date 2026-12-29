@@ -150,6 +150,10 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
             banner(app, ui, need);
         }
         image_failure_notice(app, ui, mode, ready);
+        if crate::ai_gallery::history::show(app, ui) {
+            ui.ctx().request_discard("generation settings restored");
+            return;
+        }
         ui.add_enabled_ui(ready && !app.ai_image.busy(), |ui| body(app, ui, mode, svg));
         if app.ai_image.comparing() {
             compare::results(app, ui);
