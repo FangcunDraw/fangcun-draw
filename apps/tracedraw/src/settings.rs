@@ -409,6 +409,9 @@ pub struct Settings {
     /// Local assistant session summaries, with no prompts or document data.
     #[serde(default, skip_serializing_if = "crate::assistant::sessions::Store::is_default")]
     pub(crate) assistant_sessions: crate::assistant::sessions::Store,
+    /// Explicit opt-in. None never retains instruction text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recent_instructions: Option<Vec<String>>,
     pub recent_files: Vec<PathBuf>,
     /// The documents pinned to the top of the recent list (#486). A
     /// machine-local list like `recent_files`; empty in the settings
@@ -3878,6 +3881,7 @@ impl Default for Settings {
             assistant_presets: Vec::new(),
             image_prompt_presets: Default::default(),
             assistant_sessions: Default::default(),
+            recent_instructions: None,
             recent_files: Vec::new(),
             recent_pinned: Vec::new(),
             recent_documents: default_recent_documents(),
@@ -4389,6 +4393,7 @@ impl Settings {
             assistant_presets: self.assistant_presets.clone(),
             image_prompt_presets: self.image_prompt_presets.clone(),
             assistant_sessions: self.assistant_sessions.clone(),
+            recent_instructions: self.recent_instructions.clone(),
             recent_files: self.recent_files.clone(),
             recent_pinned: self.recent_pinned.clone(),
             last_dir: self.last_dir.clone(),

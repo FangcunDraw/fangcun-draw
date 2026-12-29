@@ -666,6 +666,8 @@ fn connections_card(app: &mut App, ui: &mut Ui) {
     crate::ui::connections::section(app, ui);
 }
 
+mod recent;
+
 /// The instruction box (B08): Enter submits, Shift+Enter adds a line, an
 /// input method's Enter only confirms its candidate, Esc closes an open
 /// overlay first and only then cancels the pending request, and losing
@@ -707,6 +709,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
     };
 
     body(ui, |ui| {
+        recent::show(app, ui, box_id, composing || overlay_open);
         let edit_frame = egui::Frame::new()
             .fill(Tokens::field())
             .stroke(egui::Stroke::new(
@@ -863,7 +866,11 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
             panel_input::cancel_pending(app);
         }
         if can_submit && (submit_clicked || action == BoxAction::Submit) {
-            let _ = crate::assistant::sessions::submit(app);
+            let typed = app.assistant_panel.input.clone();
+            let result = crate::assistant::sessions::submit(app);
+            if matches!(result, panel_input::SubmitOutcome::Previewed { .. } | panel_input::SubmitOutcome::NeedsClarification) {
+                recent::remember(app, &typed);
+            }
         }
 
         sessions::show(app, ui);
