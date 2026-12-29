@@ -15,7 +15,7 @@ fn row(app: &App, cap: Cap) -> CheckRow {
     let panel = &app.assistant_capabilities;
     let outcome = panel.outcome(cap);
     let elapsed = panel.elapsed_ms(cap);
-    if panel.running() == Some(cap) {
+    if panel.is_running(cap) {
         return CheckRow::pending(cap).with_detail(&tr("conn.cap_checking"));
     }
     if !capability_declared(app, cap) || matches!(outcome, Outcome::Unsupported(_)) {
@@ -212,7 +212,7 @@ pub(super) fn show(app: &App, ui: &mut Ui) -> Option<Cap> {
                         ui,
                         row,
                         view.is_expanded(cap),
-                        panel.running() == Some(cap),
+                        panel.is_running(cap),
                         can_start,
                         !panel.outcome(cap).unchecked(),
                     )
