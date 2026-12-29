@@ -28,6 +28,23 @@ fn intersecting(cards: &[(usize, Rect)], area: Rect) -> BTreeSet<usize> {
         .collect()
 }
 
+fn selection_box(ui: &Ui, response: &egui::Response, grid: Id) -> Option<Rect> {
+    // egui clears press_origin on release, before the final pointer position
+    // reaches the panel. Keep the start only for this grid and source card.
+    let key = grid.with(("box_start", response.id));
+    if response.drag_started() {
+        let start = ui.input(|i| i.pointer.press_origin())?;
+        ui.data_mut(|d| d.insert_temp(key, start));
+    }
+    let start = if response.drag_stopped() {
+        ui.data_mut(|d| d.remove_temp::<egui::Pos2>(key))?
+    } else {
+        ui.data(|d| d.get_temp::<egui::Pos2>(key))?
+    };
+    let end = ui.input(|i| i.pointer.interact_pos())?;
+    Some(Rect::from_two_pos(start, end).intersect(ui.clip_rect()))
+}
+
 pub(super) fn panel(
     app: &App,
     ui: &mut Ui,
@@ -94,7 +111,10 @@ pub(super) fn panel(
                     let (rect, response) =
                         ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
                     let response = response.rich_tip(tr("aigen.batch_tip"));
-                    cards.push((*index, rect));
+                    // The scroll area lays out hidden rows under the toolbar.
+                    if rect.intersect(ui.clip_rect()).is_positive() {
+                        cards.push((*index, rect));
+                    }
                     let size = tex.size_vec2();
                     let image =
                         Rect::from_center_size(rect.center(), size * (side / size.x.max(size.y)));
@@ -108,12 +128,7 @@ pub(super) fn panel(
                         set.insert(*index);
                     }
                     if response.dragged() || response.drag_stopped() {
-                        area = ui.input(|i| {
-                            Some(Rect::from_two_pos(
-                                i.pointer.press_origin()?,
-                                i.pointer.interact_pos()?,
-                            ))
-                        });
+                        area = selection_box(ui, &response, signature);
                     }
                     response.widget_info(|| {
                         WidgetInfo::selected(
@@ -426,6 +441,64 @@ mod tests {
             intersecting(&[(2, r(0.)), (1, r(10.)), (0, r(20.))], r(5.)),
             BTreeSet::from([1, 2])
         );
+    }
+
+    #[test]
+    fn box_selection_stops_at_the_viewport_and_uses_the_release_position() {
+        let mut app = sample();
+        let extra = app.ai_image.results[0].clone();
+        app.ai_image.results.resize(8, extra);
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let key = id(&app);
+        ctx.data_mut(|d| d.insert_temp(key, true));
+        let frame = |events| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(280., 800.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let mut request = None;
+                    assert!(panel(&app, ui, &[0, 1, 2, 3, 4, 5, 6, 7], &mut request));
+                    assert!(request.is_none());
+                },
+            );
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.expect("result grid")
+        };
+        let tree = frame(vec![]);
+        let center = |number: usize| {
+            let label = format!("{} {number}", tr("aigen.batch_mode"));
+            let r = tree
+                .nodes
+                .iter()
+                .find_map(|(_, node)| {
+                    (node.label() == Some(label.as_str())).then(|| node.bounds()).flatten()
+                })
+                .expect("result card");
+            egui::pos2(((r.x0 + r.x1) * 0.5) as f32, ((r.y0 + r.y1) * 0.5) as f32)
+        };
+        let chosen = || ctx.data(|d| d.get_temp::<BTreeSet<usize>>(key)).unwrap();
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let first = center(1);
+        frame(vec![egui::Event::PointerMoved(first)]);
+        frame(vec![button(first, true)]);
+        frame(vec![egui::Event::PointerMoved(first + egui::vec2(5., 400.))]);
+        assert!(chosen().contains(&2));
+        assert!(!chosen().contains(&6), "the fourth row is outside the grid");
+        frame(vec![button(center(2) + egui::vec2(0., 3.), false)]);
+        assert_eq!(chosen(), BTreeSet::from([0, 1]));
+        assert!(app.ai_image.sent.is_empty());
     }
 
     #[test]
