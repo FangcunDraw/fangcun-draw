@@ -37,10 +37,14 @@ fn step_label(index: usize, intent: Intent, count: usize) -> String {
                 ("n", &n),
             ],
         ),
-        Intent::ScaleFont { factor } => trf(
-            "assistant.sequence_step_font",
-            &[("i", &i), ("factor", &format!("{factor:.2}")), ("n", &n)],
-        ),
+        Intent::ScaleFont { factor } => {
+            // Two decimal places in the card's percentage need four in the multiplier.
+            let factor = egui::emath::format_with_decimals_in_range(factor, 2..=4);
+            trf(
+                "assistant.sequence_step_font",
+                &[("i", &i), ("factor", &factor), ("n", &n)],
+            )
+        }
     }
 }
 
@@ -333,6 +337,25 @@ mod tests {
         assert_eq!(move_arrow(MoveDirection::Down, 2.), egui::vec2(0., 14.));
         assert_eq!(move_arrow(MoveDirection::Up, -10.), egui::vec2(0., 14.));
         assert_eq!(move_arrow(MoveDirection::Left, -3.), egui::vec2(14., 0.));
+    }
+
+    #[test]
+    fn checklist_preserves_fractional_font_percentages_from_cards() {
+        use crate::assistant::workflow_cards::{WorkflowCard, WorkflowTemplate};
+
+        let mut card = WorkflowCard::for_template(WorkflowTemplate::TitleUpFontScale);
+        for (percent, expected) in [(0.25, "1.0025"), (-0.01, "0.9999"), (20.0, "1.20")] {
+            card.params.font_percent = percent;
+            let text = card.instruction().expect("valid card");
+            let steps = crate::assistant::intent::parse_all(&text).expect("card steps");
+            assert_eq!(
+                step_label(1, steps[1], 1),
+                trf(
+                    "assistant.sequence_step_font",
+                    &[("i", "2"), ("factor", expected), ("n", "1")],
+                )
+            );
+        }
     }
 
     fn example() -> (App, ShapeId) {
