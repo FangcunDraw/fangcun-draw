@@ -463,6 +463,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut TrackerDialog, close:
 /// total. A click selects a row, a double click makes its task active.
 fn table(app: &mut App, ui: &mut Ui, st: &mut TrackerDialog) {
     let tz = tt::local_zone();
+    let format = crate::ui::time_text::DisplayFormat::current();
     let width = table_width();
     let tracker = app.doc().time_tracker.clone();
     let pending = app.tracker.pending;
@@ -553,8 +554,9 @@ fn table(app: &mut App, ui: &mut Ui, st: &mut TrackerDialog) {
                         Tokens::text(),
                         false,
                     );
-                    let date =
-                        |s: Option<i64>| s.map(|s| tt::date_time(s, &tz)).unwrap_or_default();
+                    let date = |s: Option<i64>| {
+                        s.map(|s| format.date_time(s, &tz)).unwrap_or_default()
+                    };
                     cell(p, r, 3, &date(task.start), Tokens::text(), false);
                     cell(p, r, 4, &date(task.finish), Tokens::text(), false);
                     if resp.clicked() {
@@ -715,6 +717,28 @@ mod tests {
         app.add_tracked_task();
         app.add_tracked_task();
         app
+    }
+
+    #[test]
+    fn switching_language_redraws_dates_but_keeps_editable_values() {
+        let mut app = app_with_tasks();
+        let mut st = TrackerDialog::default();
+        let ctx = crate::theme::ui_context();
+        let raw = "2025-10-09 12:30";
+        let seconds = tt::parse_date_time(raw, &tt::local_zone()).unwrap().unwrap();
+        app.edit_time_tracker(|t| t.tasks[0].start = Some(seconds));
+        let revision = app.engine.revision();
+        for (language, expected) in [("en", "10/09/2025 12:30"), ("de", "09.10.2025 12:30")] {
+            crate::i18n::with_thread_language(language, || {
+                let mut out = ctx.run_ui(Default::default(), |ui| table(&mut app, ui, &mut st));
+                out.textures_delta.clear();
+                assert!(out.shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == expected)
+                }));
+                assert_eq!(TrackerDialog::values(&app, Some(0))[2], raw);
+                assert_eq!(app.engine.revision(), revision);
+            });
+        }
     }
 
     #[test]

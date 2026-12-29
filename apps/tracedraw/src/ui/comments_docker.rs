@@ -60,6 +60,7 @@ pub fn comments_docker(app: &mut App, ui: &mut Ui) {
     ui.separator();
 
     let tz = crate::time_tracker::local_zone();
+    let format = crate::ui::time_text::DisplayFormat::current();
     let comments = app.doc().comments.clone();
     let page_no = |page| {
         app.doc()
@@ -76,8 +77,8 @@ pub fn comments_docker(app: &mut App, ui: &mut Ui) {
         trf(
             "comments.count",
             &[
-                ("n", &open.to_string()),
-                ("all", &comments.len().to_string()),
+                ("n", &format.number(&open.to_string())),
+                ("all", &format.number(&comments.len().to_string())),
             ],
         ),
     );
@@ -121,7 +122,7 @@ pub fn comments_docker(app: &mut App, ui: &mut Ui) {
                                 .strong(),
                         );
                         ui.label(RichText::new(&c.author).strong());
-                        dim(ui, crate::time_tracker::date_time(c.time, &tz));
+                        dim(ui, format.date_time(c.time, &tz));
                         dim(
                             ui,
                             trf(
@@ -170,7 +171,7 @@ pub fn comments_docker(app: &mut App, ui: &mut Ui) {
                         ui.horizontal_wrapped(|ui| {
                             ui.add_space(12.0);
                             ui.label(RichText::new(&r.author).strong().size(12.0));
-                            dim(ui, crate::time_tracker::date_time(r.time, &tz));
+                            dim(ui, format.date_time(r.time, &tz));
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.add_space(12.0);

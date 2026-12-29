@@ -7,6 +7,7 @@ use crate::settings::RecentFile;
 use crate::theme::Tokens;
 use crate::ui::btn_icons::IconUi;
 use crate::ui::icons;
+use crate::ui::time_text::DisplayFormat;
 use crate::ui::tips::RichTip;
 use egui::Ui;
 
@@ -97,7 +98,8 @@ pub(crate) fn release_page(version: &str) -> String {
 
 /// The heading of a release's row: version, date and title.
 fn news_heading(r: &Release) -> String {
-    format!("{}  \u{b7}  {}  \u{b7}  {}", r.version, r.date, tr(r.title))
+    let date = DisplayFormat::current().date(r.date);
+    format!("{}  \u{b7}  {date}  \u{b7}  {}", r.version, tr(r.title))
 }
 
 /// The id of a release's row in the What's New history.
@@ -742,7 +744,11 @@ fn recent_documents(app: &mut App, ui: &mut Ui, phone: bool) {
     // over the folder.
     let table = !phone && ui.available_width() >= TABLE_MIN_WIDTH;
     let tz = jiff::tz::TimeZone::system();
-    let look = RowLook { table, tz: &tz };
+    let look = RowLook {
+        table,
+        tz: &tz,
+        format: DisplayFormat::current(),
+    };
     if app.settings.recent_as_tiles {
         // On small screens each tile gets the full width of one row.
         if phone {
@@ -868,6 +874,7 @@ const TABLE_COLUMNS: [(&str, f32); 4] = [
 /// How the recent rows are laid out this frame.
 struct RowLook<'a> {
     table: bool,
+    format: DisplayFormat,
     /// The time zone the last edits are shown in.
     tz: &'a jiff::tz::TimeZone,
 }
@@ -962,6 +969,15 @@ fn recent_folder(path: &std::path::Path, width: f32) -> String {
     crate::files::elide_middle(&text, (width / advance).clamp(3.0, 48.0) as usize)
 }
 
+fn recent_size(bytes: u64, format: DisplayFormat) -> String {
+    let size = crate::export::human_size(usize::try_from(bytes).unwrap_or(usize::MAX));
+    if let Some((number, unit)) = size.split_once(' ') {
+        format!("{} {unit}", format.number(number))
+    } else {
+        size
+    }
+}
+
 /// A row retains the size and date columns when there is room (#1675).
 fn recent_row(app: &mut App, ui: &mut Ui, r: &RecentFile, look: &RowLook) -> RecentAction {
     const X: f32 = RECENT_X;
@@ -999,11 +1015,11 @@ fn recent_row(app: &mut App, ui: &mut Ui, r: &RecentFile, look: &RowLook) -> Rec
             .unwrap_or_default();
         let size = info
             .size
-            .map(|b| crate::export::human_size(usize::try_from(b).unwrap_or(usize::MAX)))
+            .map(|b| recent_size(b, look.format))
             .unwrap_or_default();
         let date = info
             .modified
-            .map(|t| crate::time_tracker::date_time(t, look.tz))
+            .map(|t| look.format.date_time(t, look.tz))
             .unwrap_or_default();
         let columns = table_columns(rect.left(), rect.right());
         let cells = [
@@ -1432,12 +1448,36 @@ mod tests {
         })
     }
 
+    #[test]
+    fn recent_sizes_and_release_dates_follow_the_language_without_changing_the_source() {
+        let release = Release {
+            version: "1.2.3",
+            date: "2024-02-29",
+            title: "welcome.title",
+            body: "welcome.title",
+        };
+        for (language, size, date) in [
+            ("en", "1,500.0 MB", "02/29/2024"),
+            ("de", "1.500,0 MB", "29.02.2024"),
+        ] {
+            crate::i18n::with_thread_language(language, || {
+                assert_eq!(recent_size(1500 * 1024 * 1024, DisplayFormat::current()), size);
+                assert!(news_heading(&release).contains(date));
+                assert_eq!(release.date, "2024-02-29");
+            });
+        }
+    }
+
     /// #1675: with room, the recent documents are a table across the
     /// window under a header (name, location, size, last edit), the size
     /// and date read from the disk off the window's thread; a missing
     /// file shows neither.
     #[test]
     fn the_recent_documents_are_a_table_with_size_and_date() {
+        crate::i18n::with_thread_language("en", check_recent_table);
+    }
+
+    fn check_recent_table() {
         if crate::files::WEB {
             return;
         }
@@ -1491,7 +1531,7 @@ mod tests {
         }
         assert!(shown.contains(&size), "the size: {shown:?}");
         let info = crate::file_presence::info(&here).expect("read");
-        let date = crate::time_tracker::date_time(
+        let date = DisplayFormat::current().date_time(
             info.modified.expect("a date"),
             &jiff::tz::TimeZone::system(),
         );
