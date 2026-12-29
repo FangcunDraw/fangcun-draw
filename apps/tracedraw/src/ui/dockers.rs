@@ -2499,6 +2499,19 @@ fn properties(app: &mut App, ui: &mut Ui) {
             let reset = jump.is_some_and(|i| (i == 0) == (k == paint::Kind::Fill));
             paint::stack(app, ui, first, base.as_ref().unwrap_or(first), k, reset)
         });
+        // Keep the base paint's object opacity beside the stack, before the
+        // long outline editor and outside its fixed-width scroll area. The
+        // full slider and value box should fit the visible panel width.
+        if let Some(k) = kind.filter(|_| extra.is_none()) {
+            if k == paint::Kind::Outline {
+                if classic {
+                    ui.separator();
+                } else {
+                    group_heading(ui, "docker.group_opacity");
+                }
+            }
+            object_opacity_row(app, ui, id);
+        }
         // Keep the live effect rows above the scrolled bitmap settings.
         // A clip frame can store its effects on the frame itself (#6182).
         let wearer = (id == "effects").then(|| effects_wearer(first));
@@ -2598,12 +2611,6 @@ fn properties(app: &mut App, ui: &mut Ui) {
                         (None, false) => app.end_arrow_preview(),
                     }
                 }
-                if classic {
-                    ui.separator();
-                } else {
-                    group_heading(ui, "docker.group_opacity");
-                }
-                object_opacity_row(app, ui, "outline");
                 // Overprint and the dialog's button on one row (#1200).
                 let row = |app: &mut App, ui: &mut Ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -2678,7 +2685,6 @@ fn properties(app: &mut App, ui: &mut Ui) {
                         app.patch_selection_fill(&old, &fill, &touched);
                     }
                 }
-                object_opacity_row(app, ui, "fill");
                 mesh_node_transparency_row(app, ui);
                 fill_winding_row(app, ui);
                 // Overprint and the dialog's button on one row (#1200).
@@ -8624,6 +8630,43 @@ pub(crate) mod tests {
         assert_eq!(outline_paint_of(&s), Fill::Solid(blue));
         assert_eq!(fountain_kind_key(FountainKind::Shaped), "fill.shaped");
         assert_ne!(tr("fill.shaped"), "fill.shaped");
+    }
+
+    #[test]
+    fn a_narrow_paint_section_keeps_the_whole_opacity_rail_in_reach() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(10.0, 10.0, 60.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.select(vec![id]);
+        app.apply_fill(Fill::Solid(tracedraw_core::Color::BLACK));
+        let panel = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(180.0, 720.0));
+        for section in ["fill", "outline"] {
+            let ctx = crate::theme::ui_context();
+            pick_section(&mut app, section, &PROPERTIES_SECTIONS, false);
+            for frame in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(panel),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    properties(&mut app, ui);
+                    if frame == 1 {
+                        let rail = crate::ui::slider::rail_id(&ctx, &tr("docker.object_opacity"))
+                            .expect("object opacity");
+                        let response = ctx.read_response(rail).expect("opacity rail");
+                        assert!(response.rect.is_positive(), "{section}");
+                        assert!(panel.contains_rect(response.rect), "{section}: {:?}", response.rect);
+                        assert!(response.interact_rect.contains_rect(response.rect), "{section}");
+                    }
+                });
+                out.textures_delta.clear();
+            }
+        }
     }
 
     /// The Properties docker has the same titled sections with and without
