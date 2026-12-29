@@ -53,7 +53,7 @@ fn hovering_a_card_changes_only_the_display_until_exit() {
     app.settings.theme = Theme::Light.id().into();
     app.settings.follow_high_contrast = false;
     let draw = |app: &mut super::App, events| {
-        let _ = ctx.run_ui(
+        let mut out = ctx.run_ui(
             RawInput {
                 events,
                 focused: true,
@@ -63,6 +63,7 @@ fn hovering_a_card_changes_only_the_display_until_exit() {
                 super::theme_cards(ui, Theme::Light, &mut app.settings.theme);
             },
         );
+        out.textures_delta.clear();
     };
     draw(&mut app, vec![]);
     let id = Id::new(("options_dialog_test_control", Theme::Dark.id()));
