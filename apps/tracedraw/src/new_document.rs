@@ -123,6 +123,9 @@ pub struct NewDocSettings {
     /// A built-in preset id, a saved preset's name, or [`CUSTOM`].
     pub preset: String,
     pub pages: u32,
+    pub bleed_mm: f64,
+    /// Most recently created trim sizes in millimetres, orientation included.
+    pub recent_sizes: Vec<[f64; 2]>,
     pub values: PresetValues,
     pub rgb_profile: String,
     pub cmyk_profile: String,
@@ -138,6 +141,8 @@ impl Default for NewDocSettings {
         NewDocSettings {
             preset: Destination::Default.id().into(),
             pages: 1,
+            bleed_mm: 0.0,
+            recent_sizes: Vec::new(),
             values: PresetValues::default(),
             rgb_profile: "sRGB IEC61966-2.1".into(),
             cmyk_profile: "Generic CMYK (open)".into(),
@@ -170,6 +175,14 @@ const RESOLUTIONS: [f64; 9] = [
 ];
 
 impl NewDocSettings {
+    fn remember_size(&mut self, size: Size) {
+        let entry = [size.width, size.height];
+        self.recent_sizes
+            .retain(|&[w, h]| (w - size.width).abs() > 0.001 || (h - size.height).abs() > 0.001);
+        self.recent_sizes.insert(0, entry);
+        self.recent_sizes.truncate(4);
+    }
+
     /// A drawing with these settings.
     pub fn build(&self, name: String) -> Document {
         let size = Size::new(
@@ -177,6 +190,7 @@ impl NewDocSettings {
             self.values.height_mm.max(1.0),
         );
         let mut doc = App::localized_document(name, size);
+        doc.metadata.bleed = self.bleed_mm.max(0.0);
         let extra = self.pages.clamp(1, 999) - 1;
         for _ in 0..extra {
             let n = doc.pages.len() + 1;
@@ -306,6 +320,12 @@ impl NewDocState {
         self.settings.refresh_preset();
     }
 
+    fn recall_size(&mut self, [w, h]: [f64; 2], saved: &[crate::settings::PageSizePreset]) {
+        self.settings.values.width_mm = w;
+        self.settings.values.height_mm = h;
+        self.match_page_size(saved);
+    }
+
     fn apply_preset(&mut self, name: &str) {
         if let Some(values) = self.settings.preset_values(name) {
             self.settings.values = values;
@@ -324,6 +344,47 @@ const WIDE: f32 = 231.0;
 const NUMBER_W: f32 = 100.0;
 const BODY_COLLAPSED: f32 = 474.0;
 const COLOR_ROWS: f32 = 4.0;
+
+const CARD_W: f32 = 202.0;
+
+fn size_cards(
+    ui: &mut Ui,
+    st: &mut NewDocState,
+    wide: bool,
+    saved: &[crate::settings::PageSizePreset],
+) {
+    use crate::ui::chrome;
+    let origin = ui.max_rect().min;
+    let groups = [
+        ("newdoc.iso_paper", [(210., 297.), (297., 420.)]),
+        ("newdoc.na_paper", [(215.9, 279.4), (215.9, 355.6)]),
+        ("newdoc.photo_sizes", [(100., 150.), (130., 180.)]),
+    ];
+    for (i, (key, sizes)) in groups.into_iter().enumerate() {
+        let x = if wide { 14. } else { 10. + i as f32 * 155. };
+        let y = if wide { 23. + i as f32 * 144. } else { 23. };
+        chrome::heading(ui, origin + egui::vec2(x, y), &tr(key));
+        for (j, (w, h)) in sizes.into_iter().enumerate() {
+            let size = Size::new(w, h);
+            let name = crate::ui::dialogs::paper_name(size, saved);
+            let label = format!("▯ {} × {} mm", w, h);
+            let text = match &name {
+                Some(n) if wide => format!("{n}\n{label}"),
+                _ => label,
+            };
+            let rect = egui::Rect::from_min_size(
+                origin + egui::vec2(x, y + 16. + j as f32 * 50.),
+                egui::vec2(if wide { 180. } else { 148. }, 44.),
+            );
+            if chrome::button_at(ui, rect, &text)
+                .rich_tip(format!("{} · {text}", tr(key)))
+                .clicked()
+            {
+                st.set_page_size(name.as_deref().unwrap_or(CUSTOM), size);
+            }
+        }
+    }
+}
 
 /// Draw the dialog; `close` is set when it should go away.
 pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, close: &mut bool) {
@@ -344,14 +405,24 @@ pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, c
     } else {
         0.0
     };
-    let height = chrome::TITLE_BAR + BODY_COLLAPSED + extra + saving;
+    let wide = ctx.content_rect().width() >= DIALOG_W + CARD_W + 16.;
+    let side = if wide { CARD_W } else { 0. };
+    let top = if wide { 0. } else { 140. };
+    let recent = if st.settings.recent_sizes.is_empty() {
+        0.
+    } else {
+        100.
+    };
+    let height = chrome::TITLE_BAR + BODY_COLLAPSED + extra + saving + top + recent + ROW_PITCH;
     let x_closed = chrome::dialog(
         ctx,
         "new_document_dialog",
         &tr("dialog.create_new_document"),
-        egui::vec2(DIALOG_W, height),
+        egui::vec2(DIALOG_W + side, height),
         |ui| {
-            let body = ui.max_rect();
+            size_cards(ui, st, wide, &saved_sizes);
+            let mut body = ui.max_rect();
+            body.min += egui::vec2(side, top);
             let at = |x: f32, y: f32| body.min + egui::vec2(x, y);
             let field = |x: f32, y: f32, w: f32| {
                 egui::Rect::from_min_size(at(x, y), egui::vec2(w, FIELD_H))
@@ -477,7 +548,33 @@ pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, c
             y += ROW_PITCH + 42.0;
             chrome::heading(ui, at(14.0, y - 16.0), &tr("newdoc.dimensions"));
             dimensions(ui, st, body, y, &saved_sizes);
-            y += 5.0 * ROW_PITCH + 26.0;
+            y += 5.0 * ROW_PITCH;
+            chrome::label_right(
+                ui,
+                body.left() + LABEL_RIGHT,
+                at(0., y + 14.).y,
+                &tr("options.bleed"),
+            );
+            let bleed = field(FIELD_X, y, NUMBER_W);
+            if let Some(mm) = chrome::spin_field(
+                ui,
+                "newdoc_bleed",
+                bleed,
+                st.settings.bleed_mm,
+                2,
+                "mm",
+                0.1,
+                0.0..=1.0e7,
+            ) {
+                st.settings.bleed_mm = mm;
+            }
+            tip(
+                ui,
+                bleed,
+                "newdoc_bleed",
+                &crate::ui::tips::pair("options.bleed", "options.bleed_tip"),
+            );
+            y += ROW_PITCH + 26.0;
             // Colour settings: a bold header with a triangle; open, the
             // profiles and the intent.
             let header = egui::Rect::from_min_size(at(14.0, y - 10.0), egui::vec2(200.0, 22.0));
@@ -520,6 +617,25 @@ pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, c
             if st.color_settings_open {
                 color_settings(ui, st, body, y);
                 y += COLOR_ROWS * ROW_PITCH;
+            }
+            if recent > 0. {
+                chrome::heading(ui, at(14., y + 8.), &tr("newdoc.recent_sizes"));
+                let sizes = st.settings.recent_sizes.iter().take(4).copied().collect::<Vec<_>>();
+                for (i, [w, h]) in sizes.into_iter().enumerate() {
+                    let label = format!("↶ {w:.2} × {h:.2} mm");
+                    let rect = field(
+                        14. + (i % 2) as f32 * 228.,
+                        y + 24. + (i / 2) as f32 * ROW_PITCH,
+                        222.,
+                    );
+                    if chrome::button_at(ui, rect, &label)
+                        .rich_tip(format!("{} · {label}", tr("newdoc.recent_sizes")))
+                        .clicked()
+                    {
+                        st.recall_size([w, h], &saved_sizes);
+                    }
+                }
+                y += recent;
             }
             // The bottom row.
             let help = egui::Rect::from_min_size(at(14.0, y), egui::vec2(FIELD_H, FIELD_H));
@@ -589,6 +705,8 @@ pub fn create(app: &mut App, st: &NewDocState) {
     app.open_document(doc, None);
     app.units = Units::from_id(&st.settings.values.units);
     app.settings.new_document = st.settings.clone();
+    let size = app.page_size();
+    app.settings.new_document.remember_size(size);
     if st.dont_show {
         app.settings.show_new_document_dialog = false;
     }
@@ -1232,6 +1350,57 @@ mod tests {
         st.settings.values.width_mm = 100.0;
         st.match_page_size(&[]);
         assert_eq!(st.settings.values.page_size, CUSTOM);
+    }
+
+    #[test]
+    fn wizard_remembers_created_sizes_without_overwriting_other_fields() {
+        let mut app = App::headless();
+        let old: NewDocSettings = serde_json::from_str("{}").unwrap();
+        assert!(old.recent_sizes.is_empty());
+        assert_eq!(old.bleed_mm, 0.0);
+        let mut st = NewDocState::from_settings(&old, "Cards".into());
+        st.set_page_size("A3", Size::new(297., 420.));
+        st.settings.pages = 3;
+        st.settings.bleed_mm = 3.5;
+        create(&mut app, &st);
+        assert_eq!(app.doc().metadata.bleed, 3.5);
+        assert_eq!(app.doc().pages[2].size.width, 297.);
+        let json = serde_json::to_string(&app.settings.new_document).unwrap();
+        let mut loaded: NewDocSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.recent_sizes, vec![[297., 420.]]);
+        for w in [123., 124., 125., 126., 124.] {
+            loaded.remember_size(Size::new(w, 90.));
+        }
+        assert_eq!(loaded.recent_sizes.len(), 4);
+        assert_eq!(loaded.recent_sizes[3], [123., 90.]);
+        st.recall_size(loaded.recent_sizes[0], &[]);
+        assert_eq!(st.settings.preset, CUSTOM);
+        create(&mut app, &st);
+        assert_eq!(app.doc().pages.len(), 3);
+        assert_eq!(app.doc().metadata.bleed, 3.5);
+        assert_eq!(app.page_size().width, 124.);
+        assert_eq!(app.page_size().height, 90.);
+    }
+
+    #[test]
+    fn narrow_wizard_renders_history_without_recording_a_size() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let mut st = NewDocState::from_settings(&app.settings.new_document, "Draft".into());
+        st.settings.remember_size(Size::new(180., 130.));
+        let mut close = false;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(520., 640.),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| {
+            new_document_dialog(&mut app, &ui.ctx().clone(), &mut st, &mut close)
+        });
+        assert!(!close);
+        assert!(app.settings.new_document.recent_sizes.is_empty());
     }
 
     #[test]
