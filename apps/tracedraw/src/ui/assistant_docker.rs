@@ -759,6 +759,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
         let mut stop_clicked = false;
         let mut submit_clicked = false;
         let mut cancel_clicked = false;
+        panel_input::scope::show(app, ui, composing || overlay_open || request_pending);
         let valid_template = variable_preview(app, ui);
         let can_submit =
             valid_template && !composing && !app.assistant_panel.input.trim().is_empty();
