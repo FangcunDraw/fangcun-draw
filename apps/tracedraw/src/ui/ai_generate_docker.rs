@@ -1019,6 +1019,8 @@ fn source(app: &mut App, ui: &mut Ui, mode: Mode) {
 
 #[path = "ai_result_cards.rs"]
 mod result_cards;
+#[path = "ai_result_upscale.rs"]
+mod result_upscale;
 
 #[path = "ai_result_marks.rs"]
 mod result_marks;
@@ -1145,6 +1147,7 @@ fn failed_rows(app: &mut App, ui: &mut Ui) -> bool {
 /// orders it; what it hides stays in the data.
 fn results(app: &mut App, ui: &mut Ui) {
     use result_cards::Action;
+    result_upscale::poll(app, ui.ctx());
     if app.ai_image.results.is_empty() && app.ai_result_marks.store.is_empty() {
         app.ai_result_marks.only_favorites = false;
         return;
@@ -1273,6 +1276,7 @@ fn results(app: &mut App, ui: &mut Ui) {
                     .add_enabled(idle, Ib::new("aigen.make_again"))
                     .rich_tip(tr("aigen.make_again_note"))
                     .clicked();
+                result_upscale::buttons(app, ui);
                 (insert, replace, make_again)
             })
             .inner

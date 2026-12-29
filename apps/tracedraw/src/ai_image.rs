@@ -464,7 +464,7 @@ fn request_count_tracks_batched_images_and_edits() {
     assert_eq!(picture_requests(ImageProvider::OpenRouter, false, 1), 1);
 }
 /// Results kept in the docker.
-const MAX_RESULTS: usize = 12;
+pub(crate) const MAX_RESULTS: usize = 12;
 /// Largest reply taken, in bytes (pictures come as base64).
 const MAX_REPLY: u64 = 64 * 1024 * 1024;
 /// The undo steps.
@@ -1408,6 +1408,7 @@ pub struct ImageSession {
     pub status: ImageStatus,
     /// Newest first.
     pub results: Vec<GenImage>,
+    pub(crate) enlargement: Option<std::sync::mpsc::Receiver<(GenImage, Option<GenImage>)>>,
     /// The candidate previewed in Results. Previewing never changes the drawing.
     pub result_index: usize,
     /// Which results the gallery shows (E105): every attempt, only the
@@ -1507,6 +1508,7 @@ impl Default for ImageSession {
             info: false,
             status: ImageStatus::default(),
             results: Vec::new(),
+            enlargement: None,
             result_index: 0,
             result_filter: ResultFilter::default(),
             result_sort: ResultSort::default(),

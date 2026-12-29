@@ -417,7 +417,7 @@ type NetRef = Arc<()>;
 
 /// The model's network, read once from the downloaded file; none when
 /// it is not downloaded or cannot be read (logged once).
-fn net() -> Option<NetRef> {
+pub(crate) fn net() -> Option<NetRef> {
     #[cfg(target_arch = "wasm32")]
     {
         None
