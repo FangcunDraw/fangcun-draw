@@ -4828,7 +4828,7 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
     // The size takes effect when the slider is let go or the field is
     // left, so the page does not grow under the pointer.
     let pending = ui.id().with("ui_size_pending");
-    if size_steps::show(ui, &mut app.settings.ui_size, &mut app.settings.sharp_ui) {
+    if size_steps::show(ui, &mut app.settings) {
         ui.data_mut(|d| d.remove::<f32>(pending));
     }
     // With the sharp interface on, the size shown is the one the window
