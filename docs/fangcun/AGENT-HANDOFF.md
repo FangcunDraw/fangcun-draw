@@ -17,7 +17,7 @@
 7. **不泄露隐私/密钥**：公开仓库与报告不写本机路径、用户名、邮箱、token；截图裁掉底部 Windows 任务栏（约 42px）；不打印/不提交任何凭据。
 8. **通知协作者用 GitHub**：无 SMTP/Outlook/邮件客户端，不要尝试发普通邮件；在 PR/Issue 评论里 `@liaoyouyue`（GitHub 会自动发送通知邮件）。
 9. 不要删除 `.codebuddy` 目录；临时脚本用 `.py` 文件放在工作区（用完删除），不要留在仓库。
-10. 发布品牌约定：显示名「方寸 Draw / Fangcun Draw」；机器名、`.tdraw`、ProgID、`tracedraw-*` 资产文件名保持上游约定；自动更新器已指向方寸仓库 `mxl2498/fangcun-draw`。
+10. 发布品牌约定：显示名「方寸 Draw / Fangcun Draw」；机器名、`.tdraw`、ProgID、`tracedraw-*` 资产文件名保持上游约定；自动更新器已指向方寸仓库 `FangcunDraw/fangcun-draw`。
 
 ---
 
@@ -25,7 +25,7 @@
 
 ### 1.1 仓库与路径
 - 代码仓库根即本仓库；本地工作区另设 `方寸进度报告/` 存放报告副本
-- 远端：`origin` = https://github.com/mxl2498/fangcun-draw.git ；`upstream` = https://github.com/tracedraw/tracedraw
+- 远端：`origin` = https://github.com/FangcunDraw/fangcun-draw.git ；`upstream` = https://github.com/tracedraw/tracedraw
 - 当前分支：`main`（已同步 `origin/main`，工作树干净），HEAD `a60d13f`
 - 旧本地分支 `fangcun-dev`（0.62 旧系谱，已废弃，不要基于它开发）；已合并的 `feat/*`、`fix/*`、`release/fangcun-branding`、`sync/upstream-0.63` 可不管
 - 推送 git 需要禁用代理参数：
@@ -166,10 +166,10 @@
 - `fangcun-preview.yml`：**仅 `workflow_dispatch`**，输入 `version`（默认 `0.1.0-preview.1`），在 windows-latest 云编译 `tracedraw`、`tracedraw-cli`、`tracedraw-thumbnailer`，ISCC 打包安装程序 + 便携 zip，上传 Artifacts 并发布预发布 Release `preview-v<version>`（会先删同名旧 release）。
 - 触发方式（GitHub API，POST）：
   ```
-  POST https://api.github.com/repos/mxl2498/fangcun-draw/actions/workflows/fangcun-preview.yml/dispatches
+  POST https://api.github.com/repos/FangcunDraw/fangcun-draw/actions/workflows/fangcun-preview.yml/dispatches
   {"ref":"main","inputs":{"version":"0.1.0-preview.2"}}
   ```
-- 品牌/链接已改方寸：`packaging/windows/tracedraw.iss`（显示名 方寸 Draw / 安装目录 Fangcun Draw / 独立 AppId；`OutputBaseFilename=tracedraw-...` 保持）、`updates.rs` 的 `LATEST_URL`/`RELEASES_PAGE` 指向 `mxl2498/fangcun-draw`、帮助/崩溃/欢迎页链接、24 语言包 `dialog.no_window` 链接、Issue 模板、`build.yml` release 文案。
+- 品牌/链接已改方寸：`packaging/windows/tracedraw.iss`（显示名 方寸 Draw / 安装目录 Fangcun Draw / 独立 AppId；`OutputBaseFilename=tracedraw-...` 保持）、`updates.rs` 的 `LATEST_URL`/`RELEASES_PAGE` 指向 `FangcunDraw/fangcun-draw`、帮助/崩溃/欢迎页链接、24 语言包 `dialog.no_window` 链接、Issue 模板、`build.yml` release 文案。
 
 ---
 
@@ -188,13 +188,13 @@ git -c user.name="mxl2498" -c user.email="mxl2498@users.noreply.github.com" comm
 git -c http.https://github.com/.proxy= -c http.proxy= -c https.proxy= push -u origin feat/<task-name>
 ```
 然后用 Python 脚本（写临时 `.py` 文件，**不要用 bash 双引号 -c 嵌反引号**）：
-1. `POST /repos/mxl2498/fangcun-draw/pulls`，`{"title": "...", "head": "feat/<task-name>", "base": "main", "body": "..."}`；
+1. `POST /repos/FangcunDraw/fangcun-draw/pulls`，`{"title": "...", "head": "feat/<task-name>", "base": "main", "body": "..."}`；
 2. 轮询 `GET /pulls/<n>` 直到 `mergeable` 非 None；若 `True`（`mergeable_state` clean）：
 3. `PUT /pulls/<n>/merge`，`{"commit_title": "Merge pull request #<n>: ...", "commit_message": "...", "merge_method": "merge", "expected_head_sha": "<head sha>"}`；
 4. 回本地：`git fetch origin main -q && git checkout main -q && git merge --ff-only origin/main -q`。
 
 ### 4.2 查云端 CI / 拉失败日志（不本地编译时的唯一报错来源）
-- 某 SHA 的检查：`GET /repos/mxl2498/fangcun-draw/commits/<sha>/check-runs?per_page=50`（每个 name 取 `started_at` 最新一条；`conclusion == 'skipped'` 忽略）。关注：`test`、`app-test-shard (0..3)`、`app-test`、`merged-work`。
+- 某 SHA 的检查：`GET /repos/FangcunDraw/fangcun-draw/commits/<sha>/check-runs?per_page=50`（每个 name 取 `started_at` 最新一条；`conclusion == 'skipped'` 忽略）。关注：`test`、`app-test-shard (0..3)`、`app-test`、`merged-work`。
 - 某分支最新 workflow run：`GET /actions/runs?branch=<branch>&per_page=10`（筛 `name == 'build'`）；jobs：`GET /actions/runs/<run_id>/jobs?per_page=30`（找 `conclusion == 'failure'` 的 job，其 `id` 即 job_id）。
 - 下载日志：`GET /actions/jobs/<job_id>/logs`，会 302 到 zip：用自定义 `HTTPRedirectHandler`，**重定向请求必须去掉 `Authorization` 头**（否则 401）；返回 zip（`PK`）时 `zipfile` 解压拼成一个文本；每行去掉时间戳前缀（`re.sub(r'^\S*Z ', '', line)`）后搜：
   - 编译错误：`error[E....]`、`error:`、`could not compile`（注意有时错误在日志中段，不能只看尾部）
@@ -210,7 +210,7 @@ git -c http.https://github.com/.proxy= -c http.proxy= -c https.proxy= push -u or
    "/c/Program Files/Google/Chrome/Application/chrome.exe" --headless=new --disable-gpu --no-proxy-server \
      --hide-scrollbars --window-size=1440,1000 --virtual-time-budget=12000 \
      --screenshot="方寸进度报告\\img\\pr<N>-merged.png" \
-     "https://github.com/mxl2498/fangcun-draw/pull/<N>"
+     "https://github.com/FangcunDraw/fangcun-draw/pull/<N>"
    ```
    PowerShell 下 `& chrome ...` 会立刻返回（chrome 子进程还没写完文件），要用 `Start-Process -FilePath <chrome> -ArgumentList @(...) -Wait -NoNewWindow`；截图后打开图片确认显示的是 PR 页面且已合并。
 4. 写 `docs/fangcun/reports/progress-0N.html`（复用 05/06/07 的 CSS 与结构：KPI 卡片、进度条、PR 表格+截图网格、各任务实现/测试说明、验证与如实记录、任务明细表、下一步；页脚日期）。
@@ -252,7 +252,7 @@ git -c http.https://github.com/.proxy= -c http.proxy= -c https.proxy= push -u or
 
 ---
 
-## 6. 常用 GitHub API 速查（repo = `mxl2498/fangcun-draw`）
+## 6. 常用 GitHub API 速查（repo = `FangcunDraw/fangcun-draw`）
 - 列表/状态：`GET /pulls?state=open`、`GET /pulls/<n>`、`GET /commits/<sha>/check-runs?per_page=50`
 - 创建 PR：`POST /pulls` `{title, head, base:"main", body}`
 - 合并 PR：`PUT /pulls/<n>/merge` `{commit_title, commit_message, merge_method:"merge", expected_head_sha}`
@@ -270,7 +270,7 @@ git -c http.https://github.com/.proxy= -c http.proxy= -c https.proxy= push -u or
 - 命令映射：`docs/fangcun/a03-command-map.md`
 - 路线图：`docs/fangcun/ROADMAP.md`；状态记录：`HANDOFF.md`；任务表：`docs/fangcun/DesignTasks-v1.1.csv`
 - 协作者：`liaoyouyue`（GitHub 用户名 liaoyouyue，通过 GitHub @提及评论通知）
-- 公开仓库：https://github.com/mxl2498/fangcun-draw
+- 公开仓库：https://github.com/FangcunDraw/fangcun-draw
 - 工具链环境：Windows（Python 3 + PyYAML/PIL；headless Chrome；git）
 - 进度报告：`docs/fangcun/reports/progress-01..08.html`
 

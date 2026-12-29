@@ -2,7 +2,7 @@
 
 不会写代码也能参加。你可以试用软件、反馈问题，或者让 AI 帮你完成一个开发任务。
 
-[查看任务讨论](https://github.com/mxl2498/fangcun-draw/issues) · [查看大家正在做的改动](https://github.com/mxl2498/fangcun-draw/pulls) · [下载预览版](https://github.com/mxl2498/fangcun-draw/releases)
+[查看任务讨论](https://github.com/FangcunDraw/fangcun-draw/issues) · [查看大家正在做的改动](https://github.com/FangcunDraw/fangcun-draw/pulls) · [下载预览版](https://github.com/FangcunDraw/fangcun-draw/releases)
 
 ## 第一步　复制下面的指令给 AI
 
@@ -11,7 +11,7 @@
 ```text
 我想加入方寸 Draw，请用简单的中文帮我完成第一次贡献。
 我不熟悉 GitHub。能代办的请在授权范围内直接做。
-项目地址 https://github.com/mxl2498/fangcun-draw
+项目地址 https://github.com/FangcunDraw/fangcun-draw
 请认准这个仓库，不要向原版 tracedraw/tracedraw 提交。
 
 【第一轮只读，先帮我选任务】
@@ -48,7 +48,7 @@
    解释 DCO 署名的含义。经我本人确认并授权后，
    用我的 GitHub 身份和隐私邮箱、英文提交信息及
    Signed-off-by 署名提交，推送任务分支。
-   向 mxl2498/fangcun-draw 的 main 提交 PR（合并申请）。
+   向 FangcunDraw/fangcun-draw 的 main 提交 PR（合并申请）。
    关联任务帖，核对目标和文件，把链接发给我。
 9. 不直接推送 main，不强推、不合并、不发布、不替人署名。
    不改其他平台的发布流程。未经许可不付费。
@@ -83,7 +83,7 @@
 ## 怎样知道自己参与成功了？
 
 - 做测试，拿到能打开的反馈帖或评论链接。
-- 做开发，拿到能打开的 PR 链接，确认目标是 mxl2498/fangcun-draw 的 main。
+- 做开发，拿到能打开的 PR 链接，确认目标是 FangcunDraw/fangcun-draw 的 main。
 
 把链接发给一起协作的人，告诉大家你做了哪一项、还有什么没验证。提交 PR 后还要等维护者审核，软件更新要等正式发布。
 
