@@ -281,7 +281,7 @@ impl PlanContext {
 pub struct BoundPlan {
     /// The alias-level plan it was bound from.
     pub spec: PlanSpec,
-    /// The steps with real ids, ready for `batch::execute`.
+    /// Real ids and engine-space offsets, ready for `batch::execute`.
     pub steps: Vec<BatchStep>,
 }
 
@@ -505,7 +505,13 @@ impl PlanSpec {
                 ids.push(entry.id);
             }
             let bound = match step.op {
-                PlanOp::Move { dx_mm, dy_mm } => BatchStep::Move { ids, dx_mm, dy_mm },
+                // Schema 1 is Y-down. Convert the displacement once at binding,
+                // leaving the original spec and the engine's Y-up convention intact.
+                PlanOp::Move { dx_mm, dy_mm } => BatchStep::Move {
+                    ids,
+                    dx_mm,
+                    dy_mm: -dy_mm,
+                },
                 PlanOp::ScaleFont { factor } => BatchStep::ScaleFont { ids, factor },
             };
             steps.push(bound);
@@ -800,7 +806,7 @@ mod tests {
             BatchStep::Move {
                 ids: vec![ShapeId(1)],
                 dx_mm: 0.0,
-                dy_mm: -3.0
+                dy_mm: 3.0
             }
         );
         assert_eq!(
@@ -813,6 +819,7 @@ mod tests {
         assert_eq!(bound.target_ids(), BTreeSet::from([ShapeId(1)]));
 
         let spec = parse(SAMPLE).expect("parsed");
+        assert_eq!(bound.spec, spec);
         assert_eq!(spec.steps.len(), 2);
         assert_eq!(spec.steps[0].ids, vec!["t1".to_string()]);
         assert_eq!(
@@ -1258,6 +1265,64 @@ mod app_tests {
         (a - b).abs() < 0.01
     }
 
+    // Preview the same bound steps on an isolated copy using the actual batch executor.
+    fn isolated_preview(app: &App, bound: &BoundPlan) -> App {
+        let mut copy = App::headless();
+        copy.engine = tracedraw_core::Engine::new(app.doc().clone());
+        copy.page = app.page;
+        copy.select(app.selection.clone());
+        let plan = bound
+            .clone()
+            .into_plan(17, SelectionSnapshot::take(&copy))
+            .expect("preview plan");
+        assert_eq!(batch::execute(&mut copy, &plan), Ok(1));
+        copy
+    }
+
+    #[test]
+    fn a_positive_wire_move_previews_and_applies_right_and_down() {
+        let mut app = App::headless();
+        let id = rect(&mut app);
+        app.select(vec![id]);
+        let ctx = PlanContext::take(&app, "d2");
+        let json = plan_json(
+            "d2",
+            &ctx.page,
+            ctx.revision,
+            r#"["r1"]"#,
+            "selection",
+            r#"[{"op":"move","ids":["r1"],"dx_mm":2,"dy_mm":4.5}]"#,
+        );
+        let bound = validate(&json, &ctx).expect("valid move");
+        let bounds = |app: &App| app.doc().shape_on_page(id).expect("rect").bounds();
+        let before = bounds(&app);
+        let undo = app.engine.undo_len();
+        let preview = isolated_preview(&app, &bound);
+        let shown = bounds(&preview);
+        assert_eq!(shown, Rect::new(12.0, 5.5, 42.0, 25.5));
+        let delta = app.view.rect_to_screen(shown).min - app.view.rect_to_screen(before).min;
+        assert!((delta.x - 2.0 * app.view.zoom).abs() < 0.01);
+        assert!((delta.y - 4.5 * app.view.zoom).abs() < 0.01);
+        assert_eq!(bounds(&app), before);
+        assert_eq!(app.engine.revision(), ctx.revision);
+        let plan = bound
+            .into_plan(17, SelectionSnapshot::take(&app))
+            .expect("batch plan");
+        assert_eq!(batch::execute(&mut app, &plan), Ok(1));
+        assert_eq!(bounds(&app), shown);
+        assert_eq!(app.engine.undo_len(), undo + 1);
+        app.undo();
+        assert_eq!(bounds(&app), before);
+    }
+
+    fn text_anchor(app: &App, id: ShapeId) -> Point {
+        let shape = app.doc().shape_on_page(id).expect("text");
+        let ShapeKind::Text { origin, .. } = &shape.kind else {
+            panic!("text expected");
+        };
+        shape.transform * *origin
+    }
+
     /// The host binds aliases to real ids and page tokens, and the
     /// sample plan (move then scale_font) runs as one batch on the text.
     #[test]
@@ -1287,7 +1352,7 @@ mod app_tests {
             BatchStep::Move {
                 ids: vec![text],
                 dx_mm: 0.0,
-                dy_mm: -3.0
+                dy_mm: 3.0
             }
         );
         assert_eq!(
@@ -1299,6 +1364,17 @@ mod app_tests {
         );
 
         let before = app.doc().shape_on_page(text).expect("text").bounds();
+        let anchor = text_anchor(&app, text);
+        let undo = app.engine.undo_len();
+        let preview = isolated_preview(&app, &bound);
+        // Scaling changes the bounding box, but the insertion point only moves.
+        let shown = text_anchor(&preview, text);
+        assert!(close(shown.x, anchor.x) && close(shown.y, anchor.y + 3.0));
+        let delta = app.view.to_screen(shown) - app.view.to_screen(anchor);
+        assert!((delta.y + 3.0 * app.view.zoom).abs() < 0.01);
+        assert!(close(font_size(&preview, text), 28.8));
+        assert_eq!(app.engine.revision(), ctx.revision);
+        assert_eq!(text_anchor(&app, text), anchor);
         let plan = bound
             .into_plan(17, SelectionSnapshot::take(&app))
             .expect("a batch plan");
@@ -1308,22 +1384,19 @@ mod app_tests {
             "{}",
             font_size(&app, text)
         );
-        let after = app.doc().shape_on_page(text).expect("text").bounds();
-        assert!(
-            after.y0 <= before.y0 - 3.0 + 0.01,
-            "the text moved up 3 mm: {} -> {}",
-            before.y0,
-            after.y0
-        );
+        assert_eq!(text_anchor(&app, text), shown);
+        assert_eq!(app.engine.undo_len(), undo + 1);
 
         // One undo restores the position and the font size, one redo
         // applies the whole plan again.
         app.undo();
+        assert_eq!(text_anchor(&app, text), anchor);
         assert!((font_size(&app, text) - 24.0).abs() < 1e-6);
         let restored = app.doc().shape_on_page(text).expect("text").bounds();
         assert!(close(restored.y0, before.y0));
         assert!(close(restored.x0, before.x0));
         app.redo();
+        assert_eq!(text_anchor(&app, text), shown);
         assert!((font_size(&app, text) - 28.8).abs() < 1e-6);
     }
 

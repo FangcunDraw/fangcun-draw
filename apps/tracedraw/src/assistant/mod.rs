@@ -141,9 +141,11 @@ mod tests {
     }
 
     fn title(app: &mut App) -> ShapeId {
+        // The T01 fixture starts 40 mm from the top edge.
+        let y = app.page_size().height - 40.0;
         app.new_shape(ShapeKind::Text {
             spans: vec![tracedraw_core::TextSpan::new("标题", "Arial", 24.0)],
-            origin: tracedraw_core::Point::new(30.0, 40.0),
+            origin: tracedraw_core::Point::new(30.0, y),
             frame: None,
             align: Default::default(),
             para: Default::default(),
@@ -197,7 +199,7 @@ mod tests {
         app.select(vec![id]);
         let before = rect_bounds(&app, id);
 
-        // Baseline edit: move the rectangle 3 mm up.
+        // Baseline edit: move the rectangle 3 mm down.
         app.nudge(Vec2::new(0.0, -3.0));
         let moved = rect_bounds(&app, id);
         assert!(
@@ -312,7 +314,7 @@ mod tests {
     }
 
     /// T01: the 24 pt title moves 3 mm up and grows 20% (28.8 pt), its
-    /// anchor goes from (30, 40) to (30, 37), and the same-named title on
+    /// top-left coordinates go from (30, 40) to (30, 37), and the title on
     /// page two is left alone.
     #[test]
     fn the_spec_title_edit_lands_on_its_anchor_and_leaves_page_two_alone() {
@@ -320,6 +322,10 @@ mod tests {
         use crate::assistant::snapshot::SelectionSnapshot;
         use tracedraw_core::Point;
 
+        let from_top = |app: &App, id| {
+            let anchor = text_anchor(app, id);
+            Point::new(anchor.x, app.page_size().height - anchor.y)
+        };
         let mut app = App::headless();
         let first = title(&mut app);
         app.add_page();
@@ -327,6 +333,7 @@ mod tests {
         app.goto_page(0);
         assert_eq!(app.page_index(), 0);
         app.select(vec![first]);
+        let before = app.view.to_screen(text_anchor(&app, first));
 
         let plan = Plan::new(
             21,
@@ -335,7 +342,7 @@ mod tests {
                 PlanStep::Move {
                     ids: vec![first],
                     dx_mm: 0.0,
-                    dy_mm: -3.0,
+                    dy_mm: 3.0,
                 },
                 PlanStep::ScaleFont {
                     ids: vec![first],
@@ -346,7 +353,9 @@ mod tests {
         .expect("a valid plan");
         assert_eq!(execute(&mut app, &plan), Ok(1));
 
-        let anchor = text_anchor(&app, first);
+        let after = app.view.to_screen(text_anchor(&app, first));
+        assert!((before.y - after.y - 3.0 * app.view.zoom).abs() < 0.01);
+        let anchor = from_top(&app, first);
         assert!(
             close(anchor.x, 30.0) && close(anchor.y, 37.0),
             "the anchor should be (30, 37), not {anchor:?}"
@@ -359,7 +368,7 @@ mod tests {
 
         // Page two still holds its title at 24 pt and its own anchor.
         app.goto_page(1);
-        let anchor = text_anchor(&app, second);
+        let anchor = from_top(&app, second);
         assert!(
             close(anchor.x, 30.0) && close(anchor.y, 40.0),
             "page two moved: {anchor:?}"

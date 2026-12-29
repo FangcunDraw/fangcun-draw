@@ -455,8 +455,31 @@ mod tests {
             );
             assert_eq!(bound.steps().len(), 1);
 
+            assert_eq!(
+                bound.spec,
+                crate::assistant::protocol::parse(&plan).expect("wire plan")
+            );
+            assert_eq!(
+                bound.steps()[0],
+                batch::PlanStep::Move {
+                    ids: vec![title],
+                    dx_mm: 0.0,
+                    dy_mm: 3.0,
+                }
+            );
             let sent = client.transport().sent();
             assert_eq!(sent.len(), 2, "one plan round and its acknowledgement");
+            let receipt: Value = serde_json::from_str(&sent[1].body).expect("acknowledgement");
+            let (items, arguments) = match protocol {
+                ChatCompletions => ("messages", "/tool_calls/0/function/arguments"),
+                Responses => ("input", "/arguments"),
+            };
+            let echoed = receipt[items]
+                .as_array()
+                .expect("messages")
+                .iter()
+                .find_map(|item| item.pointer(arguments));
+            assert_eq!(echoed.and_then(Value::as_str), Some(plan.as_str()));
             let body = &sent[0].body;
             assert!(body.contains("t1"), "the alias is in the summary");
             assert!(body.contains("bounds_mm"), "the summary has the bounds");
@@ -948,12 +971,14 @@ mod tests {
         assert_eq!(batch::execute(&mut app, &plan), Ok(1));
         let moved = app.doc().shape_on_page(rect).expect("rect").bounds();
         assert!(
-            (moved.y0 - 7.0).abs() < 0.01 && (moved.y1 - 27.0).abs() < 0.01,
+            (moved.y0 - 13.0).abs() < 0.01 && (moved.y1 - 33.0).abs() < 0.01,
             "unexpected bounds {moved:?}"
         );
+        let delta = app.view.rect_to_screen(moved).min - app.view.rect_to_screen(before).min;
+        assert!((delta.y + 3.0 * app.view.zoom).abs() < 0.01);
         app.undo();
         let back = app.doc().shape_on_page(rect).expect("rect").bounds();
-        assert!((back.y0 - 10.0).abs() < 0.01, "one undo restores the move");
+        assert_eq!(back, before, "one undo restores the move");
     }
 
     /// Several refused plans in a row, each for a different reason, are
