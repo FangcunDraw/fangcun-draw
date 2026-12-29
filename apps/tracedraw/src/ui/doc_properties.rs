@@ -8,6 +8,7 @@ use crate::app::App;
 use crate::doc_stats::DocStats;
 use crate::i18n::{tr, trf};
 use crate::theme::Tokens;
+use crate::ui::time_text::DisplayFormat;
 use crate::ui::tips::RichTip;
 use egui::{Context, RichText, Ui};
 use tracedraw_core::Command;
@@ -132,12 +133,10 @@ fn note(ui: &mut Ui, key: &str) {
     ui.label(RichText::new(tr(key)).color(Tokens::text_dim()));
 }
 
-fn n(v: usize) -> String {
-    v.to_string()
-}
-
 /// The scrolling report under the fields.
 fn report(app: &App, ui: &mut Ui, st: &DocStats) {
+    let display = DisplayFormat::current();
+    let n = |v: usize| display.number(&v.to_string());
     let doc = app.doc();
     let md = &doc.metadata;
     let c = &app.settings.color;
@@ -160,14 +159,16 @@ fn report(app: &App, ui: &mut Ui, st: &DocStats) {
     } else {
         app.settings.default_dpi
     };
-    let px = |mm: f64| mm / 25.4 * dpi;
+    let length = |mm: f64| display.number(&format!("{:.2}", units.from_mm(mm)));
+    let whole = |v: f64| display.number(&format!("{v:.0}"));
+    let px = |mm: f64| whole(mm / 25.4 * dpi);
     line(
         ui,
         &tr("newdoc.page_size"),
         format!(
-            "{:.2} x {:.2} {} ({:.0} x {:.0} px)",
-            units.from_mm(size.width),
-            units.from_mm(size.height),
+            "{} x {} {} ({} x {} px)",
+            length(size.width),
+            length(size.height),
             units.short(),
             px(size.width),
             px(size.height)
@@ -182,7 +183,7 @@ fn report(app: &App, ui: &mut Ui, st: &DocStats) {
             tr("dialog.portrait")
         },
     );
-    line(ui, &tr("newdoc.resolution"), format!("{dpi:.0}"));
+    line(ui, &tr("newdoc.resolution"), whole(dpi));
     heading(ui, &tr("docprops.sec_color"));
     let or = |s: &str, d: &str| {
         if s.trim().is_empty() {
@@ -268,9 +269,11 @@ fn report(app: &App, ui: &mut Ui, st: &DocStats) {
         line(
             ui,
             &tr("docprops.total_pixels"),
-            st.bitmap_pixels.to_string(),
+            display.number(&st.bitmap_pixels.to_string()),
         );
         if let Some((w, h)) = st.largest_bitmap {
+            let w = display.number(&w.to_string());
+            let h = display.number(&h.to_string());
             line(ui, &tr("docprops.largest_bitmap"), format!("{w} x {h} px"));
         }
     }
@@ -533,6 +536,64 @@ mod tests {
         }
         let mut out = ctx.run_ui(input, |ui| crate::ui::dialogs::show(app, ui.ctx()));
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn report_numbers_follow_the_interface_language_without_editing_the_document() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.units = crate::app::Units::Millimeters;
+        app.run(Command::ResizePage {
+            page: app.page,
+            size: tracedraw_core::geometry::Size::new(1234.5, 127.),
+        });
+        let mut metadata = app.doc().metadata.clone();
+        metadata.resolution_dpi = 1270.;
+        metadata.language = "pt-BR".into();
+        app.run(Command::SetMetadata { metadata });
+        let revision = app.engine.revision();
+        let stats = DocStats {
+            objects: 1234,
+            bitmaps: 1,
+            // The final digit would be lost if the count went through f64.
+            bitmap_pixels: 9_007_199_254_740_993,
+            largest_bitmap: Some((4096, 3072)),
+            ..Default::default()
+        };
+        let en = [
+            "1,234.50 x 127.00 mm (61,725 x 6,350 px)",
+            "1,270",
+            "1,234",
+            "9,007,199,254,740,993",
+            "4,096 x 3,072 px",
+        ];
+        let de = [
+            "1.234,50 x 127,00 mm (61.725 x 6.350 px)",
+            "1.270",
+            "1.234",
+            "9.007.199.254.740.993",
+            "4.096 x 3.072 px",
+        ];
+        for (lang, expected) in [("en", en), ("de", de), ("en", en)] {
+            crate::i18n::with_thread_language(lang, || {
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    ui.set_width(386.);
+                    report(&app, ui, &stats);
+                });
+                out.textures_delta.clear();
+                for value in expected {
+                    assert!(
+                        out.shapes.iter().any(|s| {
+                            matches!(&s.shape, egui::Shape::Text(t)
+                                if !t.galley.elided && t.galley.text() == value)
+                        }),
+                        "{lang}: missing {value}"
+                    );
+                }
+                assert_eq!(app.doc().metadata.language, "pt-BR");
+                assert_eq!(app.engine.revision(), revision);
+            });
+        }
     }
 
     #[test]
