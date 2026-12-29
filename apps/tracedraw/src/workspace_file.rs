@@ -125,6 +125,7 @@ const NOT_CARRIED: &[&str] = &[
     "ai_enabled",
     "ai_vectorize",
     "ai_image",
+    "assistant_measure_v1",
     "mcp_window",
     "script_filters",
     "plugins",
@@ -1117,6 +1118,39 @@ mod tests {
         // A missing file is a message, not a panic.
         app.import_workspace_from(Path::new("/no/such/dir/x.tdws"), WorkspaceParts::ALL, false);
         assert!(app.status.contains("x.tdws"));
+    }
+
+    #[test]
+    fn workspaces_do_not_share_selection_measurement_consent() {
+        let mut app = App::headless();
+        for local in [None, Some(false), Some(true)] {
+            app.settings.assistant_measure_v1 = local;
+            let exported = app.export_workspace(WorkspaceParts::ALL);
+            let prefs = exported.preferences.as_ref().expect("preferences");
+            assert!(!prefs.contains_key("assistant_measure_v1"));
+
+            // Older or hand-written files may still contain a decision.
+            for incoming in [true, false] {
+                let json = serde_json::json!({
+                    "kind": KIND,
+                    "version": 1,
+                    "preferences": {
+                        "assistant_measure_v1": incoming,
+                        "undo_levels": 7
+                    }
+                });
+                let incoming_prefs = json["preferences"].as_object().expect("preferences");
+                let merged = merged_preferences(&app.settings, incoming_prefs);
+                assert_eq!(merged.assistant_measure_v1, local);
+                let file = WorkspaceFile::from_bytes(json.to_string().as_bytes()).expect("reads");
+                let prefs = file.preferences.as_ref().expect("preferences");
+                assert!(!prefs.contains_key("assistant_measure_v1"));
+                app.settings.undo_levels = 42;
+                app.import_workspace(&file, WorkspaceParts::ALL);
+                assert_eq!(app.settings.assistant_measure_v1, local);
+                assert_eq!(app.settings.undo_levels, 7);
+            }
+        }
     }
 
     /// A workspace carries every other preference, such as the colour
