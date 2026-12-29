@@ -148,6 +148,7 @@ mod name_field;
 pub mod save_as;
 pub mod screen_margins;
 pub mod select_same_docker;
+mod canvas_empty_state;
 pub mod selection_bar;
 pub mod shaping_docker;
 pub mod shelf_docker;
@@ -1121,7 +1122,10 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     if !app.has_document() {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(Tokens::panel()))
-            .show(ui, |_| {});
+            .show(ui, |ui| {
+                let rect = ui.max_rect();
+                canvas_empty_state::show(app, ui, rect);
+            });
         update_card::show(app, &ctx);
         command_search::show(app, &ctx);
         crate::ui::workflow::window(app, &ctx);
@@ -1962,6 +1966,7 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
     // The selection summary bar (E153): over the bottom left of the
     // drawing while objects are selected.
     selection_bar::show(app, ui, canvas_rect);
+    canvas_empty_state::show(app, ui, canvas_rect);
     let listen = response.hovered()
         && matches!(app.dialog, crate::ui::dialogs::Dialog::None)
         && !app.editing_text()

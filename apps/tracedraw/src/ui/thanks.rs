@@ -122,7 +122,7 @@ pub fn close_card(ctx: &egui::Context) {
 }
 
 /// The avatar texture of `person`, decoded once per session.
-fn avatar(ctx: &egui::Context, person: &Person) -> Option<egui::TextureHandle> {
+pub(super) fn avatar(ctx: &egui::Context, person: &Person) -> Option<egui::TextureHandle> {
     let id = egui::Id::new(("thanks_avatar", person.login));
     if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(tex);
