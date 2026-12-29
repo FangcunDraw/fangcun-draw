@@ -348,6 +348,15 @@ impl NewDocState {
         }
         self.settings.preset = name.to_string();
     }
+
+    /// Drop pending typed dimensions before a size or preset is applied
+    /// elsewhere. When the choice keeps one dimension's value and unit
+    /// unchanged, the stale edit would otherwise commit on focus loss and
+    /// override the chosen size (#481).
+    fn discard_pending_dimensions(&self, ctx: &Context) {
+        crate::ui::chrome::discard_pending_number(ctx, "newdoc_width");
+        crate::ui::chrome::discard_pending_number(ctx, "newdoc_height");
+    }
 }
 
 /// Dialog geometry, in pixels from the dialog's left edge and from the
@@ -396,6 +405,7 @@ fn size_cards(
                 .rich_tip(format!("{} · {text}", tr(key)))
                 .clicked()
             {
+                st.discard_pending_dimensions(ui.ctx());
                 st.set_page_size(name.as_deref().unwrap_or(CUSTOM), size);
             }
         }
@@ -661,6 +671,7 @@ fn dialog_with_help(
                         .rich_tip(format!("{} · {label}", tr("newdoc.recent_sizes")))
                         .clicked()
                     {
+                        st.discard_pending_dimensions(ui.ctx());
                         st.recall_size([w, h], &saved_sizes);
                     }
                 }
@@ -786,6 +797,7 @@ fn preset_row(ui: &mut Ui, st: &mut NewDocState, rect: egui::Rect, menu_at: egui
         );
     });
     if let Some(name) = chosen {
+        st.discard_pending_dimensions(ui.ctx());
         st.apply_preset(&name);
     }
     tip(
@@ -866,6 +878,7 @@ fn dimensions(
         },
     );
     if let Some((n, s)) = pick {
+        st.discard_pending_dimensions(ui.ctx());
         st.set_page_size(&n, s);
     }
     tip(
@@ -976,23 +989,29 @@ fn dimensions(
     y += ROW_PITCH;
     // Orientation.
     label(ui, y, "newdoc.orientation");
-    let v = &mut st.settings.values;
-    let landscape = v.width_mm > v.height_mm;
+    let landscape = st.settings.values.width_mm > st.settings.values.height_mm;
     if orientation_button(ui, field(FIELD_X, y, FIELD_H), false, !landscape)
         .rich_tip(tr("dialog.portrait"))
         .clicked()
         && landscape
     {
-        std::mem::swap(&mut v.width_mm, &mut v.height_mm);
+        st.discard_pending_dimensions(ui.ctx());
+        std::mem::swap(
+            &mut st.settings.values.width_mm,
+            &mut st.settings.values.height_mm,
+        );
         st.settings.refresh_preset();
     }
-    let v = &mut st.settings.values;
     if orientation_button(ui, field(FIELD_X + 33.0, y, FIELD_H), true, landscape)
         .rich_tip(tr("dialog.landscape"))
         .clicked()
         && !landscape
     {
-        std::mem::swap(&mut v.width_mm, &mut v.height_mm);
+        st.discard_pending_dimensions(ui.ctx());
+        std::mem::swap(
+            &mut st.settings.values.width_mm,
+            &mut st.settings.values.height_mm,
+        );
         st.settings.refresh_preset();
     }
     y += ROW_PITCH;
@@ -1800,6 +1819,79 @@ mod tests {
         out.textures_delta.clear();
         assert!(!close);
         assert!(app.settings.new_document.recent_sizes.is_empty());
+    }
+
+    /// Picking a size card drops a width edit still being typed, so the
+    /// stale value cannot commit on focus loss and override the chosen
+    /// size (#481).
+    #[test]
+    fn choosing_a_size_card_discards_pending_typed_dimensions() {
+        use egui::accesskit::{Action, ActionRequest, Role, TreeId};
+        use egui::{Event, Modifiers, Pos2};
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let mut app = App::headless();
+        let mut st = NewDocState::from_settings(&NewDocSettings::default(), "Card".into());
+        let mut frame = |app: &mut App, st: &mut NewDocState, events: Vec<Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(1400., 900.),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut close = false;
+            let mut out = ctx.run_ui(input, |ui| {
+                new_document_dialog(app, ui.ctx(), st, &mut close)
+            });
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        frame(&mut app, &mut st, vec![]);
+        frame(&mut app, &mut st, vec![]);
+        // Width has the keyboard; type a value without committing it.
+        frame(&mut app, &mut st, vec![Event::Text("250".into())]);
+        assert_eq!(st.settings.values.width_mm, 210.);
+        let tree = frame(&mut app, &mut st, vec![]);
+        let a4 = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| {
+                matches!(n.role(), Role::Button)
+                    && n.label().is_some_and(|l| l.contains("210 × 297 mm"))
+            })
+            .map(|(id, _)| *id)
+            .next()
+            .expect("A4 size card");
+        // Click the card, then move the keyboard off Width. Without the
+        // discard the pending 250 would commit on that focus loss and
+        // replace A4's 210 mm.
+        frame(
+            &mut app,
+            &mut st,
+            vec![Event::AccessKitActionRequest(ActionRequest {
+                action: Action::Click,
+                target_node: a4,
+                target_tree: TreeId::ROOT,
+                data: None,
+            })],
+        );
+        frame(
+            &mut app,
+            &mut st,
+            vec![Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        frame(&mut app, &mut st, vec![]);
+        assert_eq!(st.settings.values.width_mm, 210.);
+        assert_eq!(st.settings.values.height_mm, 297.);
+        assert_eq!(st.settings.values.page_size, "A4");
     }
 
     #[test]
