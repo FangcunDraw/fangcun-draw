@@ -323,6 +323,9 @@ fn overview(app: &mut App, ui: &mut Ui) -> (usize, Option<Jump>) {
                 let outcome = panel.outcome(cap);
                 let (state, ink) = if panel.is_running(cap) {
                     ("conn.cap_checking", accent_ink())
+                } else if outcome.unchecked() && !capability_declared(app, cap) {
+                    // No recorded check. Match the declaration shown in the expanded rows.
+                    ("conn.cap_filter_none", Tokens::text_dim())
                 } else {
                     let ink = match outcome {
                         Outcome::Passed { .. } => ok_ink(),
@@ -1295,6 +1298,40 @@ mod render_tests {
     }
 
     #[test]
+    fn collapsed_overview_distinguishes_undeclared_from_unchecked_without_probing() {
+        use crate::assistant::capability_check::Capability::{Image, Text, Upscale, Vision};
+        for language in ["en", "zh-CN"] {
+            crate::i18n::with_thread_language(language, || {
+                let mut app = App::headless();
+                let ctx = crate::theme::ui_context();
+                let show = |app: &mut App| draw_texts(app, 220.0, &ctx, section);
+                let label = |cap: CheckCapability, state: &str| {
+                    format!("{} · {}", tr(cap.key()), tr(state))
+                };
+                let initial = show(&mut app);
+                for cap in [Text, Image] {
+                    assert!(initial.contains(&label(cap, "conn.cap_state_unchecked")));
+                }
+                for cap in [Vision, Upscale] {
+                    assert!(initial.contains(&label(cap, "conn.cap_filter_none")));
+                    assert!(!initial.contains(&label(cap, "conn.cap_state_unchecked")));
+                }
+
+                app.settings.ai_enabled = true;
+                app.settings.connections.image.images = false;
+                let changed = show(&mut app);
+                assert!(changed.contains(&label(Image, "conn.cap_filter_none")));
+                assert!(!changed.contains(&label(Image, "conn.cap_state_unchecked")));
+                assert!(changed.contains(&label(Text, "conn.cap_state_unchecked")));
+                assert!(!app.assistant_capabilities.busy());
+                for cap in CheckCapability::ALL {
+                    assert!(app.assistant_capabilities.outcome(cap).unchecked());
+                }
+            });
+        }
+    }
+
+    #[test]
     fn collapsed_overview_separates_configuration_from_last_checks_and_never_shows_credentials() {
         use crate::assistant::capability_check::Unsupported;
         use crate::assistant::capability_panel::CapabilityPanel;
@@ -1359,11 +1396,14 @@ mod render_tests {
                 );
                 app.assistant_capabilities = CapabilityPanel::with_checks(checks);
                 let checked = show(&mut app);
-                for cap in CheckCapability::ALL {
-                    let state = tr(app.assistant_capabilities.outcome(cap).key());
-                    assert!(checked
-                        .iter()
-                        .any(|s| s.contains(&tr(cap.key())) && s.contains(&state)));
+                for (cap, state) in [
+                    (CheckCapability::Text, "conn.cap_state_passed"),
+                    (CheckCapability::Vision, "conn.cap_state_unsupported"),
+                    (CheckCapability::Image, "conn.cap_state_failed"),
+                    (CheckCapability::Upscale, "conn.cap_filter_none"),
+                ] {
+                    let label = format!("{} · {}", tr(cap.key()), tr(state));
+                    assert!(checked.contains(&label), "{label}: {checked:?}");
                 }
 
                 app.settings.connections.text.base_url =
