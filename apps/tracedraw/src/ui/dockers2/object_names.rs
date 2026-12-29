@@ -96,6 +96,43 @@ fn apply(app: &mut App, ids: &[ShapeId], name: &str) {
         app.status = err.to_string();
     }
 }
+
+const SEPARATOR: f32 = 4.0;
+
+fn result_rows<R>(
+    ui: &mut Ui,
+    scroll: egui::ScrollArea,
+    count: usize,
+    replacement: &str,
+    draw: impl FnOnce(&mut Ui, std::ops::Range<usize>, Option<f32>) -> R,
+) -> R {
+    // A replacement preview wraps and collects every change for Replace All.
+    if count < 200 || !replacement.is_empty() {
+        return scroll.show(ui, |ui| draw(ui, 0..count, None)).inner;
+    }
+    let height = ui
+        .spacing()
+        .interact_size
+        .y
+        .max(ui.text_style_height(&egui::TextStyle::Button) + 8.0)
+        .max(28.0);
+    if ui.input(|i| i.key_pressed(egui::Key::Tab))
+        || ui.memory(|m| m.options.screen_reader || m.focused().is_some())
+        || ui.ctx()
+            .accesskit_node_builder(egui::accesskit_root_id(), |_| ())
+            .is_some()
+    {
+        // Keep the same scope and row geometry as show_rows when focus changes.
+        return scroll
+            .show(ui, |ui| ui.scope(|ui| draw(ui, 0..count, Some(height))).inner)
+            .inner;
+    }
+    let row = height + ui.spacing().item_spacing.y + SEPARATOR;
+    scroll
+        .show_rows(ui, row, count, |ui, range| draw(ui, range, Some(height)))
+        .inner
+}
+
 pub(super) fn show(app: &mut App, ui: &mut Ui, st: &mut FindReplaceState) {
     egui::CollapsingHeader::new(tr("docker.rename_matches")).show(ui, |ui| {
         let key = egui::Id::new(("object_new_name", app.engine.instance(), app.page));
@@ -114,29 +151,41 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, st: &mut FindReplaceState) {
         }
         let items = rows(app, st);
         st.results = items.iter().map(|r| r.0).collect();
+        let selected: std::collections::HashSet<_> = app.selection.iter().copied().collect();
+        let replacement = name.trim();
         let mut changes = Vec::new();
         let mut target = None;
-        egui::ScrollArea::vertical()
+        let scroll = egui::ScrollArea::vertical()
             .id_salt(key.with("matches"))
-            .max_height(230.)
-            .show(ui, |ui| {
-                for (index, (id, kind, old)) in items.iter().enumerate() {
+            .max_height(230.);
+        result_rows(
+            ui,
+            scroll,
+            items.len(),
+            replacement,
+            |ui, range, height| {
+                for (index, (id, kind, old)) in
+                    items.iter().enumerate().take(range.end).skip(range.start)
+                {
                     ui.push_id(*id, |ui| {
                         let label = format!("{} · {kind} · {old}", index + 1);
-                        if ui
-                            .selectable_label(app.selection.contains(id), label.as_str())
-                            .rich_tip(&label)
-                            .clicked()
-                        {
+                        let button = egui::Button::selectable(selected.contains(id), label.as_str());
+                        let response = if let Some(h) = height {
+                            let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), h));
+                            ui.place(rect, button.truncate())
+                        } else {
+                            ui.add(button)
+                        };
+                        if response.rich_tip(&label).clicked() {
                             locate(app, ui.ctx(), *id);
                         }
-                        if !name.trim().is_empty() && old != name.trim() {
+                        if !replacement.is_empty() && old != replacement {
                             changes.push(*id);
                             ui.add(
                                 egui::Label::new(format!(
                                     "{} {}",
                                     tr("dialog.replace_with"),
-                                    name.trim()
+                                    replacement
                                 ))
                                 .wrap(),
                             );
@@ -148,10 +197,15 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, st: &mut FindReplaceState) {
                                 target = Some(*id);
                             }
                         }
-                        ui.separator();
+                        if height.is_some() {
+                            ui.add(egui::Separator::default().spacing(SEPARATOR));
+                        } else {
+                            ui.separator();
+                        }
                     });
                 }
-            });
+            },
+        );
         if let Some(id) = target {
             apply(app, &[id], &name);
         } else if !changes.is_empty()
@@ -167,6 +221,38 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, st: &mut FindReplaceState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_results_keep_global_indexes_and_visit_every_replacement() {
+        let ctx = crate::theme::ui_context();
+        let frame = |first: usize, replacement: &str, reader: bool| {
+            let mut visited = 0..0;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.memory_mut(|m| m.options.screen_reader = reader);
+                ui.spacing_mut().interact_size.y = 48.;
+                ui.spacing_mut().item_spacing.y = 3.;
+                let pitch = 48. + SEPARATOR + 2. * 3.;
+                let scroll = egui::ScrollArea::vertical()
+                    .max_height(230.)
+                    .vertical_scroll_offset(first as f32 * pitch);
+                visited = result_rows(ui, scroll, 10_000, replacement, |_, range, height| {
+                    assert_eq!(height.is_some(), replacement.is_empty());
+                    range
+                });
+            });
+            out.textures_delta.clear();
+            visited
+        };
+        for first in [0, 4_321, 9_999] {
+            let visible = frame(first, "", false);
+            assert!(visible.contains(&first));
+            assert!(visible.len() < 10);
+        }
+        assert_eq!(frame(4_321, "Poster", false), 0..10_000);
+        assert_eq!(frame(4_321, "", true), 0..10_000);
+        ctx.enable_accesskit();
+        assert_eq!(frame(4_321, "", false), 0..10_000);
+    }
 
     #[test]
     fn object_navigation_starts_at_the_first_match_and_follows_the_clicked_row() {
