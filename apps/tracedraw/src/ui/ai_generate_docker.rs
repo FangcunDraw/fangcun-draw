@@ -403,7 +403,9 @@ fn quick_presets(app: &mut App, ui: &mut Ui) {
         }
     });
     if let Some(template) = add {
-        crate::ai_image::apply_prompt_preset(&mut app.ai_image.prompt, template);
+        if let Err(message) = prompt_presets::append(&mut app.ai_image.prompt, template) {
+            app.status = message;
+        }
     }
     if toggle {
         ui.data_mut(|d| d.insert_temp(open_id, !open));
@@ -3194,6 +3196,39 @@ mod tests {
             let count = trf("aigen.chars", &[("n", &n), ("max", &MAX_PROMPT.to_string())]);
             let texts = drawn_texts(&ctx, &mut app, w, h);
             assert!(texts.iter().any(|(text, _)| text == &count), "{count} is shown");
+        });
+    }
+
+    #[test]
+    fn quick_preset_click_preserves_overflow_and_appends_only_whole_paragraphs() {
+        crate::i18n::with_thread_language("zh-CN", || {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            app.settings.ai_enabled = true;
+            app.settings.ai.mock = true;
+            app.ai_image.mode = Mode::Create;
+            let (key, template) = QUICK_PRESETS[0];
+            let label = tr(key);
+            let no_room = trf("aigen.preset_no_room", &[("max", &MAX_PROMPT.to_string())]);
+            for count in [MAX_PROMPT + 1, MAX_PROMPT, MAX_PROMPT - 1] {
+                let original = "山".repeat(count);
+                app.ai_image.prompt.clone_from(&original);
+                app.status.clear();
+                assert!(click_label(&ctx, &mut app, 320., 900., &label));
+                assert_eq!(app.ai_image.prompt, original);
+                assert_eq!(app.status, no_room);
+                assert_eq!(
+                    can_generate(&app, Mode::Create, app.ai_image_ready()),
+                    count <= MAX_PROMPT
+                );
+            }
+
+            let prefix = "山".repeat(MAX_PROMPT - 2 - template.chars().count());
+            app.ai_image.prompt.clone_from(&prefix);
+            assert!(click_label(&ctx, &mut app, 320., 900., &label));
+            assert_eq!(app.ai_image.prompt, format!("{prefix}\n\n{template}"));
+            assert!(can_generate(&app, Mode::Create, app.ai_image_ready()));
+            assert!(app.ai_image.sent.is_empty() && !app.ai_image.busy());
         });
     }
 
