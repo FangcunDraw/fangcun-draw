@@ -715,7 +715,6 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
     };
 
     body(ui, |ui| {
-        panel_input::scope::show(app, ui, composing || overlay_open || request_pending);
         recent::show(app, ui, box_id, composing || overlay_open);
         let edit_frame = egui::Frame::new()
             .fill(Tokens::field())
@@ -753,6 +752,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
         let mut stop_clicked = false;
         let mut submit_clicked = false;
         let mut cancel_clicked = false;
+        panel_input::scope::show(app, ui, composing || overlay_open || request_pending);
         let valid_template = variable_preview(app, ui);
         let can_submit =
             valid_template && !composing && !app.assistant_panel.input.trim().is_empty();
