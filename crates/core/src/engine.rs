@@ -939,6 +939,29 @@ impl Engine {
         )
     }
 
+    /// Number of retained edits on the timeline, including redo steps.
+    pub fn history_len(&self) -> usize {
+        self.undo.len() + self.redo.len() + self.held_redo().len()
+    }
+
+    /// Label at a one-based timeline position, without collecting either
+    /// stack. Position zero is the state before the first retained edit.
+    pub fn history_label_at(&self, step: usize) -> Option<&'static str> {
+        let i = step.checked_sub(1)?;
+        if let Some(entry) = self.undo.get(i) {
+            return Some(entry.label);
+        }
+        // Redo pops the live stack before any steps held by a preview.
+        let index = self.history_len().checked_sub(step)?;
+        let held = self.held_redo();
+        if index < held.len() {
+            held.get(index)
+        } else {
+            self.redo.get(index - held.len())
+        }
+        .map(|entry| entry.label)
+    }
+
     /// How many steps Undo keeps (Options > General > Undo levels); older
     /// steps are dropped at once when the limit shrinks.
     pub fn set_max_history(&mut self, n: usize) {
@@ -2193,6 +2216,49 @@ mod tests {
         e.set_max_history_bytes(usize::MAX);
         fill(&mut e, 5);
         assert_eq!(count(), start + 2);
+    }
+
+    #[test]
+    fn indexed_history_agrees_with_both_stacks_during_preview_and_trim() {
+        let mut e = Engine::default();
+        let check = |e: &Engine| {
+            let (undo, redo) = e.history_labels();
+            let expected: Vec<_> = undo.into_iter().chain(redo.into_iter().rev()).collect();
+            assert_eq!(e.history_len(), expected.len());
+            assert_eq!(e.history_label_at(0), None);
+            for (i, &label) in expected.iter().enumerate() {
+                assert_eq!(e.history_label_at(i + 1), Some(label));
+            }
+            assert_eq!(e.history_label_at(expected.len() + 1), None);
+            assert_eq!(e.history_label_at(usize::MAX), None);
+        };
+        check(&e);
+        let layer = e.document().pages[0].layers[0].id;
+        for name in ["First", "Second", "Third", "Fourth"] {
+            let shape = Shape::new(
+                e.new_shape_id(),
+                ShapeKind::Rect {
+                    rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            e.run_with_label(&Command::AddShape { layer, shape }, name).unwrap();
+        }
+        e.set_max_history(3);
+        check(&e);
+        assert_eq!(e.history_label_at(1), Some("Second"));
+        e.undo().unwrap();
+        e.undo().unwrap();
+        check(&e);
+        e.begin_preview();
+        check(&e);
+        e.redo().unwrap();
+        e.undo().unwrap();
+        assert_eq!((e.redo.len(), e.held_redo().len()), (1, 1));
+        check(&e);
+        e.withdraw_preview();
+        check(&e);
     }
 
     /// A step redone during a preview that recorded nothing comes back
