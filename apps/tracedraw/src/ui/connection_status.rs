@@ -109,12 +109,15 @@ fn repair(ui: &mut Ui, target: Jump, jump: &mut Option<Jump>) {
     }
 }
 
-fn channel_card(ui: &mut Ui, row: Row, running: Option<Cap>, jump: &mut Option<Jump>) {
+fn channel_card(ui: &mut Ui, row: Row, app: &mut App, jump: &mut Option<Jump>) {
+    let panel = &app.assistant_capabilities;
+    let running = row.probe.is_some_and(|cap| panel.is_running(cap));
+    let available = row.probe.is_some_and(|cap| panel.can_test(cap));
     let name = match row.channel {
         Channel::Text => "conn.overview_text",
         Channel::Image => "conn.cap_image",
     };
-    let (key, ink) = if running.is_some() && running == row.probe {
+    let (key, ink) = if running {
         ("conn.cap_checking", accent_ink())
     } else {
         match row.status {
@@ -141,7 +144,56 @@ fn channel_card(ui: &mut Ui, row: Row, running: Option<Cap>, jump: &mut Option<J
                 );
             }
         });
-        if let Some((reason, target)) = row.issue {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    available,
+                    Ib::with_text("aiui.test", tr("conn.channel_test")).small(),
+                )
+                .rich_tip_always(tips::pair("conn.channel_test", "conn.channel_test_desc"))
+                .clicked()
+                && available
+            {
+                if let Some(cap) = row.probe {
+                    let keys = ui
+                        .data(|d| d.get_temp::<(String, String)>(Id::new(SESSION_KEYS)))
+                        .unwrap_or_default();
+                    let conn = connection_for(app, cap);
+                    app.assistant_capabilities.test_channel(
+                        cap,
+                        &conn,
+                        session_key_for(cap, &keys),
+                    );
+                    ui.ctx().request_repaint();
+                }
+            }
+            if let Some(cap) = row.probe {
+                let panel = &app.assistant_capabilities;
+                if !panel.is_running(cap) && !panel.outcome(cap).unchecked() {
+                    let (status, color) = if panel.outcome(cap).available() {
+                        (super::PillStatus::Ok, ok_ink())
+                    } else {
+                        (super::PillStatus::Error, error_ink())
+                    };
+                    super::StatusPill::show(
+                        ui,
+                        status,
+                        &tr(panel.outcome(cap).key()),
+                        color,
+                        false,
+                    );
+                    if let Some(ms) = panel.elapsed_ms(cap) {
+                        ui.label(
+                            RichText::new(crate::ui::time_text::duration_secs_text(
+                                ms as f64 / 1000.,
+                            ))
+                            .size(11.),
+                        );
+                    }
+                }
+            }
+        });
+        if let Some((reason, target)) = row.issue.filter(|_| !running) {
             ui.label(RichText::new(tr(reason)).size(11.).color(error_ink()));
             repair(ui, target, jump);
         }
@@ -158,7 +210,6 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ready: [(Channel, bool); 2]) -> O
     } else {
         ("conn.overview_off", error_ink())
     };
-    let panel = &mut app.assistant_capabilities;
     let mut jump = None;
     ui.horizontal_wrapped(|ui| {
         section_icon(ui);
@@ -191,8 +242,9 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ready: [(Channel, bool); 2]) -> O
     }
     for row in rows {
         ui.add_space(4.);
-        channel_card(ui, row, panel.running(), &mut jump);
+        channel_card(ui, row, app, &mut jump);
     }
+    let panel = &mut app.assistant_capabilities;
     ui.add_space(4.);
     ui.horizontal_wrapped(|ui| {
         let busy = panel.busy();
@@ -348,6 +400,23 @@ mod tests {
             jump = jump.or(target);
         }
         jump
+    }
+
+    #[test]
+    fn both_channel_tests_render_without_starting_a_probe() {
+        let mut app = configured();
+        for width in [180., 240., 340.] {
+            let ctx = crate::theme::ui_context();
+            let (labels, _) = frame(&mut app, &ctx, width, vec![]);
+            assert_eq!(
+                labels
+                    .iter()
+                    .filter(|(text, _)| *text == tr("conn.channel_test"))
+                    .count(),
+                2
+            );
+            assert!(!app.assistant_capabilities.busy());
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The capability checks of the connection manager (R02).
 //!
-//! One check at a time, never on the interface thread: a check goes out
+//! One manual check per channel, never on the interface thread: a check goes out
 //! on a thread (in the browser, as a fetch) and its answer is taken in on
 //! a later frame, so the panel stays responsive while a service is slow
 //! or silent. Each answer is kept for its own capability only.
@@ -23,17 +23,20 @@ struct SeenConfiguration {
     ready: bool,
 }
 
+struct Pending {
+    answer: Receiver<(Outcome, u64, web_time::Instant)>,
+    discard: bool,
+}
+
 /// The state of the capability checks in the connection manager.
 #[derive(Default)]
 pub struct CapabilityPanel {
     checks: CapabilityChecks,
-    running: Option<Capability>,
-    answer: Option<Receiver<(Outcome, u64, web_time::Instant)>>,
+    pending: std::collections::HashMap<Capability, Pending>,
     timings: std::collections::HashMap<Capability, u64>,
     completed: std::collections::HashMap<Capability, web_time::Instant>,
     // Only capability IDs, never credentials or copies of a connection.
     overview_queue: std::collections::VecDeque<Capability>,
-    discard_answer: bool,
     configuration_ids: std::collections::hash_map::RandomState,
     text: SeenConfiguration,
     image: SeenConfiguration,
@@ -85,7 +88,7 @@ impl CapabilityPanel {
     }
 
     pub(crate) fn next_overview(&self) -> Option<Capability> {
-        if self.running.is_some() {
+        if !self.pending.is_empty() {
             return None;
         }
         self.overview_queue.front().copied()
@@ -108,17 +111,40 @@ impl CapabilityPanel {
     /// result from a request that was already in flight.
     pub(crate) fn stop_checks(&mut self) {
         self.cancel_queued();
-        self.discard_answer = self.running.is_some();
+        for pending in self.pending.values_mut() {
+            pending.discard = true;
+        }
     }
 
     /// Whether a check is on its way.
     pub fn busy(&self) -> bool {
-        self.running.is_some() || !self.overview_queue.is_empty()
+        !self.pending.is_empty() || !self.overview_queue.is_empty()
     }
 
     /// The capability being checked.
     pub fn running(&self) -> Option<Capability> {
-        self.running.filter(|_| !self.discard_answer)
+        Capability::ALL
+            .into_iter()
+            .find(|&cap| self.is_running(cap))
+    }
+
+    pub(crate) fn is_running(&self, cap: Capability) -> bool {
+        self.pending.get(&cap).is_some_and(|p| !p.discard)
+    }
+
+    pub(crate) fn can_test(&self, cap: Capability) -> bool {
+        let pair = match cap {
+            Capability::Text => [Capability::Text, Capability::Vision],
+            Capability::Image => [Capability::Image, Capability::Upscale],
+            _ => return false,
+        };
+        self.overview_queue.is_empty() && !pair.iter().any(|c| self.pending.contains_key(c))
+    }
+
+    pub(crate) fn test_channel(&mut self, cap: Capability, conn: &Connection, key: &str) {
+        if self.can_test(cap) {
+            self.start_probe(cap, conn, key);
+        }
     }
 
     /// Compare even two incomplete configurations, since either can
@@ -187,8 +213,8 @@ impl CapabilityPanel {
             self.timings.remove(&capability);
             self.completed.remove(&capability);
             self.checks.record(capability, Outcome::Unchecked);
-            if self.running == Some(capability) {
-                self.discard_answer = true;
+            if let Some(pending) = self.pending.get_mut(&capability) {
+                pending.discard = true;
             }
         }
     }
@@ -248,46 +274,52 @@ impl CapabilityPanel {
         }
         #[cfg(target_arch = "wasm32")]
         probe();
-        self.running = Some(capability);
-        self.answer = Some(answer);
+        self.track(capability, answer);
     }
 
-    /// Take in the answer of the check on its way, if it has come.
-    /// Returns whether an answer was taken in.
+    fn track(&mut self, cap: Capability, answer: Receiver<(Outcome, u64, web_time::Instant)>) {
+        self.pending.insert(
+            cap,
+            Pending {
+                answer,
+                discard: false,
+            },
+        );
+    }
+
+    /// Drain every ready worker, even when a different channel is slow.
     pub fn poll(&mut self) -> bool {
-        let (Some(capability), Some(answer)) = (self.running, self.answer.take()) else {
-            self.running = None;
-            return false;
-        };
-        let result = answer.try_recv();
-        if self.discard_answer && !matches!(result, Err(TryRecvError::Empty)) {
-            self.discard_answer = false;
-            self.running = None;
-            return true;
+        let mut changed = false;
+        for cap in Capability::ALL {
+            let Some(worker) = self.pending.get(&cap) else {
+                continue;
+            };
+            let result = worker.answer.try_recv();
+            if matches!(result, Err(TryRecvError::Empty)) {
+                continue;
+            }
+            let discard = worker.discard;
+            self.pending.remove(&cap);
+            changed = true;
+            if !discard {
+                self.finish(cap, result.ok());
+            }
         }
-        match result {
-            Ok((outcome, elapsed, finished)) => {
-                self.timings.insert(capability, elapsed);
-                // The panel may have been folded for minutes before this poll.
-                self.completed.insert(capability, finished);
-                self.checks.record(capability, outcome);
-                self.running = None;
-                true
-            }
-            Err(TryRecvError::Empty) => {
-                self.answer = Some(answer);
-                false
-            }
-            Err(TryRecvError::Disconnected) => {
-                self.record(
-                    capability,
-                    Outcome::Failed(Failure::Transport(
-                        "the check ended without an answer".to_string(),
-                    )),
-                );
-                self.running = None;
-                true
-            }
+        changed
+    }
+
+    fn finish(&mut self, cap: Capability, answer: Option<(Outcome, u64, web_time::Instant)>) {
+        if let Some((outcome, elapsed, finished)) = answer {
+            self.timings.insert(cap, elapsed);
+            self.completed.insert(cap, finished);
+            self.checks.record(cap, outcome);
+        } else {
+            self.record(
+                cap,
+                Outcome::Failed(Failure::Transport(
+                    "the check ended without an answer".to_string(),
+                )),
+            );
         }
     }
 }
@@ -322,12 +354,12 @@ mod tests {
         // Simulate a pending first check and a reply with a known duration.
         panel.overview_queue.pop_front();
         let (tx, rx) = mpsc::channel();
-        panel.running = Some(Capability::Text);
-        panel.answer = Some(rx);
+        panel.track(Capability::Text, rx);
         assert_eq!(panel.next_overview(), None);
         assert!(!panel.poll());
         let finished = web_time::Instant::now();
-        tx.send((Outcome::Failed(Failure::Timeout), 234, finished)).unwrap();
+        tx.send((Outcome::Failed(Failure::Timeout), 234, finished))
+            .unwrap();
         assert!(panel.poll());
         assert_eq!(panel.elapsed_ms(Capability::Text), Some(234));
         assert_eq!(panel.completed.get(&Capability::Text), Some(&finished));
@@ -364,10 +396,14 @@ mod tests {
 
         panel.queue_overview([Capability::Image]);
         let (tx, rx) = mpsc::channel();
-        panel.running = Some(Capability::Text);
-        panel.answer = Some(rx);
+        panel.track(Capability::Text, rx);
         panel.stop_checks();
-        tx.send((Outcome::Failed(Failure::Unauthorized), 15, web_time::Instant::now())).unwrap();
+        tx.send((
+            Outcome::Failed(Failure::Unauthorized),
+            15,
+            web_time::Instant::now(),
+        ))
+        .unwrap();
         assert!(panel.poll());
         assert!(!panel.busy());
         assert!(panel.outcome(Capability::Text).unchecked());
@@ -380,18 +416,27 @@ mod tests {
 
         let mut app = App::headless();
         app.set_ai_enabled(true);
-        app.assistant_capabilities.queue_overview([Capability::Image]);
+        app.assistant_capabilities
+            .queue_overview([Capability::Image]);
         let (tx, rx) = mpsc::channel();
-        app.assistant_capabilities.running = Some(Capability::Text);
-        app.assistant_capabilities.answer = Some(rx);
+        app.assistant_capabilities.track(Capability::Text, rx);
         app.set_ai_enabled(false);
         app.set_ai_enabled(true);
-        tx.send((Outcome::Failed(Failure::Unauthorized), 5, web_time::Instant::now())).unwrap();
+        tx.send((
+            Outcome::Failed(Failure::Unauthorized),
+            5,
+            web_time::Instant::now(),
+        ))
+        .unwrap();
         assert!(app.assistant_capabilities.poll());
         assert!(!app.assistant_capabilities.busy());
-        assert!(app.assistant_capabilities.outcome(Capability::Text).unchecked());
+        assert!(app
+            .assistant_capabilities
+            .outcome(Capability::Text)
+            .unchecked());
 
-        app.assistant_capabilities.queue_overview([Capability::Image]);
+        app.assistant_capabilities
+            .queue_overview([Capability::Image]);
         app.close_docker(DockerTab::Assistant);
         assert!(!app.assistant_capabilities.busy());
     }
@@ -405,19 +450,22 @@ mod tests {
             for cap in Capability::ALL {
                 panel.checks.record(cap, failed.clone());
             }
-            panel.running = Some(Capability::Text);
-            panel.answer = Some(receive);
+            panel.track(Capability::Text, receive);
             panel.invalidate(Channel::Text);
             assert!(panel.busy() && !panel.poll());
             assert_eq!(panel.running(), None);
             panel.start(Capability::Upscale, &connection(false), "");
             assert_eq!(panel.outcome(Capability::Upscale), &failed);
             if !disconnect {
-                send.send((Outcome::Passed {
-                    text: true,
-                    tools: false,
-                    model: None,
-                }, 25, web_time::Instant::now()))
+                send.send((
+                    Outcome::Passed {
+                        text: true,
+                        tools: false,
+                        model: None,
+                    },
+                    25,
+                    web_time::Instant::now(),
+                ))
                 .unwrap();
             }
             drop(send);
@@ -432,13 +480,56 @@ mod tests {
     }
 
     #[test]
+    fn independent_channels_finish_in_reverse_order_and_reject_duplicates() {
+        let mut panel = CapabilityPanel::new();
+        let (text, rx) = mpsc::channel();
+        panel.track(Capability::Text, rx);
+        assert!(panel.can_test(Capability::Image));
+        panel.test_channel(Capability::Text, &connection(false), "");
+        assert!(panel.outcome(Capability::Text).unchecked());
+        let (image, rx) = mpsc::channel();
+        panel.track(Capability::Image, rx);
+        assert!(!panel.can_test(Capability::Image));
+        image
+            .send((
+                Outcome::Failed(Failure::Timeout),
+                17,
+                web_time::Instant::now(),
+            ))
+            .unwrap();
+        assert!(panel.poll() && panel.is_running(Capability::Text));
+        assert!(panel.can_test(Capability::Image));
+        text.send((
+            Outcome::Failed(Failure::Unauthorized),
+            89,
+            web_time::Instant::now(),
+        ))
+        .unwrap();
+        assert!(panel.poll() && !panel.busy());
+        assert_eq!(panel.elapsed_ms(Capability::Image), Some(17));
+        assert_eq!(panel.elapsed_ms(Capability::Text), Some(89));
+        assert_eq!(
+            panel.outcome(Capability::Image),
+            &Outcome::Failed(Failure::Timeout)
+        );
+        assert_eq!(
+            panel.outcome(Capability::Text),
+            &Outcome::Failed(Failure::Unauthorized)
+        );
+    }
+
+    #[test]
     fn timing_tracks_the_latest_completed_attempt_only() {
         let mut panel = CapabilityPanel::new();
         let cap = Capability::Text;
         let (send, receive) = mpsc::channel();
-        panel.running = Some(cap);
-        panel.answer = Some(receive);
-        send.send((Outcome::Failed(Failure::Timeout), 371, web_time::Instant::now())).unwrap();
+        panel.track(cap, receive);
+        send.send((
+            Outcome::Failed(Failure::Timeout),
+            371,
+            web_time::Instant::now(),
+        ))
+        .unwrap();
         assert!(panel.poll());
         assert_eq!(panel.elapsed_ms(cap), Some(371));
         panel.invalidate(Channel::Image);
@@ -479,7 +570,10 @@ mod tests {
             &Outcome::Unsupported(Unsupported::NotDeclared)
         );
         assert!(!panel.busy(), "nothing was sent");
-        assert!(panel.outcome(Capability::Text).unchecked(), "others untouched");
+        assert!(
+            panel.outcome(Capability::Text).unchecked(),
+            "others untouched"
+        );
     }
 
     /// A declared capability with no key fails as a configuration

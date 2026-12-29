@@ -321,7 +321,7 @@ fn overview(app: &mut App, ui: &mut Ui) -> (usize, Option<Jump>) {
         ui.horizontal_wrapped(|ui| {
             for cap in CheckCapability::ALL {
                 let outcome = panel.outcome(cap);
-                let (state, ink) = if panel.running() == Some(cap) {
+                let (state, ink) = if panel.is_running(cap) {
                     ("conn.cap_checking", accent_ink())
                 } else {
                     let ink = match outcome {
