@@ -1381,12 +1381,31 @@ pub fn spin_field(
     step: f64,
     range: std::ops::RangeInclusive<f64>,
 ) -> Option<f64> {
+    spin_field_with_unit(ui, id, rect, value, decimals, suffix, step, range, None)
+}
+
+/// Opt in to length conversion with the number of millimetres per
+/// displayed unit. A plain suffix keeps the usual numeric input rules.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spin_field_with_unit(
+    ui: &mut Ui,
+    id: &str,
+    rect: Rect,
+    value: f64,
+    decimals: usize,
+    suffix: &str,
+    step: f64,
+    range: std::ops::RangeInclusive<f64>,
+    unit_mm: Option<f64>,
+) -> Option<f64> {
     let arrows = 23.0;
     let field = Rect::from_min_max(
         rect.min,
         Pos2::new(rect.right() - arrows + 1.0, rect.bottom()),
     );
-    let mut out = number_field(ui, id, field, value, decimals, suffix, range.clone());
+    let mut out = number_field_with_unit(
+        ui, id, field, value, decimals, suffix, range.clone(), unit_mm,
+    );
     // The arrows: a column at the right inside the same border.
     let col = Rect::from_min_max(Pos2::new(field.right() - 1.0, rect.top()), rect.max);
     let painter = ui.painter();
@@ -1449,11 +1468,36 @@ pub fn number_field(
     suffix: &str,
     range: std::ops::RangeInclusive<f64>,
 ) -> Option<f64> {
+    number_field_with_unit(ui, id, rect, value, decimals, suffix, range, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn number_field_with_unit(
+    ui: &mut Ui,
+    id: &str,
+    rect: Rect,
+    value: f64,
+    decimals: usize,
+    suffix: &str,
+    range: std::ops::RangeInclusive<f64>,
+    unit_mm: Option<f64>,
+) -> Option<f64> {
     let edit_id = egui::Id::new((id, "number_text"));
     let shown = format_number(value, decimals, suffix);
-    let stored = ui.ctx().data(|d| d.get_temp::<String>(edit_id));
+    // A preset can replace a focused dimension before the box loses
+    // focus. An edit belongs only to the value and unit it started with.
+    // Track actual typing separately: retyping the rounded text is an
+    // edit, whereas simply tabbing past that same text is not.
+    type LengthEdit = (f64, f64, String, bool);
+    let (stored, edited) = ui.ctx().data(|d| match unit_mm {
+        Some(unit) => d
+            .get_temp::<LengthEdit>(edit_id)
+            .filter(|(v, u, _, _)| *v == value && *u == unit)
+            .map_or((None, false), |(_, _, text, changed)| (Some(text), changed)),
+        None => (d.get_temp::<String>(edit_id), true),
+    });
     let fresh = stored.is_none();
-    let mut text = stored.unwrap_or_else(|| shown.clone());
+    let mut text = stored.unwrap_or(shown);
     let resp = ui.put(
         rect,
         egui::TextEdit::singleline(&mut text)
@@ -1464,19 +1508,30 @@ pub fn number_field(
     );
     // Just focused, its number is selected to be typed over (#3886).
     crate::ui::field::select_all_when_focused(ui, &resp, fresh, &text);
+    let edited = edited || resp.changed();
     let mut out = None;
     if resp.has_focus() {
-        ui.ctx().data_mut(|d| d.insert_temp(edit_id, text.clone()));
+        ui.ctx().data_mut(|d| match unit_mm {
+            Some(unit) => d.insert_temp(edit_id, (value, unit, text, edited)),
+            None => d.insert_temp(edit_id, text),
+        });
     } else {
-        if resp.lost_focus() {
-            if let Some(v) = parse_number(&text) {
+        if resp.lost_focus() && edited {
+            let parsed = match unit_mm {
+                Some(_) => crate::ui::field::parse(&text, unit_mm),
+                None => parse_number(&text),
+            };
+            if let Some(v) = parsed {
                 let v = v.clamp(*range.start(), *range.end());
                 if (v - value).abs() > 1e-12 {
                     out = Some(v);
                 }
             }
         }
-        ui.ctx().data_mut(|d| d.remove::<String>(edit_id));
+        ui.ctx().data_mut(|d| match unit_mm {
+            Some(_) => d.remove::<LengthEdit>(edit_id),
+            None => d.remove::<String>(edit_id),
+        });
     }
     out
 }
