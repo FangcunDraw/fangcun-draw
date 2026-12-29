@@ -252,7 +252,7 @@ mod tests {
                 "dialog.yes",
             ] {
                 let mut frame = |events| {
-                    ctx.run_ui(
+                    let mut output = ctx.run_ui(
                         egui::RawInput {
                             events,
                             screen_rect: Some(egui::Rect::from_min_size(
@@ -265,7 +265,9 @@ mod tests {
                             history.show(ui);
                             assert!(ui.min_rect().width() <= 181.);
                         },
-                    )
+                    );
+                    output.textures_delta.clear();
+                    output
                 };
                 let _ = frame(vec![]);
                 let pos = frame(vec![])
