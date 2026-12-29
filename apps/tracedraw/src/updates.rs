@@ -2259,6 +2259,32 @@ mod tests {
         assert!(iss.contains("french.Use64Setup="));
     }
 
+    #[test]
+    fn windows_upgrade_only_looks_for_the_fangcun_installation() {
+        let iss = include_str!("../../../packaging/windows/tracedraw.iss");
+        // Inno Setup escapes the opening brace in [Setup], unlike Pascal strings.
+        let app_id = iss
+            .lines()
+            .find_map(|line| line.strip_prefix("AppId={"))
+            .expect("Windows setup AppId");
+        assert_eq!(app_id, "{8F3C2B71-4D5A-4E9B-A6C2-7B1E9F0D5A34}");
+        let cleanup = iss
+            .split_once("procedure RemoveOld32BitCopy;")
+            .expect("32-bit upgrade")
+            .1
+            .split_once("\nend;")
+            .expect("end of upgrade procedure")
+            .0;
+        let mut keys = cleanup
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("Key := '")?.strip_suffix("';"));
+        let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{app_id}_is1");
+        assert_eq!(keys.next(), Some(key.as_str()));
+        assert_eq!(keys.next(), None);
+        assert!(cleanup.contains("if not IsAdminInstallMode then"));
+        assert!(cleanup.contains("RegQueryStringValue(HKLM32, Key, 'UninstallString'"));
+    }
+
     /// #1975: 32-bit Windows (`x86`) has a setup and a portable zip of
     /// its own, `windows-x86`, which the 64-bit copies never take, nor it
     /// theirs; no other system has a 32-bit build.
