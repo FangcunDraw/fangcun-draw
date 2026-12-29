@@ -54,6 +54,9 @@ pub struct Preset {
     #[serde(default)]
     pub category: String,
     pub instruction: String,
+    /// Whether this command is shown in the local favourites category.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 /// A common instruction that ships with the assistant. Built-in presets
@@ -231,6 +234,7 @@ impl Preset {
             name: self.name.trim().to_string(),
             category: self.category.trim().to_string(),
             instruction: self.instruction.trim().to_string(),
+            pinned: self.pinned,
         }
     }
 
@@ -259,6 +263,7 @@ pub fn save_custom(
         name: name.to_string(),
         category: category.to_string(),
         instruction: instruction.to_string(),
+        pinned: false,
     }
     .normalized();
     preset.validate()?;
@@ -266,7 +271,7 @@ pub fn save_custom(
         .iter_mut()
         .find(|saved| saved.name.trim() == preset.name.as_str())
     {
-        *saved = preset;
+        *saved = Preset { pinned: saved.pinned, ..preset };
         return Ok(PresetNotice::Saved { replaced: true });
     }
     if presets.len() >= MAX_CUSTOM_PRESETS {
@@ -405,7 +410,7 @@ pub fn merge_import(
             .iter_mut()
             .find(|saved| saved.name.trim() == preset.name.as_str())
         {
-            *saved = preset;
+            *saved = Preset { pinned: saved.pinned, ..preset };
             replaced += 1;
         } else {
             merged.push(preset);
@@ -448,8 +453,16 @@ pub fn builtin_matches(builtin: &Builtin, filter: Option<&str>) -> bool {
 pub fn matches_filter(preset: &Preset, filter: Option<&str>) -> bool {
     match filter {
         None => true,
+        Some(PINNED) => preset.pinned,
         Some(category) => preset.category_label() == category,
     }
+}
+
+/// Toggle a saved command's local favourite state and return the new value.
+pub fn toggle_pinned(presets: &mut [Preset], name: &str) -> Option<bool> {
+    let preset = presets.iter_mut().find(|preset| preset.name == name)?;
+    preset.pinned = !preset.pinned;
+    Some(preset.pinned)
 }
 
 /// Every category in the filter row: the built-in categories first, then
@@ -475,6 +488,34 @@ pub fn categories(presets: &[Preset]) -> Vec<String> {
     out
 }
 
+// Control characters are rejected by category validation.
+pub(crate) const PINNED: &str = "\0pinned";
+
+pub(crate) fn move_command(
+    list: &mut [Preset],
+    before: &Preset,
+    category: &str,
+) -> Option<(Preset, Preset)> {
+    if before.category_label() == category {
+        return None;
+    }
+    let item = list.iter_mut().find(|item| **item == *before)?;
+    let mut after = before.clone();
+    after.category = category.to_owned();
+    after.validate().ok()?;
+    *item = after.clone();
+    Some((before.clone(), after))
+}
+
+pub(crate) fn undo_move(list: &mut [Preset], change: (Preset, Preset)) -> bool {
+    let (before, after) = change;
+    let Some(item) = list.iter_mut().find(|item| **item == after) else {
+        return false;
+    };
+    *item = before;
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -485,7 +526,25 @@ mod tests {
             name: name.to_string(),
             category: category.to_string(),
             instruction: instruction.to_string(),
+            pinned: false,
         }
+    }
+
+    #[test]
+    fn moving_and_undoing_preserve_pins_and_never_overwrite_edits() {
+        let mut list = vec![sample("A", "one", "up")];
+        assert_eq!(toggle_pinned(&mut list, "A"), Some(true));
+        let original = list[0].clone();
+        let change = move_command(&mut list, &original, "two").unwrap();
+        assert!(matches_filter(&list[0], Some(PINNED)));
+        assert!(matches_filter(&list[0], Some("two")));
+        assert!(undo_move(&mut list, change));
+        assert_eq!(list[0], original);
+        let change = move_command(&mut list, &original, "two").unwrap();
+        save_custom(&mut list, "A", "two", "down").unwrap();
+        assert!(!undo_move(&mut list, change));
+        assert!(list[0].pinned);
+        assert_eq!(list[0].instruction, "down");
     }
 
     #[test]

@@ -314,6 +314,7 @@ mod tests {
             name: name.to_string(),
             category: category.to_string(),
             instruction: instruction.to_string(),
+            pinned: false,
         }
     }
 
