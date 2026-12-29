@@ -7,9 +7,10 @@ use crate::assistant::{
 };
 use egui::{Context, Id, Key, Modifiers, Response, Ui};
 
-const CONTROLS: [&str; 5] = [
+const CONTROLS: [&str; 6] = [
     "assistant_instruction_box",
     "assistant.move_distance",
+    "assistant.preview_section",
     "assistant.preview_btn",
     "assistant.preview_apply",
     "assistant.preview_cancel",
@@ -150,7 +151,7 @@ mod tests {
         app
     }
 
-    fn draw(app: &mut App, ctx: &Context, events: Vec<egui::Event>) {
+    fn draw(app: &mut App, ctx: &Context, events: Vec<egui::Event>) -> egui::PlatformOutput {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -173,6 +174,7 @@ mod tests {
             }
         });
         out.textures_delta.clear();
+        out.platform_output
     }
 
     fn frame(app: &mut App, ctx: &Context, escape_events: &[bool]) {
@@ -258,6 +260,89 @@ mod tests {
             assert_eq!(app.engine.revision(), revision);
             assert_eq!(app.engine.undo_len(), undo);
         }
+    }
+
+    fn prepare_button(app: &mut App, ctx: &Context) -> Response {
+        app.assistant_move.distance_text = "10".into();
+        app.assistant_panel.folded_sections.fold(SectionId::Preview);
+        ctx.enable_accesskit();
+        frame(app, ctx, &[]);
+        let tree = draw(app, ctx, Vec::new()).accesskit_update.unwrap();
+        let label = crate::i18n::tr("assistant.teach_prepare");
+        let (node_id, _) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == egui::accesskit::Role::Button
+                    && node.label().unwrap_or_default() == label
+            })
+            .expect("prepare button");
+        let id = ctx.viewport(|v| {
+            v.prev_pass.widgets.layers()
+                .flat_map(|(_, widgets)| widgets)
+                .find(|w| w.id.accesskit_id() == *node_id)
+                .map(|w| w.id)
+        });
+        ctx.read_response(id.expect("prepare widget")).unwrap()
+    }
+
+    #[test]
+    fn escape_after_teaching_prepare_respects_the_preview_and_canvas_focus() {
+        for (settle, canvas) in [(false, false), (true, false), (true, true)] {
+            let mut app = drawing();
+            let ctx = crate::theme::ui_context();
+            let selection = app.selection.clone();
+            let before = (app.engine.revision(), app.engine.undo_len());
+            let prepare = prepare_button(&mut app, &ctx);
+            click(&mut app, &ctx, prepare.rect.center());
+            assert!(app.assistant_preview.is_some());
+            assert!(!app.assistant_panel.is_folded(SectionId::Preview));
+            if settle {
+                frame(&mut app, &ctx, &[]);
+            }
+            let heading = super::super::section_key(SectionId::Preview);
+            assert!(ctx.memory(|m| m.has_focus(heading)));
+            if canvas {
+                click(&mut app, &ctx, egui::pos2(500., 100.));
+            }
+            frame(&mut app, &ctx, &[true, false]);
+            if canvas {
+                assert!(app.selection.is_empty());
+            } else {
+                assert_eq!(app.selection, selection);
+                assert!(app.assistant_preview.is_none());
+                assert!(app.assistant_panel.last_batch.is_none());
+                assert!(app.move_lesson.is_none());
+            }
+            assert_eq!((app.engine.revision(), app.engine.undo_len()), before);
+        }
+    }
+
+    #[test]
+    fn enter_toggles_the_teaching_preview_heading_without_applying_the_move() {
+        let mut app = drawing();
+        let ctx = crate::theme::ui_context();
+        let before = (app.engine.revision(), app.engine.undo_len());
+        prepare_button(&mut app, &ctx).request_focus();
+        let enter = || {
+            [true, false]
+                .into_iter()
+                .map(|pressed| egui::Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                })
+                .collect()
+        };
+        draw(&mut app, &ctx, enter());
+        assert!(app.assistant_preview.is_some());
+        assert!(!app.assistant_panel.is_folded(SectionId::Preview));
+        draw(&mut app, &ctx, enter());
+        assert!(app.assistant_panel.is_folded(SectionId::Preview));
+        assert!(app.assistant_preview.is_some());
+        assert_eq!((app.engine.revision(), app.engine.undo_len()), before);
     }
 
     #[test]
