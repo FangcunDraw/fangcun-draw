@@ -27,7 +27,15 @@ impl Scope {
     }
 
     fn layers(self, app: &App) -> impl Iterator<Item = &tracedraw_core::Layer> {
-        let active = (self == Self::Layer).then(|| app.active_layer()).flatten();
+        let active = if self == Self::Layer {
+            // Drawing can fall back to another writable layer. An instruction
+            // must respect a hidden or locked pick and let snapshot refuse it.
+            app.picked_layer
+                .filter(|id| app.page_layers().iter().any(|l| l.id == *id))
+                .or_else(|| app.active_layer())
+        } else {
+            None
+        };
         app.doc()
             .pages
             .iter()
@@ -169,6 +177,59 @@ mod tests {
         assert_ne!(app.doc().shape_on_page(first).unwrap().bounds(), before);
         app.undo();
         assert_eq!(app.doc().shape_on_page(first).unwrap().bounds(), before);
+    }
+    #[test]
+    fn picking_a_locked_or_hidden_layer_never_redirects_an_instruction() {
+        use super::super::{apply_current, submit, ApplyOutcome, SubmitOutcome};
+        use crate::assistant::batch::BatchError;
+        use crate::ui::objects_docker::{new_layer, select_layer_row};
+        use tracedraw_core::Command;
+
+        for lock in [true, false] {
+            let mut app = App::headless();
+            let layer = app.active_layer().unwrap();
+            let blocked = rect(&mut app);
+            new_layer(&mut app);
+            let writable = app.active_layer().unwrap();
+            let target = rect(&mut app);
+            app.run(if lock {
+                Command::SetLayerLocked {
+                    layer,
+                    locked: true,
+                }
+            } else {
+                Command::SetLayerVisible {
+                    layer,
+                    visible: false,
+                }
+            });
+            app.select(Vec::new());
+            choose(&mut app, Scope::Layer);
+            assert_eq!(Scope::Layer.ids(&app), [target]);
+            app.assistant_panel.input = "上移 3 毫米".into();
+            assert!(matches!(submit(&mut app), SubmitOutcome::Previewed { .. }));
+            let revision = app.engine.revision();
+
+            select_layer_row(&mut app, layer, &[writable, layer], None, false, false);
+            assert_eq!(app.active_layer(), Some(writable));
+            assert_eq!(Scope::Layer.ids(&app), [blocked]);
+            assert!(matches!(
+                apply_current(&mut app),
+                ApplyOutcome::Failed(BatchError::Stale)
+            ));
+            app.assistant_panel.input = "上移 3 毫米".into();
+            assert!(matches!(
+                submit(&mut app),
+                SubmitOutcome::Failed(SequenceError::Blocked)
+            ));
+            assert!(app.assistant_sequence.is_none());
+            assert_eq!(app.engine.revision(), revision);
+
+            // A pick from the previous page no longer sets the scope.
+            app.add_page();
+            let next = rect(&mut app);
+            assert_eq!(Scope::Layer.ids(&app), [next]);
+        }
     }
     #[test]
     fn narrow_scope_summary_wraps() {
