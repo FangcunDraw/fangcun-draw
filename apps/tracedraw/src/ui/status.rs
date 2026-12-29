@@ -448,10 +448,84 @@ fn outline_text(app: &App, stroke: &Option<tracedraw_core::Stroke>) -> String {
 }
 
 fn zoom_bounds(width: f32) -> Option<(f32, f32)> {
-    let controls = if width >= 480.0 { 218.0 } else { 112.0 };
+    let controls = if width >= 760.0 {
+        318.0 // Include the continuous slider.
+    } else if width >= 480.0 {
+        218.0 // Fit and actual size.
+    } else if width >= 172.0 {
+        136.0 // Step buttons and editable percentage.
+    } else {
+        112.0
+    };
     let trailing = if width >= 240.0 { 68.0 } else { 0.0 };
     let last = width - trailing - controls;
     (last >= 34.0).then(|| (((width - controls) / 2.0).clamp(34.0, last), controls))
+}
+
+#[derive(Clone, Copy)]
+enum ZoomAction {
+    Out,
+    In,
+    Fit,
+    Actual,
+}
+
+impl ZoomAction {
+    fn apply(self, app: &mut App) {
+        match self {
+            Self::Out => app.zoom_step(false),
+            Self::In => app.zoom_step(true),
+            Self::Fit => app.zoom_to_fit(),
+            Self::Actual => app.set_zoom_percent(100.),
+        }
+    }
+
+    fn button(self, app: &mut App, ui: &mut Ui) {
+        let (key, tip, icon) = match self {
+            Self::Out => (
+                "menu.view.zoom_out",
+                "menu.view.zoom_out_desc",
+                "flow.zoom_out",
+            ),
+            Self::In => (
+                "menu.view.zoom_in",
+                "menu.view.zoom_in_desc",
+                "flow.zoom_in",
+            ),
+            Self::Fit => (
+                "toolbar.zoom_to_fit",
+                "toolbar.zoom_to_fit_desc",
+                "toolbar.zoom_to_fit",
+            ),
+            Self::Actual => ("menu.view.zoom_1to1", "menu.view.zoom_1to1_desc", ""),
+        };
+        let width = if matches!(self, Self::Actual) {
+            44.
+        } else {
+            26.
+        };
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 26.), Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), tr(key))
+        });
+        if response.hovered() || response.has_focus() {
+            ui.painter().rect_filled(rect, 2., Tokens::tool_hover());
+        }
+        if matches!(self, Self::Actual) {
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "100%",
+                egui::FontId::proportional(12.),
+                Tokens::text(),
+            );
+        } else {
+            crate::ui::btn_icons::draw(ui.painter(), rect.shrink(4.), icon, Tokens::icon());
+        }
+        if response.rich_tip(tr(tip)).clicked() {
+            self.apply(app);
+        }
+    }
 }
 
 fn status_zoom(app: &mut App, ui: &mut Ui, rect: Rect) {
@@ -459,7 +533,7 @@ fn status_zoom(app: &mut App, ui: &mut Ui, rect: Rect) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| {
         ui.set_clip_rect(ui.clip_rect().intersect(rect));
         ui.spacing_mut().item_spacing.x = 4.0;
-        if rect.width() >= 200.0 {
+        if rect.width() >= 318. {
             let mut percent = app.zoom_percent().clamp(1.0, 1600.0);
             let slider = crate::ui::Slider::new(&mut percent, 1.0..=1600.0)
                 .logarithmic(true)
@@ -469,20 +543,53 @@ fn status_zoom(app: &mut App, ui: &mut Ui, rect: Rect) {
                 app.set_zoom_percent(percent);
             }
         }
-        crate::ui::toolbar::zoom_box_pub(app, ui, "status_zoom", 72.0);
-        let (reset, response) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
-        let response = response.rich_tip(tr("menu.view.zoom_1to1_desc"));
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), tr("menu.view.zoom_1to1"))
-        });
-        if response.hovered() || response.has_focus() {
-            ui.painter().rect_filled(reset, 2.0, Tokens::tool_hover());
+        if rect.width() >= 136. {
+            ZoomAction::Out.button(app, ui);
         }
-        crate::ui::icons::draw(ui.painter(), reset.shrink(4.0), Tool::Zoom, Tokens::icon());
-        if response.clicked() {
-            app.set_zoom_percent(100.0);
+        crate::ui::toolbar::zoom_box_pub(app, ui, "status_zoom", 72.0);
+        if rect.width() >= 136. {
+            ZoomAction::In.button(app, ui);
+        }
+        if rect.width() >= 218. {
+            ZoomAction::Fit.button(app, ui);
+            ZoomAction::Actual.button(app, ui);
         }
     });
+}
+
+#[test]
+fn status_steps_follow_the_current_view_without_editing_the_drawing() {
+    let mut app = App::headless();
+    app.canvas_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 600.));
+    let revision = app.engine.revision();
+    app.set_zoom_percent(75.);
+    ZoomAction::In.apply(&mut app);
+    let enlarged = app.zoom_percent();
+    assert!(enlarged > 75.);
+    ZoomAction::Out.apply(&mut app);
+    assert!(app.zoom_percent() < enlarged);
+    ZoomAction::Actual.apply(&mut app);
+    assert!((app.zoom_percent() - 100.).abs() < 0.01);
+    app.fit_pending = false;
+    ZoomAction::Fit.apply(&mut app);
+    assert!(app.fit_pending);
+    assert_eq!(revision, app.engine.revision());
+}
+
+#[test]
+fn zoom_controls_keep_the_editable_percentage_at_each_breakpoint() {
+    let mut app = App::headless();
+    for width in [150., 172., 240., 480., 760., 1024.] {
+        let (left, span) = zoom_bounds(width).unwrap();
+        let rect = Rect::from_min_size(Pos2::new(left, 0.), Vec2::new(span, 40.));
+        let ctx = crate::theme::ui_context();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            status_zoom(&mut app, ui, rect);
+        });
+        out.textures_delta.clear();
+        let field = ctx.read_response(egui::Id::new(("status_zoom", "text"))).unwrap();
+        assert!(rect.contains_rect(field.rect));
+    }
 }
 
 /// How ready the assistant's two connections are (E142).
