@@ -69,6 +69,9 @@ pub(super) fn tint(t: Theme, base: &'static Palette) -> &'static Palette {
         p.tool_hover = p.panel.lerp_to_gamma(solid(), if dark { 0.4 } else { 0.1 });
         p.selected_row = p.tool_active;
         p.selected_row_line = p.panel.lerp_to_gamma(line(t), 0.65);
+        p.tab_active = p.tool_active;
+        p.menu_hover = if dark { p.tool_active } else { p.tool_hover };
+        p.menu_hover_line = line(t);
         p
     })
 }
@@ -144,6 +147,32 @@ mod tests {
         }
         apply(&ctx, u8::MAX);
         assert_eq!(solid(), Tokens::ACCENT);
+    }
+
+    #[test]
+    fn active_tabs_and_menu_highlights_follow_accent_changes_except_in_high_contrast() {
+        let ctx = crate::theme::ui_context();
+        let previous = (theme(), ACTIVE.get());
+        let colors = || (Tokens::tab_active(), Tokens::menu_hover(), Tokens::menu_hover_line());
+        for mode in Theme::ALL {
+            crate::theme::set_theme(mode);
+            apply(&ctx, 0);
+            let default = colors();
+            for id in 1..PRESETS.len() {
+                apply(&ctx, id as u8);
+                if mode == Theme::HighContrast {
+                    assert_eq!(colors(), default);
+                } else {
+                    assert_eq!(Tokens::tab_active(), Tokens::tool_active());
+                    assert_ne!(Tokens::menu_hover(), default.1);
+                    assert_eq!(Tokens::menu_hover_line(), line(mode));
+                }
+            }
+            apply(&ctx, 0);
+            assert_eq!(colors(), default);
+        }
+        crate::theme::set_theme(previous.0);
+        apply(&ctx, previous.1);
     }
 
     #[test]
