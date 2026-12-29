@@ -17,6 +17,7 @@ use crate::ui::tips::RichTip;
 use egui::Ui;
 
 pub(crate) mod comparison;
+pub(super) mod diagnosis;
 mod history;
 mod sessions;
 mod shortcuts;
@@ -832,7 +833,9 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
             }
         }
         if let Some(notice) = app.assistant_panel.notice {
-            if let Some(text) = panel_input::notice_text(notice) {
+            if matches!(status, PanelStatus::Failed) {
+                diagnosis::local(ui, notice);
+            } else if let Some(text) = panel_input::notice_text(notice) {
                 ui.add_space(6.0);
                 note(
                     ui,
