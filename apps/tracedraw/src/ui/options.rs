@@ -4680,6 +4680,86 @@ fn panel_density_control(ui: &mut Ui, density: &mut crate::panel_density::Densit
     });
 }
 
+fn theme_cards(ui: &mut Ui, current: crate::theme::Theme, preference: &mut String) {
+    ui.vertical(|ui| {
+        let width = ui.available_width().min(260.);
+        ui.set_width(width);
+        for theme in crate::theme::Theme::ALL {
+            let id = ui.make_persistent_id(("theme_preview", theme.id()));
+            let preview = egui::Atom::custom(id, egui::vec2(48., 30.));
+            let card = egui::Button::new((preview, tr(theme.key())))
+                .selected(theme == current)
+                .min_size(egui::vec2(width, 38.))
+                .wrap()
+                .atom_ui(ui);
+            if let Some(rect) = card.rect(id) {
+                theme.paint_preview(ui.painter(), rect);
+            }
+            #[cfg(test)]
+            remember_dialog_control(ui, theme.id(), &card.response);
+            if card
+                .response
+                .rich_tip(crate::ui::tips::pair(theme.key(), "options.theme_tip"))
+                .clicked()
+            {
+                *preference = theme.id().to_owned();
+                ui.ctx().request_repaint();
+            }
+        }
+    });
+}
+
+#[test]
+fn theme_cards_render_and_select_at_narrow_widths() {
+    use crate::theme::Theme;
+    use egui::{Event, PointerButton, RawInput, Rect};
+    for width in [180., 340.] {
+        let ctx = crate::theme::ui_context();
+        let mut preference = String::new();
+        let draw = |events, value: &mut String| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 600.),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut frame = ctx.run_ui(input, |ui| {
+                theme_cards(ui, Theme::from_id(value), value);
+                assert!(ui.min_rect().width() <= width + 1.);
+            });
+            frame.textures_delta.clear();
+            frame.shapes
+        };
+        let shapes = draw(vec![], &mut preference);
+        assert!(preference.is_empty());
+        for theme in Theme::ALL {
+            let (rect, clip): (Rect, Rect) = ctx
+                .data(|d| d.get_temp(egui::Id::new(("options_dialog_test_control", theme.id()))))
+                .unwrap();
+            assert!(clip.contains(rect.center()));
+            assert!(shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r) if rect.contains(r.rect.center()) && r.rect.size() == egui::vec2(48.,30.))));
+            let pos = rect.center();
+            for pressed in [true, false] {
+                draw(
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                    &mut preference,
+                );
+            }
+            assert_eq!(preference, theme.id());
+        }
+    }
+}
+
 /// Customization > Appearance: where dialogs open, the interface size
 /// and the desktop colour.
 fn appearance_page(app: &mut App, ui: &mut Ui) {
@@ -4859,25 +4939,10 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
     ));
     panel_motion_choice(ui, &mut app.settings.reduce_panel_motion);
     crate::ui::chrome::section(ui, &tr("options.color_section"));
+    ui.label(tr("options.theme"));
+    let current = crate::theme::Theme::from_id(&crate::settings::chosen_theme_with(&app.settings, sys));
+    theme_cards(ui, current, &mut app.settings.theme);
     grid("appearance_color").show(ui, |ui| {
-        row_label(ui, &tr("options.theme"));
-        // With none picked yet, the desktop's light or dark one (#2748).
-        let current =
-            crate::theme::Theme::from_id(&crate::settings::chosen_theme_with(&app.settings, sys));
-        let tip = crate::ui::tips::pair("options.theme", "options.theme_tip");
-        crate::ui::tips::tip_over(ui, tip, |ui| {
-            crate::ui::keynav::ComboBox::from_id_salt("ui_theme")
-                .selected_text(tr(current.key()))
-                .width(170.0)
-                .show_ui(ui, |ui| {
-                    for t in crate::theme::Theme::ALL {
-                        if ui.selectable_label(t == current, tr(t.key())).clicked() {
-                            app.settings.theme = t.id().to_string();
-                        }
-                    }
-                });
-        });
-        ui.end_row();
         row_label(ui, "");
         let on = sys.high_contrast.is_some();
         ui.add_enabled(
