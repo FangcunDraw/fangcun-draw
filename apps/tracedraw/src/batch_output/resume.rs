@@ -114,16 +114,21 @@ pub(super) fn save(
         publish(&state, "recipe", &recipes[0])?;
     }
     let pdf = matches!(kind, "pdf" | "sheets");
+    // Both PNG versions can resume, but a single run must keep its original encoding.
+    let active_recipe = recipes[usize::from(legacy_png)].as_slice();
     let check_job = || -> io::Result<()> {
-        if pdf
-            && !(present(dir, true)?
-                && present(&state, true)?
-                && present(&recipe_path, false)?
-                && read_record(&recipe_path, recipes[0].len())? == recipes[0])
+        if !(present(dir, true)?
+            && present(&state, true)?
+            && present(&recipe_path, false)?
+            && read_record(&recipe_path, active_recipe.len())? == active_recipe)
         {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "recipe changed"));
         }
         Ok(())
+    };
+    let publish_checked = |folder: &Path, name: &str, bytes: &[u8]| {
+        let hash = format!("{:x}", Sha256::digest(bytes));
+        super::store::publish_from(folder, name, bytes, &hash, |_| check_job())
     };
     let task = input;
     let mut report = "task,record,file,input_sha256,output_sha256,status\n".to_owned();
@@ -183,15 +188,16 @@ pub(super) fn save(
             let bytes = encode(i, legacy_png)?;
             if pdf {
                 check_pdf(&mut io::Cursor::new(&bytes))?;
-                check_job()?;
             }
             let digest = format!("{:x}", Sha256::digest(&bytes));
+            check_job()?;
             if let Some(old) = expected {
                 if old != digest {
                     return Err(io::Error::other("encoded output changed"));
                 }
                 if pdf {
                     check_receipt(&old)?;
+                    return publish(dir, &file, &bytes);
                 }
             } else if pdf {
                 // PDF dates and IDs vary across runs. Keep the exact bytes before
@@ -214,9 +220,12 @@ pub(super) fn save(
                 return Ok(digest);
             } else {
                 // Persist the expected hash before publishing the output.
-                publish(&state, &receipt, digest.as_bytes())?;
+                publish_checked(&state, &receipt, digest.as_bytes())?;
             }
-            publish(dir, &file, &bytes)
+            // The job or receipt can change while a large PNG is copied and synced.
+            super::store::publish_from(dir, &file, bytes.as_slice(), &digest, |_| {
+                check_receipt(&digest)
+            })
         })();
         let (hash, status) = match &result {
             Ok(h) => (h.as_str(), "ok"),
@@ -231,7 +240,7 @@ pub(super) fn save(
             check_job()?;
             let failure = format!("batch-failed-{:04}.csv", i + 1);
             if present(dir, true)? && !present(&dir.join(&failure), false)? {
-                publish(dir, &failure, report.as_bytes())?;
+                publish_checked(dir, &failure, report.as_bytes())?;
             }
             return Err(err);
         }
@@ -243,7 +252,7 @@ pub(super) fn save(
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "batch.csv"));
         }
     } else {
-        publish(dir, "batch.csv", report.as_bytes())?;
+        publish_checked(dir, "batch.csv", report.as_bytes())?;
     }
     Ok(())
 }
@@ -517,6 +526,69 @@ mod tests {
                 fs::remove_file(dir.join(name)).unwrap();
             }
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn png_recipe_changes_stop_publication_and_reporting() {
+        let root = std::env::temp_dir().join(format!("p08-png-switch-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        for (version, replacement, fail) in [
+            ("v2", "v2\nother\n2\npng\n", false),
+            ("v1", "v2\nsample\n2\npng\n", false),
+            ("v2", "v1\nsample\n2\npng\n", true),
+        ] {
+            let dir = root.join(format!("{version}-{fail}"));
+            let state = dir.join(".batch-resume-v1");
+            fs::create_dir_all(&state).unwrap();
+            let recipe = state.join("recipe");
+            fs::write(&recipe, format!("{version}\nsample\n2\npng\n")).unwrap();
+            let err = save(&dir, "sample", 2, "png", |i, legacy| {
+                assert_eq!(legacy, version == "v1");
+                if i == 0 {
+                    return Ok(vec![1]);
+                }
+                fs::write(&recipe, replacement)?;
+                if fail {
+                    return Err(io::Error::other("fixture"));
+                }
+                Ok(vec![2])
+            })
+            .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(fs::read_to_string(&recipe).unwrap(), replacement);
+            assert_eq!(fs::read(dir.join("record-0001.png")).unwrap(), [1]);
+            assert_eq!(
+                fs::read_to_string(state.join("record-0001.png.sha256")).unwrap(),
+                format!("{:x}", Sha256::digest([1u8]))
+            );
+            assert!(!state.join("record-0002.png.sha256").exists());
+            assert!(!dir.join("record-0002.png").exists());
+            assert!(!dir.join("batch-failed-0002.csv").exists());
+            assert!(!dir.join("batch.csv").exists());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn png_receipt_replaced_during_encoding_is_not_published_over() {
+        let root = std::env::temp_dir().join(format!("p08-png-receipt-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let state = root.join(".batch-resume-v1");
+        fs::create_dir(&state).unwrap();
+        fs::write(state.join("recipe"), b"v2\nsample\n1\npng\n").unwrap();
+        let receipt = state.join("record-0001.png.sha256");
+        fs::write(&receipt, format!("{:x}", Sha256::digest([1u8]))).unwrap();
+        let other = format!("{:x}", Sha256::digest([2u8]));
+        let err = save(&root, "sample", 1, "png", |_, _| {
+            fs::write(&receipt, other.as_bytes())?;
+            Ok(vec![1])
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "receipt changed");
+        assert_eq!(fs::read_to_string(&receipt).unwrap(), other);
+        assert!(!root.join("record-0001.png").exists());
+        assert!(!root.join("batch.csv").exists());
         fs::remove_dir_all(root).unwrap();
     }
 
