@@ -42,6 +42,9 @@ pub struct DocSlot {
     pub holds: bool,
     pub engine: Engine,
     pub(crate) assistant_history: crate::assistant::history::History,
+    image_session: Box<crate::ai_image::ImageSession>,
+    image_gallery: Box<crate::ai_gallery::Gallery>,
+    image_candidates: crate::ai_candidates::CandidatePool,
     pub(crate) ai_result_marks: crate::ai_result_marks::ResultMarks,
     pub page: Option<PageId>,
     pub view: View,
@@ -97,6 +100,9 @@ impl Default for DocSlot {
             holds: false,
             engine: Engine::default(),
             assistant_history: Default::default(),
+            image_session: Default::default(),
+            image_gallery: Default::default(),
+            image_candidates: Default::default(),
             ai_result_marks: Default::default(),
             page: None,
             view: View::default(),
@@ -164,6 +170,11 @@ impl App {
         };
         std::mem::swap(&mut self.engine, &mut slot.engine);
         std::mem::swap(&mut self.assistant_history, &mut slot.assistant_history);
+        std::mem::swap(&mut self.ai_image, &mut *slot.image_session);
+        // Usage belongs to the application, including during parked-window painting.
+        std::mem::swap(&mut self.ai_image.usage, &mut slot.image_session.usage);
+        std::mem::swap(&mut self.ai_candidates, &mut slot.image_candidates);
+        crate::ai_gallery::gallery_mut(|g| std::mem::swap(g, &mut *slot.image_gallery));
         std::mem::swap(&mut self.ai_result_marks, &mut slot.ai_result_marks);
         std::mem::swap(&mut self.file, &mut slot.file);
         std::mem::swap(&mut self.opened_from, &mut slot.opened_from);
@@ -363,6 +374,11 @@ impl App {
         self.add_carried_fonts(&doc.fonts);
         self.engine = Engine::new(doc);
         self.assistant_history = Default::default();
+        let usage = self.ai_image.usage;
+        self.ai_image = Default::default();
+        self.ai_image.usage = usage;
+        self.ai_candidates = Default::default();
+        crate::ai_gallery::gallery_mut(|g| *g = Default::default());
         self.ai_result_marks = Default::default();
         self.engine
             .set_max_history(self.settings.undo_levels.max(1));
@@ -648,6 +664,11 @@ impl App {
         // The fields hold the closed window (and drawing): drop them.
         self.engine = Engine::default();
         self.assistant_history = Default::default();
+        let usage = self.ai_image.usage;
+        self.ai_image = Default::default();
+        self.ai_image.usage = usage;
+        self.ai_candidates = Default::default();
+        crate::ai_gallery::gallery_mut(|g| *g = Default::default());
         self.ai_result_marks = Default::default();
         self.page = self.engine.document().pages[0].id;
         self.selection.clear();

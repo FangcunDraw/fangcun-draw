@@ -29,6 +29,7 @@ pub(crate) enum Edit {
 
 #[derive(Default)]
 pub(crate) struct ResultMarks {
+    pub bin: crate::ai_recycle::Bin,
     pub store: FavoriteStore,
     pub only_favorites: bool,
     /// The native document already owns these pixels. Keep references only.
@@ -75,6 +76,7 @@ impl ResultMarks {
         Self {
             store,
             placed,
+            bin: Default::default(),
             only_favorites: false,
         }
     }

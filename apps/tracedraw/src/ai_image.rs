@@ -464,7 +464,7 @@ fn request_count_tracks_batched_images_and_edits() {
     assert_eq!(picture_requests(ImageProvider::OpenRouter, false, 1), 1);
 }
 /// Results kept in the docker.
-const MAX_RESULTS: usize = 12;
+pub(crate) const MAX_RESULTS: usize = 12;
 /// Largest reply taken, in bytes (pictures come as base64).
 const MAX_REPLY: u64 = 64 * 1024 * 1024;
 /// The undo steps.

@@ -1143,7 +1143,77 @@ fn failed_rows(app: &mut App, ui: &mut Ui) -> bool {
 /// the drawing, so comparing candidates does not create undo steps. The
 /// bar filters the view (every attempt, pictures made, failed ones) and
 /// orders it; what it hides stays in the data.
+fn result_bin(app: &mut App, ui: &mut Ui) {
+    use crate::ui::btn_icons::Ib;
+    let count = app.ai_result_marks.bin.items.len();
+    if count == 0 {
+        return;
+    }
+    let enabled = !app.ai_image.busy() && app.ai_image.results.len() < crate::ai_image::MAX_RESULTS;
+    let mut restore = None;
+    let bin = &mut app.ai_result_marks.bin;
+    egui::CollapsingHeader::new(trf("aigen.bin_title", &[("count", &count.to_string())]))
+        .id_salt(("result_bin", app.engine.instance()))
+        .default_open(true)
+        .show(ui, |ui| {
+            for (index, item) in bin.items.iter().enumerate() {
+                ui.push_id(index, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(tex) = texture(ui.ctx(), &item.image.png) {
+                            let size = tex.size_vec2();
+                            ui.add(egui::Image::new((
+                                tex.id(),
+                                size * (36.0 / size.x.max(size.y).max(1.0)),
+                            )));
+                        }
+                        ui.small(format!("{} × {}", item.image.width, item.image.height));
+                        if ui
+                            .add_enabled(enabled, Ib::new("aigen.bin_restore").small())
+                            .rich_tip(tr("aigen.bin_restore"))
+                            .clicked()
+                        {
+                            restore = Some(index);
+                        }
+                    });
+                });
+            }
+            if !enabled {
+                ui.add(egui::Label::new(tr("aigen.bin_wait")).wrap());
+            }
+            if bin.confirming {
+                ui.add(egui::Label::new(tr("aigen.bin_confirm")).wrap());
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(Ib::new("dialog.cancel"))
+                        .rich_tip(tr("dialog.cancel"))
+                        .clicked()
+                    {
+                        bin.confirming = false;
+                    }
+                    if ui
+                        .add(Ib::new("aigen.bin_empty"))
+                        .rich_tip(tr("aigen.bin_confirm"))
+                        .clicked()
+                    {
+                        bin.items.clear();
+                        bin.confirming = false;
+                    }
+                });
+            } else if ui
+                .add(Ib::new("aigen.bin_empty"))
+                .rich_tip(tr("aigen.bin_confirm"))
+                .clicked()
+            {
+                bin.confirming = true;
+            }
+        });
+    if let Some(index) = restore {
+        app.restore_image(index);
+    }
+}
+
 fn results(app: &mut App, ui: &mut Ui) {
+    result_bin(app, ui);
     use result_cards::Action;
     if app.ai_image.results.is_empty() && app.ai_result_marks.store.is_empty() {
         app.ai_result_marks.only_favorites = false;
@@ -1290,7 +1360,7 @@ fn results(app: &mut App, ui: &mut Ui) {
             // Making the picture again fills the panel only: nothing is
             // sent and nothing is billed until the user presses
             // Generate.
-            let params = crate::ai_gallery::gallery(|g| g.batch.clone());
+            let params = crate::ai_gallery::gallery(|g| g.params_for(app.ai_image.result_index));
             crate::ai_gallery::fill_panel(app, &params);
             crate::ai_gallery::gallery_mut(|g| g.set_note("aigen.again_filled"));
         }
@@ -2208,6 +2278,39 @@ mod tests {
                 assert_eq!(empty_card::reason(&app, Mode::Create, false), None);
             });
         }
+    }
+
+    #[test]
+    fn result_bin_survives_last_discard_and_requires_confirmation() {
+        crate::i18n::with_thread_language("en", || {
+            let mut app = ready_app();
+            let ctx = crate::theme::ui_context();
+            app.ai_image.results.push(gallery_picture(17));
+            crate::ai_gallery::throw_away(&mut app, 0);
+            for width in [180., 240., 340.] {
+                let (x, y, last) = overflow(&ctx, &mut app, width, 800.);
+                assert!(x <= 0.5 && y <= 0.5, "{width} {last}: {x}, {y}");
+            }
+            assert!(click_label(&ctx, &mut app, 320., 1200., &tr("aigen.bin_restore")));
+            assert_eq!(app.ai_image.results, vec![gallery_picture(17)]);
+            crate::ai_gallery::throw_away(&mut app, 0);
+            let empty = tr("aigen.bin_empty");
+            assert!(click_label(&ctx, &mut app, 320., 1200., &empty));
+            assert!(app.ai_result_marks.bin.confirming);
+            assert_eq!(app.ai_result_marks.bin.items.len(), 1);
+            assert!(click_label(&ctx, &mut app, 320., 1200., &empty));
+            assert!(app.ai_result_marks.bin.items.is_empty());
+            assert!(app.ai_image.sent.is_empty());
+        });
+    }
+
+    #[test]
+    fn ui_pr434_shots() {
+        let mut app = App::headless();
+        app.ai_image.results.push(gallery_picture(42));
+        crate::ai_gallery::throw_away(&mut app, 0);
+        app.ai_result_marks.bin.confirming = true;
+        crate::batch_shot::render("434", 240., 210., |ui| result_bin(&mut app, ui));
     }
 
     #[test]
