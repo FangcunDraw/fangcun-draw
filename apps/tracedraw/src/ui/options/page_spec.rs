@@ -156,6 +156,22 @@ mod tests {
     }
 
     #[test]
+    fn converted_lengths_cover_print_units_and_reject_non_finite() {
+        let is_mm = |v: Option<f64>, mm: f64| matches!(v, Some(x) if (x - mm).abs() < 1e-9);
+        // Point (1/72 in) and pica (1/6 in) are the print units the trim and
+        // bleed fields let people type, and neither was covered before.
+        assert!(is_mm(converted(Units::Points, 72.0, 0.0), 25.4));
+        assert!(is_mm(converted(Units::Picas, 6.0, 0.0), 25.4));
+        // Metric units past millimetres and centimetres convert as well.
+        assert!(is_mm(converted(Units::Meters, 0.21, 0.0), 210.0));
+        // The minimum is applied after conversion, still in millimetres.
+        assert!(is_mm(converted(Units::Points, 0.1, 1.0), 1.0));
+        // Non-finite input is rejected instead of being clamped to the minimum.
+        assert_eq!(converted(Units::Points, f64::NAN, 0.0), None);
+        assert_eq!(converted(Units::Meters, f64::NEG_INFINITY, 0.0), None);
+    }
+
+    #[test]
     fn typed_dimensions_use_explicit_units_and_undo_on_the_active_page() {
         let ctx = crate::theme::ui_context();
         let mut app = App::headless();
