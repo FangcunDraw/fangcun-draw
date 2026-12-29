@@ -25,12 +25,10 @@ on:
 # schedule and manual runs, or on a pull request labelled full-ci. A newer
 # push to a pull request cancels its older run.
 #
-# One run per branch or tag at a time: a newer push to main cancels the
-# run still going, so two runs never replace the nightly release at once.
-# Version tags have groups of their own and always finish.
+# Main pushes must not evict pending runs. Select the tip in batch below.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.run_id || 'shared' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -39,7 +37,40 @@ env:
   RELEASE_TAG: ${{ (github.event_name == 'workflow_dispatch' && inputs.release != '') && format('v{0}', inputs.release) || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || '') }}
 
 jobs:
+  batch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      superseded: ${{ steps.tip.outputs.superseded }}
+    steps:
+      - name: Select the latest main push in a merge burst
+        id: tip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # PRs, tags, scheduled builds, dispatches and explicit reruns always test.
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" != refs/heads/main || "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            exit 0
+          fi
+          for delay in 0 60; do
+            sleep "$delay"
+            if ! tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha); then
+              echo "::warning::Cannot resolve main. Running all checks."
+              exit 0
+            fi
+            if [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" != "$GITHUB_SHA" ]]; then
+              echo "superseded=true" >> "$GITHUB_OUTPUT"
+              echo "Superseded by main at $tip. Tests and web build skipped for $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+
   test:
+    needs: batch
+    if: ${{ !cancelled() && needs.batch.outputs.superseded != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -79,6 +110,8 @@ jobs:
   # Compile, exercise and report on the same runner so a final status
   # never needs to wait for another machine or an expiring artifact.
   app-test:
+    needs: batch
+    if: ${{ !cancelled() && needs.batch.outputs.superseded != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -549,6 +582,8 @@ jobs:
     needs: test
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubuntu-latest
+    outputs:
+      stale: ${{ steps.check-tip.outputs.stale }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.97.0
@@ -671,6 +706,17 @@ jobs:
         with:
           path: site
 
+      - name: Check the main revision before publishing Pages
+        if: github.ref == 'refs/heads/main'
+        id: check-tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) || [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping Pages because the current main revision could not be confirmed."
+          fi
+
   # The Android app (docs/behavior/android.md, docs/android-play.md): the
   # editor as a shared library for 64-bit ARM, built with the NDK and
   # build tools the runner has, as a debug-signed APK to install by hand
@@ -792,7 +838,7 @@ jobs:
     permissions:
       pages: read
     outputs:
-      enabled: ${{ steps.site.outputs.result }}
+      enabled: ${{ needs.web.outputs.stale != 'true' && steps.site.outputs.result == 'true' }}
     steps:
       - id: site
         uses: actions/github-script@v7
