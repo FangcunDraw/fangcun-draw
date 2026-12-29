@@ -1,7 +1,12 @@
-This folder makes TraceDraw portable.
+This folder makes Fangcun Draw portable.
 
-While it sits next to tracedraw.exe, TraceDraw keeps its preferences and
-everything else it saves for itself (settings.json, palettes, the font
-list, recent documents) in here, and writes nothing to %APPDATA%.
+Keep tracedraw-settings next to tracedraw.exe. By default, preferences,
+palettes, templates and automatic backups are stored here.
 
-Delete the folder to have TraceDraw use %APPDATA%\TraceDraw instead.
+To leave portable mode, close Fangcun Draw and move the entire
+tracedraw-settings folder to a safe location. Keep it as a backup.
+On the next start, the default settings location is %APPDATA%\TraceDraw.
+Your portable settings are not copied there automatically.
+
+To return to portable mode, close Fangcun Draw and move the folder
+back next to tracedraw.exe. Back up any folder already there first.
