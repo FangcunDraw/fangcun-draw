@@ -20,9 +20,9 @@ permissions:
   pages: write
   id-token: write
 
-# One web deploy at a time; never cancel a deploy already publishing.
+# Serialize web builds separately from the Pages lock shared with build.yml.
 concurrency:
-  group: fangcun-web-pages
+  group: fangcun-web-build
   cancel-in-progress: false
 
 env:
@@ -167,14 +167,35 @@ jobs:
 
   deploy:
     needs: web
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: fangcun-web-pages
+      cancel-in-progress: false
+      queue: max
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # A newer main revision may have arrived while waiting for the Pages lock.
+      - name: Confirm the current main revision
+        id: tip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]] &&
+             tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) &&
+             [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping Pages because this commit could not be confirmed as the current main revision."
+          fi
       - id: deployment
+        if: steps.tip.outputs.current == 'true'
         uses: actions/deploy-pages@v4
