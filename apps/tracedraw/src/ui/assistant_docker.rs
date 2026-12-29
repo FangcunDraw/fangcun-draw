@@ -928,6 +928,13 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         .add(Ib::with_text(save_key, tr(save_key)))
         .on_hover_text(tr("preset.save_hint"))
         .clicked();
+    if app.assistant_panel.preset_renaming.is_some()
+        && ui.add(Ib::with_text("dialog.cancel", tr("dialog.cancel"))).clicked()
+    {
+        app.assistant_panel.preset_renaming = None;
+        app.assistant_panel.preset_name.clear();
+        app.assistant_panel.preset_notice = None;
+    }
 
     // The category chips: All, the built-in categories, then the saved
     // ones. A chosen category that no longer exists goes back to All.
@@ -949,10 +956,12 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     let mut pending_rename: Option<String> = None;
     let mut pending_pin: Option<String> = None;
     let filter = app.assistant_panel.preset_filter.clone();
+    let mut has_builtin = false;
     for builtin in BUILTINS {
         if !presets::builtin_matches(&builtin, filter.as_deref()) {
             continue;
         }
+        has_builtin = true;
         ui.horizontal_wrapped(|ui| {
             let name = tr(builtin.name_key);
             if ui
@@ -982,8 +991,11 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         .cloned()
         .collect();
     shown.sort_by_key(|p| !p.pinned);
-    let mut import_clicked = shown.is_empty()
+    let mut import_clicked = saved.is_empty()
         && super::empty_state::EmptyState::Presets.show(ui, true);
+    if !saved.is_empty() && shown.is_empty() && !has_builtin {
+        hint(ui, &tr("sprayer.no_matches"));
+    }
     for preset in &shown {
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -1023,7 +1035,7 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     let export_key = "preset.export";
     let mut export_clicked = false;
     ui.horizontal_wrapped(|ui| {
-        if !shown.is_empty() && ui
+        if !saved.is_empty() && ui
             .add(Ib::with_text(import_key, tr(import_key)))
             .on_hover_text(tr("preset.import_hint"))
             .clicked()
@@ -1053,6 +1065,10 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     }
     if let Some(name) = pending_delete {
         if let Some(removed) = presets::remove_custom(&mut app.settings.assistant_presets, &name) {
+            if app.assistant_panel.preset_renaming.as_deref() == Some(removed.as_str()) {
+                app.assistant_panel.preset_renaming = None;
+                app.assistant_panel.preset_name.clear();
+            }
             app.assistant_panel.preset_notice = Some(PresetNotice::Deleted { name: removed });
             app.save_settings();
         }
@@ -1081,9 +1097,9 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
                     &from,
                     &name,
                 );
-                app.assistant_panel.preset_renaming = None;
                 match renamed {
                     Ok(notice) => {
+                        app.assistant_panel.preset_renaming = None;
                         app.assistant_panel.preset_notice = Some(notice);
                         app.assistant_panel.preset_name.clear();
                         app.assistant_panel.preset_category.clear();
@@ -1114,6 +1130,19 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
                     app.assistant_panel.preset_notice = Some(PresetNotice::Error(error))
                 }
             },
+        }
+        // Never hide a newly saved row behind an unrelated category or pin filter.
+        if matches!(
+            app.assistant_panel.preset_notice.as_ref(),
+            Some(PresetNotice::Saved { .. } | PresetNotice::Renamed { .. })
+        ) {
+            if app.settings.assistant_presets.iter().any(|p| {
+                p.name == name.trim()
+                    && !presets::matches_filter(p, app.assistant_panel.preset_filter.as_deref())
+            }) {
+                app.assistant_panel.preset_filter = None;
+            }
+            ui.ctx().request_repaint();
         }
     }
     if import_clicked {
@@ -2868,6 +2897,9 @@ mod render_tests {
         let drawn = texts(&mut app, 320.0);
         assert!(!drawn.iter().any(|t| *t == "Shift"), "{drawn:?}");
         assert!(!drawn.contains(&instruction), "{drawn:?}");
+        assert!(!drawn.contains(&tr("preset.empty")));
+        assert!(!drawn.contains(&tr("sprayer.no_matches")));
+        assert!(drawn.contains(&tr("preset.import")));
         assert!(
             !drawn
                 .iter()
@@ -3253,6 +3285,36 @@ mod render_tests {
         assert_eq!(app.engine.undo_len(), undo);
     }
 
+    #[test]
+    fn saving_a_preset_reveals_the_row_and_preserves_a_matching_pin_filter() {
+        use crate::assistant::presets::{toggle_pinned, PINNED};
+
+        let mut app = App::headless();
+        app.assistant_panel.preset_filter = Some(PINNED.into());
+        app.assistant_panel.input = "右移 5 毫米".into();
+        app.assistant_panel.preset_name = "  Poster shift  ".into();
+        assert!(press_button(&mut app, 320., &tr("preset.save")));
+        assert!(app.assistant_panel.preset_filter.is_none());
+        let drawn = texts(&mut app, 320.);
+        assert!(drawn.contains(&"Poster shift".to_owned()));
+        assert!(drawn.contains(&tr("preset.notice_saved")));
+        assert!(!drawn.contains(&tr("preset.empty")));
+
+        app.assistant_panel.preset_filter = Some(PINNED.into());
+        let drawn = texts(&mut app, 320.);
+        assert!(drawn.contains(&tr("sprayer.no_matches")));
+        assert!(!drawn.contains(&tr("preset.empty")));
+        assert!(drawn.contains(&tr("preset.import")));
+        assert!(drawn.contains(&tr("preset.export")));
+
+        let _ = toggle_pinned(&mut app.settings.assistant_presets, "Poster shift");
+        app.assistant_panel.preset_name = "Poster shift".into();
+        app.assistant_panel.input = "右移 6 毫米".into();
+        assert!(press_button(&mut app, 320., &tr("preset.save")));
+        assert_eq!(app.assistant_panel.preset_filter.as_deref(), Some(PINNED));
+        assert!(texts(&mut app, 320.).contains(&tr("preset.notice_replaced")));
+    }
+
     /// E11: the fields of the name and the category are of the preset
     /// just saved, so they are empty for the next one.
     ///
@@ -3380,6 +3442,7 @@ mod render_tests {
             press_button(&mut app, 320.0, &tr("preset.rename")),
             "the rename button is in the panel"
         );
+        app.assistant_panel.input = "右移 9 毫米".into();
         app.assistant_panel.preset_name = "Two".into();
         assert!(
             press_button(&mut app, 320.0, &tr("preset.save")),
@@ -3392,6 +3455,29 @@ mod render_tests {
             app.assistant_panel.preset_notice.is_some(),
             "the panel says why"
         );
+        // Retrying a rejected rename must not save the instruction over Two.
+        assert!(press_button(&mut app, 320., &tr("preset.save")));
+        assert_eq!(app.settings.assistant_presets[1].instruction, "下移 3 毫米");
+        assert_eq!(app.assistant_panel.preset_renaming.as_deref(), Some("One"));
+        app.assistant_panel.preset_name = "Three".into();
+        assert!(press_button(&mut app, 320., &tr("preset.save")));
+        assert_eq!(app.settings.assistant_presets[0].name, "Three");
+        assert_eq!(app.settings.assistant_presets[0].instruction, "上移 3 毫米");
+        assert!(app.assistant_panel.preset_renaming.is_none());
+
+        assert!(press_button(&mut app, 320., &tr("preset.rename")));
+        assert!(press_button(&mut app, 320., &tr("dialog.cancel")));
+        assert!(app.assistant_panel.preset_renaming.is_none());
+        assert!(app.assistant_panel.preset_name.is_empty());
+        assert_eq!(app.settings.assistant_presets.len(), 2);
+        assert_eq!(app.assistant_panel.input, "右移 9 毫米");
+
+        assert!(press_button(&mut app, 320., &tr("preset.rename")));
+        assert!(press_button(&mut app, 320., &tr("preset.delete")));
+        assert!(app.assistant_panel.preset_renaming.is_none());
+        assert!(app.assistant_panel.preset_name.is_empty());
+        assert_eq!(app.settings.assistant_presets.len(), 1);
+        assert_eq!(app.settings.assistant_presets[0].name, "Two");
     }
 }
 
