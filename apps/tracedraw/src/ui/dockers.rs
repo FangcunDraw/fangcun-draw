@@ -3859,24 +3859,25 @@ fn rectangle_section(app: &mut App, ui: &mut Ui, c: tracedraw_core::Corners) {
     let gap = 10.0;
     let column = ((ui.available_width() - gap) / 2.0).max(60.0);
     let field_w = column.min(96.0);
-    egui::Grid::new("docker_corners")
-        .num_columns(2)
-        .spacing([gap, 4.0])
-        .min_col_width(column)
-        .max_col_width(column)
-        .show(ui, |ui| {
-            for pair in [
-                [
-                    (Corners::TOP_LEFT, "toolbar.corner_top_left"),
-                    (Corners::TOP_RIGHT, "toolbar.corner_top_right"),
-                ],
-                [
-                    (Corners::BOTTOM_LEFT, "toolbar.corner_bottom_left"),
-                    (Corners::BOTTOM_RIGHT, "toolbar.corner_bottom_right"),
-                ],
-            ] {
+    // Grid advances by the previous frame's column width. Size both cells
+    // from this frame so the right field stays in reach as the panel shrinks.
+    let spacing = ui.spacing().item_spacing;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(gap, 4.0);
+        for pair in [
+            [
+                (Corners::TOP_LEFT, "toolbar.corner_top_left"),
+                (Corners::TOP_RIGHT, "toolbar.corner_top_right"),
+            ],
+            [
+                (Corners::BOTTOM_LEFT, "toolbar.corner_bottom_left"),
+                (Corners::BOTTOM_RIGHT, "toolbar.corner_bottom_right"),
+            ],
+        ] {
+            ui.horizontal_top(|ui| {
                 for (i, key) in pair {
                     ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing = spacing;
                         ui.set_width(column);
                         ui.add(
                             egui::Label::new(
@@ -3915,9 +3916,9 @@ fn rectangle_section(app: &mut App, ui: &mut Ui, c: tracedraw_core::Corners) {
                         }
                     });
                 }
-                ui.end_row();
-            }
-        });
+            });
+        }
+    });
     ui.checkbox(&mut app.corners_together, tr("toolbar.corners_together"));
     let mut relative = !c.fixed;
     if ui
@@ -10189,6 +10190,27 @@ mod context_menu_settings_tests {
 #[cfg(test)]
 mod narrow_panel_tests {
     use super::*;
+
+    #[test]
+    fn rectangle_corners_fit_the_first_frame_after_a_resize() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        for width in [420., 270.] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.));
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut used = egui::Rect::NOTHING;
+            let mut out = ctx.run_ui(input, |ui| {
+                rectangle_section(&mut app, ui, tracedraw_core::Corners::default());
+                used = ui.min_rect();
+            });
+            out.textures_delta.clear();
+            assert!(screen.expand(1.).contains_rect(used), "{width}: {used:?}");
+            assert!(cut_at_right(&out).is_empty());
+        }
+    }
 
     /// The texts of the last frame that run past the left edge of the
     /// area they are drawn in, cut off there: (panel, text).

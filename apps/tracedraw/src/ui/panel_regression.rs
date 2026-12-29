@@ -395,6 +395,123 @@ fn label_rect(shape: &Shape, clip: Rect, label: &str) -> Option<(Rect, Rect, boo
     }
 }
 
+// egui registers widgets before checking whether the scroll area clips them.
+// A smaller offscreen control may occupy the same layout coordinates as the
+// fixed footer. Keep partially visible controls for the full bounds check.
+fn overlaps_label(control: Rect, hit: Rect, label: Rect) -> bool {
+    control.contains(label.center()) && hit.intersect(label).is_positive()
+}
+
+#[test]
+fn hidden_scroll_content_cannot_mask_a_footer_control() {
+    let button = Rect::from_min_size(egui::pos2(8., 1008.), egui::vec2(434., 36.));
+    let label = Rect::from_center_size(button.center(), egui::vec2(128., 16.));
+    let row = Rect::from_center_size(button.center(), egui::vec2(160., 24.));
+    let scroll = Rect::from_min_size(Pos2::ZERO, egui::vec2(450., 970.));
+    assert!(row.contains(label.center()) && row.area() < button.area());
+    assert!(!overlaps_label(row, row.intersect(scroll), label));
+    assert!(overlaps_label(button, button, label));
+    // A genuinely clipped control is still picked and must fail containment.
+    let mut partial = button;
+    partial.max.y = label.bottom();
+    assert!(overlaps_label(button, partial, label));
+    assert!(!partial.expand(1.).contains_rect(button));
+}
+
+/// Keep the window and monitor fixed in pixels. Only the interface size
+/// changes, so the next frame has a different amount of room in points.
+pub(super) fn check_interface_sizes(
+    app: &mut App,
+    pixels: egui::Vec2,
+    labels: &[&str],
+    draw: impl Fn(&mut App, &mut Ui),
+) {
+    let ctx = crate::theme::ui_context();
+    App::setup_context(&ctx);
+    app.settings.follow_text_size = false;
+    app.settings.sharp_ui = false;
+    let mut small = Vec::new();
+    for (frame, percent) in [(0, 100), (1, 80), (2, 120)] {
+        app.settings.ui_size = percent as f32 / 100.;
+        super::apply_ui_scale(
+            &ctx,
+            crate::settings::effective_ui_size(&app.settings),
+            app.settings.sharp_ui,
+        );
+        // egui applies pending zoom at the start of the pass.
+        let input = Rect::from_min_size(Pos2::ZERO, pixels / ctx.zoom_factor());
+        let (mut out, used) = render_frame(app, &ctx, input, 1., frame, &draw);
+        out.textures_delta.clear();
+        if frame == 0 {
+            continue;
+        }
+        let screen = ctx.content_rect();
+        let ppp = out.pixels_per_point;
+        let case = format!("{} at {percent}%", labels[0]);
+        assert!((ppp - percent as f32 / 100.).abs() < 0.001, "{case}");
+        assert!((screen.size() * ppp - pixels).abs().max_elem() <= 1., "{case}");
+        check_layout(&ctx, screen, used, &case);
+        for (index, &label) in labels.iter().enumerate() {
+            let (rect, clip, elided) = out
+                .shapes
+                .iter()
+                .find_map(|s| label_rect(&s.shape, screen.intersect(s.clip_rect), label))
+                .unwrap_or_else(|| panic!("{case}: missing {label:?}"));
+            assert!(
+                !elided && rect.is_positive() && clip.expand(1.).contains_rect(rect),
+                "{case}: clipped {label:?}"
+            );
+            // Prefer the field or button over any enclosing clickable area.
+            let (control, hit) = ctx
+                .viewport(|v| {
+                    v.prev_pass.widgets.layers()
+                        .flat_map(|(_, widgets)| widgets)
+                        .filter(|w| {
+                            w.sense.senses_click() && w.sense.is_focusable()
+                                && overlaps_label(w.rect, w.interact_rect, rect)
+                        })
+                        .min_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
+                        .filter(|w| w.enabled)
+                        .map(|w| (w.rect, w.interact_rect.intersect(screen)))
+                })
+                .unwrap_or_else(|| panic!("{case}: inactive {label:?}"));
+            assert!(
+                hit.contains(rect.center()) && hit.expand(1.).contains_rect(control),
+                "{case}: clipped control for {label:?} at {rect:?}, control {control:?}, hit {hit:?}"
+            );
+            let heights = (rect.height() * ppp, control.height() * ppp);
+            if percent == 80 {
+                small.push(heights);
+            } else {
+                let (text, widget) = small[index];
+                assert!(heights.0 > text && heights.1 > widget, "{case}: {label:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn narrow_panels_scale_text_and_controls_together() {
+    with_thread_language("en", || {
+        for (tab, label) in [
+            (DockerTab::Objects, tr("docker.search_layers")),
+            (DockerTab::Properties, tr("docker.find_properties")),
+            (
+                DockerTab::AiGenerate,
+                format!("✨ {}", tr("aigen.start_generate")),
+            ),
+        ] {
+            let mut app = sample();
+            app.open_docker(tab);
+            if tab == DockerTab::AiGenerate {
+                app.ai_image.mode = Mode::Create;
+                app.ai_image.prompt = "A blue ferry at sunset".into();
+            }
+            check_interface_sizes(&mut app, egui::vec2(360., 840.), &[&label], docker);
+        }
+    });
+}
+
 fn live_switch(
     name: &str,
     [w, h]: [usize; 2],
