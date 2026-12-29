@@ -41,11 +41,11 @@ fn service_card(raw: &str) -> Card {
         classify(raw)
     };
     let icon = match kind {
-        Auth | Forbidden => "⊘",
-        RateLimited | Timeout => "◷",
-        Quota => "∅",
-        Network => "↯",
-        BadRequest => "✎",
+        Auth | Forbidden => "[x]",
+        RateLimited | Timeout => "[...]",
+        Quota => "[0]",
+        Network => "[~]",
+        BadRequest => "[/]",
         ServerError => "⚠",
         Unknown => "?",
     };
@@ -100,7 +100,7 @@ pub(in crate::ui) fn service(ui: &mut Ui, raw: &str) -> String {
 pub(super) fn local(ui: &mut Ui, notice: Notice) {
     if let Some(reason) = notice.key() {
         let icon = match notice {
-            Notice::Unparsed(_) | Notice::ObjectSizeUnsupported => "✎",
+            Notice::Unparsed(_) | Notice::ObjectSizeUnsupported => "[/]",
             Notice::FollowUpInvalid => "↻",
             _ => "⚠",
         };
