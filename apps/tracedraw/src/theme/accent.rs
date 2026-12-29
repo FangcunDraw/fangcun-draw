@@ -92,8 +92,18 @@ pub(crate) fn picker(ui: &mut egui::Ui, value: &mut u8, effective: Theme) {
         for (index, &(key, color)) in PRESETS.iter().enumerate() {
             let selected = usize::from(valid(*value)) == index;
             let name = tr(key);
-            let text = egui::RichText::new(if selected { "✓" } else { "●" }).color(Color32::WHITE);
-            let response = ui.add_sized([28., 28.], egui::Button::new(text).fill(color));
+            let response = ui.add_sized([28., 28.], egui::Button::new("").fill(color));
+            if selected {
+                let center = response.rect.center();
+                ui.painter().add(egui::Shape::line(
+                    vec![
+                        center + egui::vec2(-6., 0.),
+                        center + egui::vec2(-2., 4.),
+                        center + egui::vec2(6., -5.),
+                    ],
+                    egui::Stroke::new(2., Color32::WHITE),
+                ));
+            }
             response.widget_info(|| {
                 egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, &name)
             });
