@@ -161,6 +161,18 @@ async function fromShell(path) {
   return hit || Response.error();
 }
 
+async function fetchOptionalAsset(request, cache) {
+  const response = await fetch(request);
+  if (response.ok && response.status === 200) {
+    try {
+      await cache.put(request, response.clone());
+    } catch {
+      // A full cache can prevent offline reuse, but the download is usable now.
+    }
+  }
+  return response;
+}
+
 // An interface language's file (lang/<code>.toml, fetched when the
 // editor starts in that language or it is chosen): kept in this deploy's
 // shell cache the first time, so the language is there without a
@@ -168,28 +180,14 @@ async function fromShell(path) {
 async function languageFile(request) {
   const cache = await caches.open(SHELL_CACHE);
   const hit = await cache.match(request);
-  if (hit) {
-    return hit;
-  }
-  const response = await fetch(request);
-  if (response.ok && response.status === 200) {
-    await cache.put(request, response.clone());
-  }
-  return response;
+  return hit || fetchOptionalAsset(request, cache);
 }
 
 // A font file: from the font cache, else fetched and kept.
 async function fontFile(request) {
   const cache = await caches.open(FONT_CACHE);
   const hit = await cache.match(request);
-  if (hit) {
-    return hit;
-  }
-  const response = await fetch(request);
-  if (response.ok && response.status === 200) {
-    await cache.put(request, response.clone());
-  }
-  return response;
+  return hit || fetchOptionalAsset(request, cache);
 }
 
 // The font folder's lists (fonts.json, catalog.json): the network's copy,
@@ -197,11 +195,7 @@ async function fontFile(request) {
 async function fontList(request) {
   const cache = await caches.open(FONT_CACHE);
   try {
-    const response = await fetch(request);
-    if (response.ok && response.status === 200) {
-      await cache.put(request, response.clone());
-    }
-    return response;
+    return await fetchOptionalAsset(request, cache);
   } catch (e) {
     const hit = await cache.match(request);
     if (hit) {
