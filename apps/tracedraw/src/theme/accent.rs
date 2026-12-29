@@ -155,10 +155,11 @@ mod tests {
                     )),
                     ..Default::default()
                 };
-                let frame = ctx.run_ui(input, |ui| {
+                let mut frame = ctx.run_ui(input, |ui| {
                     picker(ui, &mut restored.accent, t);
                     assert!(ui.min_rect().width() <= width + 1.);
                 });
+                frame.textures_delta.clear();
                 assert!(!frame.shapes.is_empty());
                 assert_eq!(restored.accent, 6);
             }
