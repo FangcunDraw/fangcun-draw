@@ -693,8 +693,13 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
 
 /// Explicit saves, including icons and paper presets, may happen before
 /// OK. Use the confirmed theme for the write and restore the preview
-/// afterwards. OK clears the snapshot before it saves (#478).
+/// afterwards. OK clears the snapshot before it saves (#478). Saved icons
+/// and presets also go in the snapshot so Cancel does not undo them.
 pub(crate) fn save_with_original_theme(app: &mut App, save: impl FnOnce(&mut App)) {
+    if let Some(s) = app.options_snapshot.as_mut() {
+        s.settings.page_sizes = app.settings.page_sizes.clone();
+        s.settings.command_icons = app.settings.command_icons.clone();
+    }
     let swap_theme = |app: &mut App| {
         if let Some(snapshot) = &mut app.options_snapshot {
             std::mem::swap(&mut snapshot.settings.theme, &mut app.settings.theme);
@@ -9897,6 +9902,58 @@ mod tests {
         assert!(app.settings.theme.is_empty());
         assert!(app.settings.follow_high_contrast);
         assert!(app.settings.page_sizes.is_empty());
+    }
+
+    #[test]
+    fn cancel_keeps_explicitly_saved_presets_and_icons_while_restoring_theme() {
+        use crate::theme::Theme;
+        use crate::ui::dialogs::{delete_page_size, save_page_size};
+
+        let mut app = App::headless();
+        app.settings.page_sizes = vec![crate::settings::PageSizePreset {
+            name: "Old".into(),
+            width_mm: 100.0,
+            height_mm: 50.0,
+        }];
+        app.settings.command_icons.clear();
+        app.settings.theme.clear();
+        app.settings.follow_high_contrast = true;
+        app.settings.center_dialogs = false;
+        app.options_snapshot = Some(OptionsSnapshot::take(&app));
+
+        app.settings.theme = Theme::Dark.id().into();
+        app.settings.follow_high_contrast = false;
+        app.settings.center_dialogs = true;
+        set_command_icon(&mut app, "menu.view.bleed", Some("tool:rectangle"));
+        save_page_size(&mut app, "Ticket", Size::new(88., 54.));
+        delete_page_size(&mut app, "Old");
+
+        app.options_snapshot.take().unwrap().restore(&mut app);
+        assert!(app.options_snapshot.is_none());
+        assert!(app.settings.theme.is_empty());
+        assert!(app.settings.follow_high_contrast);
+        assert!(!app.settings.center_dialogs);
+        assert_eq!(
+            app.settings
+                .page_sizes
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Ticket"]
+        );
+        assert_eq!(
+            app.settings.command_icons,
+            vec![("menu.view.bleed".to_owned(), "tool:rectangle".to_owned())]
+        );
+
+        // What a later autosave serializes keeps the explicit saves and
+        // the restored theme.
+        let next: serde_json::Value = serde_json::to_value(&app.settings).unwrap();
+        assert_eq!(next["theme"], "");
+        assert_eq!(next["follow_high_contrast"], true);
+        assert_eq!(next["page_sizes"].as_array().unwrap().len(), 1);
+        assert_eq!(next["page_sizes"][0]["name"], "Ticket");
+        assert_eq!(next["command_icons"][0][1], "tool:rectangle");
     }
 
     #[test]
