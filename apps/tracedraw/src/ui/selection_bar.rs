@@ -6,18 +6,19 @@
 //! (`App::group_selection`, `App::align_with` with the align docker's own
 //! reference setting, `App::delete_command`, the toolbar's Delete);
 //! delete follows the object menu's behaviour and comes back with one
-//! undo. With nothing selected the bar is not drawn at all, and on a
-//! narrow drawing only the count stays.
+//! undo. The count shows or hides the object information painted above
+//! the bar. A narrow drawing drops the actions, and an empty selection
+//! hides the whole bar.
 
 use crate::app::App;
 use crate::i18n::{tr, trf};
 use crate::ops::Align;
 use crate::ui::btn_icons::Ib;
 use crate::ui::tips::RichTip;
+use egui::collapsing_header::{paint_default_icon, CollapsingState};
 use egui::{Align2, Id, Order, Pos2, Ui};
 
-/// The bar keeps its buttons from this drawing width up; below it, only
-/// the count stays.
+/// The bar keeps its group, align and delete buttons from this width up.
 const BUTTONS_FROM_WIDTH: f32 = 360.0;
 
 /// The align entries of the bar, with the object menu's own names.
@@ -43,9 +44,16 @@ pub fn show(app: &mut App, ui: &mut Ui, canvas: egui::Rect) {
         return;
     }
     let ctx = ui.ctx().clone();
+    let state = area_id().with((app.engine.instance(), "details"));
+    let mut hidden = ctx
+        .data(|data| data.get_temp::<bool>(state))
+        .unwrap_or(false);
     let count = trf("ui.selection_objects", &[("n", &n.to_string())]);
-    egui::Area::new(area_id())
+    let room = canvas.height() >= 200.0 && canvas.width() >= 180.0;
+    let mut expanded = false;
+    let bar = egui::Area::new(area_id())
         .order(Order::Middle)
+        .sense(egui::Sense::hover())
         .pivot(Align2::LEFT_BOTTOM)
         .fixed_pos(Pos2::new(canvas.left() + 8.0, canvas.bottom() - 8.0))
         .constrain_to(canvas)
@@ -60,22 +68,116 @@ pub fn show(app: &mut App, ui: &mut Ui, canvas: egui::Rect) {
                 .inner_margin(egui::Margin::symmetric(6, 3))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let bar = |ui: &mut Ui, app: &mut App, canvas: egui::Rect| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(&count)
-                                    .size(12.0)
-                                    .color(crate::theme::Tokens::text()),
-                            );
-                            if canvas.width() >= BUTTONS_FROM_WIDTH {
-                                ui.separator();
-                                actions(app, ui);
+                    ui.horizontal(|ui| {
+                        let label = egui::RichText::new(count)
+                            .size(12.0)
+                            .color(crate::theme::Tokens::text());
+                        if room {
+                            if ui
+                                .add(egui::Label::new(label).sense(egui::Sense::click()))
+                                .rich_tip_with(|| {
+                                    format!(
+                                        "{}\n{}",
+                                        tr("status.object_information"),
+                                        super::status::object_info(app)
+                                    )
+                                })
+                                .clicked()
+                            {
+                                hidden = !hidden;
                             }
-                        });
-                    };
-                    bar(ui, app, canvas);
+                        } else {
+                            ui.label(label);
+                        }
+                        if room && !hidden {
+                            let mut fold = CollapsingState::load_with_default_open(
+                                &ctx,
+                                state.with("expanded"),
+                                canvas.width() >= BUTTONS_FROM_WIDTH,
+                            );
+                            fold.show_toggle_button(ui, paint_default_icon)
+                                .rich_tip(tr("status.object_information"));
+                            expanded = fold.is_open();
+                            fold.store(&ctx);
+                            if ui
+                                .small_button("\u{00D7}")
+                                .rich_tip(tr("dialog.close"))
+                                .clicked()
+                            {
+                                hidden = true;
+                            }
+                        }
+                        if canvas.width() >= BUTTONS_FROM_WIDTH {
+                            ui.separator();
+                            actions(app, ui);
+                        }
+                    });
                 });
         });
+    ctx.data_mut(|data| data.insert_temp(state, hidden));
+    if expanded && !hidden && !app.selection.is_empty() {
+        paint_details(app, ui, canvas, bar.response.rect.top());
+    }
+}
+
+/// Paint on the drawing itself. A separate area, even one containing
+/// only labels, can intercept a press meant to drag an object below it.
+fn paint_details(app: &App, ui: &Ui, canvas: egui::Rect, bar_top: f32) {
+    use crate::theme::Tokens;
+    let bottom = app
+        .touch_keys_shown
+        .iter()
+        .fold(bar_top, |top, (_, key)| top.min(key.top()))
+        - 8.0;
+    let width = (canvas.width() - 36.0).min(280.0);
+    let painter = ui.painter_at(canvas);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let color = Tokens::text();
+    let mut lines = vec![
+        painter.layout(
+            tr("status.object_information"),
+            crate::theme::bold(font.size),
+            color,
+            width,
+        ),
+        egui::WidgetText::from(super::status::object_info(app)).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            width,
+            font.clone(),
+        ),
+        painter.layout(super::status::object_details(app), font.clone(), color, width),
+    ];
+    if app.selection.len() == 1 {
+        lines.push(painter.layout(
+            format!(
+                "{} {:.2}°",
+                tr("toolbar.rotation_angle"),
+                super::propbar::selection_angle(app)
+            ),
+            font,
+            color,
+            width,
+        ));
+    }
+    let height = lines.iter().map(|line| line.size().y + 2.0).sum::<f32>() + 6.0;
+    let rect = egui::Rect::from_min_size(
+        Pos2::new(canvas.left() + 8.0, bottom - height),
+        egui::vec2(width + 12.0, height),
+    );
+    painter.rect_filled(rect, 4.0, Tokens::panel().gamma_multiply(0.85));
+    painter.rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0, Tokens::control_border()),
+        egui::StrokeKind::Inside,
+    );
+    let mut pos = rect.min + egui::vec2(6.0, 4.0);
+    for line in lines {
+        let height = line.size().y;
+        painter.galley(pos, line, color);
+        pos.y += height + 2.0;
+    }
 }
 
 /// The bar's buttons: each one opens an existing command, none carries
@@ -162,6 +264,10 @@ mod tests {
             .find(|(t, _)| t == text)
             .expect("the control's label")
             .1;
+        click_at(app, ctx, canvas, at);
+    }
+
+    fn click_at(app: &mut App, ctx: &egui::Context, canvas: Rect, at: Pos2) {
         for pressed in [true, false] {
             let mut out = ctx.run_ui(
                 egui::RawInput {
@@ -190,6 +296,113 @@ mod tests {
             corners: None,
         })
         .expect("a rectangle")
+    }
+
+    /// The details follow the selection and can be hidden for this drawing.
+    #[test]
+    fn selection_details_follow_objects_and_can_be_hidden() {
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 600.));
+        let a = rect(&mut app, 0.);
+        let b = rect(&mut app, 60.);
+        app.select(vec![a]);
+        let _ = frame(&mut app, &ctx, canvas);
+        let single = frame(&mut app, &ctx, canvas);
+        assert!(single
+            .iter()
+            .any(|(s, _)| s.contains(&tr("toolbar.rotation_angle"))));
+        app.select(vec![a, b]);
+        let details = crate::ui::status::object_details(&app);
+        let multi = frame(&mut app, &ctx, canvas);
+        assert!(multi.iter().any(|(s, _)| s == &details));
+        ctx.data_mut(|d| d.insert_temp(area_id().with((app.engine.instance(), "details")), true));
+        assert!(!frame(&mut app, &ctx, canvas)
+            .iter()
+            .any(|(s, _)| s == &details));
+    }
+
+    #[test]
+    fn the_bar_can_fold_close_and_reopen_the_information() {
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let a = rect(&mut app, 0.0);
+        app.select(vec![a]);
+        let details = crate::ui::status::object_details(&app);
+        let shown = |app: &mut App| frame(app, &ctx, canvas).iter().any(|(t, _)| t == &details);
+        let _ = frame(&mut app, &ctx, canvas);
+        assert!(shown(&mut app));
+        let toggle = area_id()
+            .with((app.engine.instance(), "details"))
+            .with("expanded");
+        for expanded in [false, true] {
+            let at = ctx
+                .read_response(toggle)
+                .expect("the fold button")
+                .rect
+                .center();
+            click_at(&mut app, &ctx, canvas, at);
+            assert_eq!(shown(&mut app), expanded);
+        }
+        click(&mut app, &ctx, canvas, "\u{00D7}");
+        assert!(!shown(&mut app));
+        click(
+            &mut app,
+            &ctx,
+            canvas,
+            &trf("ui.selection_objects", &[("n", "1")]),
+        );
+        assert!(shown(&mut app));
+        assert_eq!(app.selection, vec![a]);
+    }
+
+    #[test]
+    fn the_drawing_receives_clicks_and_drags_through_the_details() {
+        use egui::{Event, PointerButton};
+
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let a = rect(&mut app, 0.0);
+        app.select(vec![a]);
+        let _ = frame(&mut app, &ctx, canvas);
+        let details = crate::ui::status::object_details(&app);
+        let at = frame(&mut app, &ctx, canvas)
+            .into_iter()
+            .find(|(text, _)| text == &details)
+            .expect("the selection's measurements")
+            .1;
+        let mut draw = |events| {
+            let mut hit = (false, false);
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(canvas),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let response = ui.allocate_rect(canvas, egui::Sense::click_and_drag());
+                    hit = (response.clicked(), response.dragged());
+                    show(&mut app, ui, canvas);
+                },
+            );
+            out.textures_delta.clear();
+            hit
+        };
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        draw(vec![]);
+        draw(vec![Event::PointerMoved(at), button(at, true)]);
+        assert!(draw(vec![button(at, false)]).0, "click on the text");
+        let margin = Pos2::new(canvas.left() + 10.0, at.y);
+        draw(vec![Event::PointerMoved(margin), button(margin, true)]);
+        assert!(draw(vec![Event::PointerMoved(at)]).1, "drag from the margin");
+        draw(vec![button(at, false)]);
     }
 
     /// The bar shows the count and the actions with a selection, and
