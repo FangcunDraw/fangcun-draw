@@ -188,6 +188,7 @@ impl Panel {
             if action == Some(Action::CancelRequest)
                 || (!focused
                     && ui.input(|i| i.key_pressed(Key::Escape))
+                    && !crate::ui::assistant_docker::escape::reserved(app, ui.ctx())
                     && !popup
                     && !ui.ctx().egui_wants_keyboard_input())
             {
