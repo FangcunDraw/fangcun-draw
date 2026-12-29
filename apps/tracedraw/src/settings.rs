@@ -402,6 +402,9 @@ pub struct Settings {
     /// kept on this computer only. Built-in presets are not stored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assistant_presets: Vec<crate::assistant::presets::Preset>,
+    /// Built-in selection measurement v1 only. None asks on demand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) assistant_measure_v1: Option<bool>,
     /// Local image prompts. Never include these in assistant commands.
     #[serde(
         default,
@@ -3883,6 +3886,7 @@ impl Default for Settings {
             reply_votes: Vec::new(),
             saved_palettes: Vec::new(),
             assistant_presets: Vec::new(),
+            assistant_measure_v1: None,
             image_prompt_presets: Default::default(),
             assistant_sessions: Default::default(),
             recent_instructions: None,
@@ -4396,6 +4400,7 @@ impl Settings {
             reply_votes: self.reply_votes.clone(),
             saved_palettes: self.saved_palettes.clone(),
             assistant_presets: self.assistant_presets.clone(),
+            assistant_measure_v1: self.assistant_measure_v1,
             image_prompt_presets: self.image_prompt_presets.clone(),
             assistant_sessions: self.assistant_sessions.clone(),
             recent_instructions: self.recent_instructions.clone(),

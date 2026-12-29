@@ -22,6 +22,7 @@ mod sessions;
 mod shortcuts;
 mod suggestions;
 mod timeline;
+mod permission_card;
 
 /// Whether the panel may be opened: the setting is on.
 pub fn enabled(app: &App) -> bool {
@@ -1336,6 +1337,7 @@ fn selection_card(app: &mut App, ui: &mut Ui) {
     let empty_text = tr("assistant.nothing_selected");
     let locate_key = "assistant.locate_selection";
     body(ui, |ui| {
+        permission_card::show(app, ui);
         if snapshot.is_empty() {
             note(
                 ui,
