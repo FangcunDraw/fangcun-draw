@@ -7,6 +7,7 @@ use crate::i18n::{tr, trf};
 use crate::theme::Tokens;
 use crate::ui::pattern_pick::{PatternAction, PatternPickers};
 use crate::ui::slider::Settled;
+use crate::ui::time_text::DisplayFormat;
 use crate::ui::tips::RichTip;
 use egui::Ui;
 
@@ -6475,18 +6476,23 @@ fn history_step_symbol(label: Option<&str>) -> &'static str {
     }
 }
 
+fn history_position(display: DisplayFormat, current: usize, total: usize) -> String {
+    trf(
+        "history.position",
+        &[
+            ("step", &display.number(&current.to_string())),
+            ("total", &display.number(&total.to_string())),
+        ],
+    )
+}
+
 fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
     use egui::Key;
     let (undo, redo) = app.engine.history_labels();
     let current = undo.len();
     let total = current + redo.len();
-    let position = trf(
-        "history.position",
-        &[
-            ("step", &current.to_string()),
-            ("total", &total.to_string()),
-        ],
-    );
+    let display = DisplayFormat::current();
+    let position = history_position(display, current, total);
     let focus = ui.add(
         egui::Label::new(egui::RichText::new(position).strong())
             .sense(egui::Sense::focusable_noninteractive()),
@@ -6582,7 +6588,8 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
             let label = label
                 .map(crate::i18n::history_label)
                 .unwrap_or_else(|| tr("history.first"));
-            let mut text = egui::RichText::new(format!("{step}   {symbol}   {label}"));
+            let step_text = display.number(&step.to_string());
+            let mut text = egui::RichText::new(format!("{step_text}   {symbol}   {label}"));
             if step > current {
                 text = text.color(Tokens::text_dim());
             } else if step == current {
@@ -6637,7 +6644,7 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
                     if step == 0 && current == 0 {
                         label
                     } else {
-                        format!("{step} · {label}\n{}", tr(desc))
+                        format!("{step_text} · {label}\n{}", tr(desc))
                     }
                 })
                 .clicked()
@@ -6671,6 +6678,25 @@ pub(crate) mod tests {
         assert_ne!(history_step_symbol(None), history_step_symbol(Some("Create Object")));
     }
     use super::*;
+
+    #[test]
+    fn history_position_follows_the_display_language() {
+        for (language, current, total) in [
+            ("en", "1,234", "12,345"),
+            ("de", "1.234", "12.345"),
+            ("zh-CN", "1,234", "12,345"),
+            ("ja", "1,234", "12,345"),
+            ("ko", "1,234", "12,345"),
+        ] {
+            crate::i18n::with_thread_language(language, || {
+                let line = history_position(DisplayFormat::current(), 1234, 12345);
+                assert_eq!(
+                    line,
+                    trf("history.position", &[("step", current), ("total", total)])
+                );
+            });
+        }
+    }
 
     fn add_history_shape(app: &mut App, x: f64) -> tracedraw_core::ShapeId {
         app.new_shape(ShapeKind::Rect {

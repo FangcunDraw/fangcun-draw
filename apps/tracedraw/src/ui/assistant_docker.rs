@@ -14,6 +14,7 @@ use crate::i18n::tr;
 use crate::theme::Tokens;
 use crate::ui::panel_style;
 use crate::ui::panel_components::{BannerVariant, HintBanner, PillStatus, SectionCard, StatusPill, TagChip};
+use crate::ui::time_text::DisplayFormat;
 use crate::ui::tips::RichTip;
 use egui::Ui;
 
@@ -812,7 +813,13 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
         );
         if !idle || !app.assistant_panel.input.contains(['{', '}']) {
             ui.add_space(6.0);
-            let text = panel_input::status_text(app);
+            let text = match status {
+                PanelStatus::Applied { count } => crate::i18n::trf(
+                    "assistant.status_applied",
+                    &[("n", &DisplayFormat::current().number(&count.to_string()))],
+                ),
+                _ => panel_input::status_text(app),
+            };
             match status {
                 PanelStatus::NeedsClarification | PanelStatus::PreviewStale | PanelStatus::Failed => {
                     let (variant, ink) = if matches!(status, PanelStatus::Failed) {
@@ -1501,6 +1508,12 @@ fn guard_section(app: &App, ui: &mut Ui) {
     });
 }
 
+fn move_done_text(display: DisplayFormat, dir: &str, distance: f64, moved: usize) -> String {
+    let mm = display.number(&format!("{distance:.2}"));
+    let n = display.number(&moved.to_string());
+    crate::i18n::trf("assistant.move_done", &[("dir", dir), ("mm", &mm), ("n", &n)])
+}
+
 /// The exact move form (A07): a local form that moves the selected
 /// objects by a typed distance in mm in one of four directions, through
 /// `App::nudge` and one undo step. Negative distances reverse the
@@ -1574,14 +1587,15 @@ fn move_form(app: &mut App, ui: &mut Ui) {
         }
 
         let parsed = parse_distance(&app.assistant_move.distance_text);
+        let display = DisplayFormat::current();
         let report = check_app(app, &GuardPolicy::default());
         let direction = app.assistant_move.direction;
         ui.add_space(6.0);
         match parsed {
             Ok(distance) => {
                 let (dx, dy) = displacement(direction, distance);
-                let dx_text = format!("{:+.2}", dx);
-                let dy_text = format!("{:+.2}", dy);
+                let dx_text = display.number(&format!("{dx:+.2}"));
+                let dy_text = display.number(&format!("{dy:+.2}"));
                 let offsets = crate::i18n::trf(
                     "assistant.move_offsets",
                     &[("dx", &dx_text), ("dy", &dy_text)],
@@ -1620,12 +1634,7 @@ fn move_form(app: &mut App, ui: &mut Ui) {
             if let Ok(distance) = parsed {
                 if let Some(moved) = apply(app, direction, distance) {
                     let dir = tr(direction.name_key());
-                    let mm = format!("{:.2}", distance);
-                    let n = moved.to_string();
-                    app.status = crate::i18n::trf(
-                        "assistant.move_done",
-                        &[("dir", &dir), ("mm", &mm), ("n", &n)],
-                    );
+                    app.status = move_done_text(display, &dir, distance, moved);
                     crate::assistant::preview::cancel(app);
                     crate::assistant::panel_input::remember_move_applied(
                         app, direction, distance, moved,
@@ -2201,6 +2210,37 @@ mod render_tests {
             drawn.iter().any(|t| t.contains(&reason)),
             "missing {reason} in {drawn:?}"
         );
+    }
+
+    #[test]
+    fn move_messages_follow_the_display_language_without_rewriting_the_input() {
+        use crate::assistant::{movement::MoveDirection, panel_input::Notice};
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        app.assistant_move.direction = MoveDirection::Right;
+        app.assistant_move.distance_text = "1234.5".into();
+        app.assistant_panel.notice = Some(Notice::Applied { count: 4321 });
+        let revision = app.engine.revision();
+        for (language, distance, count) in [
+            ("en", "1,234.50", "4,321"),
+            ("de", "1.234,50", "4.321"),
+            ("zh-CN", "1,234.50", "4,321"),
+            ("ja", "1,234.50", "4,321"),
+            ("ko", "1,234.50", "4,321"),
+        ] {
+            crate::i18n::with_thread_language(language, || {
+                let offsets = section_texts(&mut app, 520., &ctx, move_form);
+                let signed = format!("+{distance} mm");
+                assert!(offsets.iter().any(|line| line.contains(&signed)), "{offsets:?}");
+                let done = move_done_text(DisplayFormat::current(), "X", -1234.5, 4321);
+                assert!(done.contains(&format!("-{distance} mm")) && done.contains(count), "{done}");
+                let notice = section_texts(&mut app, 520., &ctx, instruction_section);
+                assert!(notice.iter().any(|line| line.contains(count)), "{notice:?}");
+            });
+        }
+        assert_eq!(app.assistant_move.distance_text, "1234.5");
+        assert_eq!(app.assistant_move.plan(), Ok((1234.5, 0.)));
+        assert_eq!(app.engine.revision(), revision);
     }
 
     /// The exact move form draws its four directions, distance field and
