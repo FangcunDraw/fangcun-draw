@@ -594,6 +594,7 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
             .translucent_menus
             .then_some(app.settings.menu_opacity),
     );
+    crate::theme::sync_geometry(&ctx, app.settings.control_geometry);
     // Said once in the status bar: a software adapter draws the window.
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(name) = crate::gpu::take_software_note() {

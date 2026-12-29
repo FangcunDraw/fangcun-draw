@@ -633,6 +633,55 @@ tokens!(
     desktop,
 );
 
+thread_local! {
+    static GEOMETRY: std::cell::Cell<crate::design_tokens::ControlGeometry> = Default::default();
+}
+
+fn geometry() -> crate::design_tokens::ControlGeometry {
+    GEOMETRY.with(std::cell::Cell::get)
+}
+
+fn apply_corners(v: &mut Visuals) {
+    let radius = geometry().radius();
+    v.widgets.noninteractive.corner_radius = (radius - 1.0).into();
+    v.widgets.inactive.corner_radius = radius.into();
+    v.widgets.hovered.corner_radius = radius.into();
+    v.widgets.active.corner_radius = radius.into();
+}
+
+pub fn sync_geometry(ctx: &egui::Context, saved: crate::design_tokens::ControlGeometry) {
+    let next = saved.effective(theme() == Theme::HighContrast);
+    if GEOMETRY.with(|value| value.replace(next)) != next {
+        ctx.all_styles_mut(|style| apply_corners(&mut style.visuals));
+    }
+}
+
+#[test]
+fn geometry_updates_live_toolbar_and_widget_sizes() {
+    use crate::design_tokens::{ControlGeometry, ControlLevel};
+    let ctx = ui_context();
+    let previous = theme();
+    let saved = ControlGeometry {
+        corners: ControlLevel::Large,
+        spacing: ControlLevel::Small,
+    };
+    let base = bar_size().metrics();
+    for mode in [Theme::Light, Theme::HighContrast, Theme::Dark] {
+        set_theme(mode);
+        sync_geometry(&ctx, saved);
+        let contrast = mode == Theme::HighContrast;
+        assert_eq!(
+            Tokens::bar_button(),
+            base.button - if contrast { 0.0 } else { 2.0 }
+        );
+        assert_eq!(Tokens::bar_icon(), base.bar_icon);
+        let radius = if contrast { 6 } else { 12 };
+        assert_eq!(visuals().widgets.inactive.corner_radius.nw, radius);
+    }
+    set_theme(previous);
+    sync_geometry(&ctx, ControlGeometry::default());
+}
+
 impl Tokens {
     /// Accents, the page and the selection stay the same in every theme.
     pub const ACCENT: Color32 = Color32::from_rgb(0x26, 0x1C, 0xE5);
@@ -649,7 +698,7 @@ impl Tokens {
     /// The side of a toolbox button at the toolbox's button size (the
     /// bars' menu > Customize): 32 px at Medium.
     pub fn tool_button() -> f32 {
-        toolbox_size().metrics().button
+        geometry().button(toolbox_size().metrics().button)
     }
 
     /// The side of a toolbox icon's box (its 24 unit grid) in a button
@@ -661,7 +710,7 @@ impl Tokens {
     /// The side of a standard toolbar button at the default button size:
     /// 32 px at Medium.
     pub fn bar_button() -> f32 {
-        bar_size().metrics().button
+        geometry().button(bar_size().metrics().button)
     }
 
     /// The side of a standard toolbar icon's box: 24 px at Medium, 28
@@ -674,7 +723,7 @@ impl Tokens {
     /// The side of a property bar button at the default button size:
     /// 28 px at Medium.
     pub fn prop_button() -> f32 {
-        bar_size().metrics().prop_button
+        geometry().button(bar_size().metrics().prop_button)
     }
 
     /// The side of a property bar icon's box: 22 px at Medium, 24 and
@@ -738,8 +787,9 @@ fn icon_button_in(t: Theme, hovered: bool, on: bool) -> Option<(Color32, egui::S
 /// [`Tokens::icon_button`]) under the icon.
 pub fn paint_icon_button(painter: &egui::Painter, rect: egui::Rect, hovered: bool, on: bool) {
     if let Some((fill, line)) = Tokens::icon_button(hovered, on) {
-        painter.rect_filled(rect, 2.0, fill);
-        painter.rect_stroke(rect, 2.0, line, egui::StrokeKind::Inside);
+        let radius = geometry().radius() / 3.0;
+        painter.rect_filled(rect, radius, fill);
+        painter.rect_stroke(rect, radius, line, egui::StrokeKind::Inside);
     }
 }
 
@@ -964,10 +1014,7 @@ pub fn visuals() -> Visuals {
         v.hyperlink_color = col(c.hot_light);
     }
     // Fangcun look: softly rounded controls, windows and menus.
-    v.widgets.noninteractive.corner_radius = 5.0.into();
-    v.widgets.inactive.corner_radius = 6.0.into();
-    v.widgets.hovered.corner_radius = 6.0.into();
-    v.widgets.active.corner_radius = 6.0.into();
+    apply_corners(&mut v);
     v.window_corner_radius = 10.0.into();
     v.menu_corner_radius = 8.0.into();
     v
