@@ -25,6 +25,7 @@ impl std::fmt::Debug for Conversation {
 
 #[derive(Clone)]
 pub(crate) struct Turn {
+    pub(crate) feedback_id: String,
     pub(crate) id: u64,
     pub(crate) input: String,
     pub(crate) elapsed: Duration,
@@ -104,7 +105,9 @@ fn record(app: &mut App, input: String, result: Reply, elapsed: Duration) {
             .unwrap_or(0);
         log.turns.remove(index);
     }
+    let stamp = jiff::Timestamp::now().as_nanosecond();
     log.turns.push_back(Turn {
+        feedback_id: format!("{stamp}-{}-{}", app.engine.instance(), log.next),
         id: log.next,
         input,
         elapsed,
@@ -146,6 +149,11 @@ impl Turn {
     /// Translate at paint time. A pending turn reflects the live preview,
     /// including any changes to which actions are selected for Apply.
     pub(crate) fn rows(&self, app: &App) -> MessageTimeline {
+        self.rows_with_reply(app).0
+    }
+
+    // The timeline bounds messages to 280 characters. Keep the original for copying.
+    pub(crate) fn rows_with_reply(&self, app: &App) -> (MessageTimeline, String) {
         let mut rows = MessageTimeline::new();
         let _ = rows.append_message(0, Role::User, MessageStatus::Complete, &self.input);
         let pending = app.assistant_sequence.as_ref().filter(|_| self.pending());
@@ -191,7 +199,7 @@ impl Turn {
             let label = title(i + 1, *intent, *count);
             let _ = rows.append_step(i as u64 + 2, &label, state, false);
         }
-        rows
+        (rows, text)
     }
 }
 

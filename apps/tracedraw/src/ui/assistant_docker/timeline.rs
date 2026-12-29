@@ -7,7 +7,20 @@ use crate::i18n::trf;
 use crate::ui::btn_icons::{self, Ib};
 use egui::{vec2, Color32, Frame, Id, Label, RichText, Stroke};
 
-pub(super) fn show(app: &App, ui: &mut Ui) {
+#[path = "reply_feedback.rs"]
+mod feedback;
+
+pub(super) fn show(app: &mut App, ui: &mut Ui) {
+    let mut action = None;
+    render(app, ui, &mut action);
+    if let Some(change) = action {
+        change.apply(&mut app.settings.reply_votes);
+        app.settings.save();
+    }
+}
+
+fn render(app: &App, ui: &mut Ui, action: &mut Option<feedback::Change>) {
+    feedback::clear_button(app, ui, action);
     let turns = &app.assistant_panel.conversation.turns;
     let Some(last) = turns.back() else { return };
     ui.add_space(6.);
@@ -27,13 +40,13 @@ pub(super) fn show(app: &App, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.set_width((ui.available_width() - 8.).max(1.));
             for turn in turns.iter().filter(|t| older || t.id == last.id) {
-                ui.push_id(turn.id, |ui| draw_turn(ui, turn, app));
+                ui.push_id(turn.id, |ui| draw_turn(ui, turn, app, action));
             }
         });
 }
 
-fn draw_turn(ui: &mut Ui, turn: &Turn, app: &App) {
-    let rows = turn.rows(app);
+fn draw_turn(ui: &mut Ui, turn: &Turn, app: &App, action: &mut Option<feedback::Change>) {
+    let (rows, full_reply) = turn.rows_with_reply(app);
     let mut current = true;
     for entry in rows.entries() {
         match entry {
@@ -71,6 +84,7 @@ fn draw_turn(ui: &mut Ui, turn: &Turn, app: &App) {
                     let key = ui.make_persistent_id(("expanded", *id));
                     message_text(ui, key, message);
                     if *role != Role::User {
+                        feedback::buttons(app, ui, &turn.feedback_id, &full_reply, action);
                         elapsed(ui, "assistant.timeline_reads", turn.elapsed);
                         if let Some(time) = turn.applied {
                             elapsed(ui, "assistant.timeline_writes", time);
@@ -249,7 +263,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                super::super::card(ui, |ui| show(app, ui));
+                super::super::card(ui, |ui| render(app, ui, &mut None));
                 assert!(
                     ui.min_rect().right() <= width + 1.,
                     "width={width} used={:?}",
@@ -358,7 +372,7 @@ mod tests {
         if std::env::var_os("FANGCUN_SHOTS").is_some() {
             crate::batch_shot::render("374", 316., 556., |ui| {
                 for turn in &app.assistant_panel.conversation.turns {
-                    ui.push_id(turn.id, |ui| draw_turn(ui, turn, &app));
+                    ui.push_id(turn.id, |ui| draw_turn(ui, turn, &app, &mut None));
                 }
             });
         }
