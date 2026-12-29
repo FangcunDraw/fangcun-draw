@@ -2052,7 +2052,8 @@ impl App {
         self.ai_image.outcome = None;
         // The gallery keeps the parameters of this order, so the
         // pictures that come can be made again the same way (#179).
-        if !panel || !self.ai_image.comparing() {
+        // Remix first resolves its reference, including selections from the menu.
+        if self.ai_image.mode != Mode::Remix && (!panel || !self.ai_image.comparing()) {
             crate::ai_gallery::gallery_mut(|g| g.begin_order(crate::ai_gallery::panel_params(self)));
         }
         match self.ai_image.mode {
@@ -2449,6 +2450,18 @@ impl App {
         self.poll_ai_image();
     }
 
+    // Both the panel and Art Styles reach here after validating the order.
+    fn begin_remix(&mut self, count: u8) {
+        let mut params = crate::ai_gallery::panel_params(self);
+        params.mode = Mode::Remix;
+        params.count = count;
+        crate::ai_gallery::gallery_mut(|g| g.begin_order(params));
+        self.begin_pictures(usize::from(count), count);
+        self.ai_image.results.clear();
+        // Each Remix replaces the candidates as well (E10).
+        self.ai_candidates.clear();
+    }
+
     /// Remix image: the reference picture (or the selected bitmap) changed
     /// as the prompt says; the result goes over the bitmap it came from.
     pub fn ai_remix(&mut self) {
@@ -2466,7 +2479,7 @@ impl App {
                 return;
             }
         }
-        let Some(src) = self.ai_image.source.clone() else {
+        let Some(src) = self.ai_image.source.as_ref() else {
             return;
         };
         let words = self.ai_image.remix_prompt.trim();
@@ -2475,25 +2488,21 @@ impl App {
             return;
         }
         let prompt = self.panel_prompt(Mode::Remix);
-        let count = self.ai_image.count.clamp(1, MAX_COUNT) as usize;
+        let count = self.ai_image.count.clamp(1, MAX_COUNT);
         if self.settings.ai.mock {
             // Offline mock: sample pictures need no service, key or model.
-            self.begin_pictures(count, count as u8);
-            self.ai_image.results.clear();
-            // Each Remix replaces the candidates as well (E10).
-            self.ai_candidates.clear();
+            let source = src.shape;
+            self.begin_remix(count);
             for _ in 0..count {
-                self.ai_image_send(Self::mock_request(), Job::Remix { source: src.shape });
+                self.ai_image_send(Self::mock_request(), Job::Remix { source });
             }
             return;
         }
         let Some(prefs) = self.ai_image_prefs() else {
             return;
         };
-        self.begin_pictures(count, count as u8);
-        self.ai_image.results.clear();
-        // Each Remix replaces the candidates as well (E10).
-        self.ai_candidates.clear();
+        let src = src.clone();
+        self.begin_remix(count);
         for _ in 0..count {
             let http = build_edit(&prefs, &self.ai.key, &prompt, &src.png, false);
             self.send_with_metadata(http, Job::Remix { source: src.shape }, Some(ResultRequest::new(&prefs, None)));
@@ -4119,6 +4128,92 @@ mod tests {
             assert_ne!(crate::i18n::tr(key), key);
             assert!(words.contains("Keep its subject"));
         }
+    }
+
+    fn select_remix_bitmap(app: &mut App, red: u8) -> SourceImage {
+        let bytes = png(2, 2, |_, _| [red, 0, 0, 255]);
+        let id = app
+            .new_shape(ShapeKind::Bitmap {
+                rect: Rect::new(10., 10., 30., 30.),
+                width_px: 2,
+                height_px: 2,
+                png: bytes.clone().into(),
+                fx: None,
+            })
+            .expect("source bitmap");
+        app.select(vec![id]);
+        SourceImage {
+            png: bytes,
+            width: 2,
+            height: 2,
+            shape: Some(id),
+        }
+    }
+
+    #[test]
+    fn art_styles_refresh_the_prompt_and_source_even_for_identical_results() {
+        crate::ai_gallery::reset();
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = true;
+        app.ai_image.auto_place = false;
+        let first = select_remix_bitmap(&mut app, 10);
+        app.ai_art_style(0);
+        let image = app.ai_image.results[0].png.clone();
+        crate::ai_gallery::gallery_mut(|g| {
+            g.sync(&app);
+            assert_eq!(g.params_for(0).source, Some(first));
+            assert_eq!(g.params_for(0).remix_prompt, ART_STYLES[0].1);
+        });
+
+        let second = select_remix_bitmap(&mut app, 20);
+        app.ai_art_style(1);
+        assert_eq!(app.ai_image.results[0].png, image);
+        let batch = app.ai_image.picture_batch;
+        // A later menu action without a selection cannot claim the result.
+        app.select(Vec::new());
+        app.ai_art_style(2);
+        assert!(matches!(app.ai_image.status, ImageStatus::Failed(_)));
+        assert_eq!(app.ai_image.picture_batch, batch);
+        assert_eq!(app.ai_image.results[0].png, image);
+        crate::ai_gallery::gallery_mut(|g| {
+            g.sync(&app);
+            let params = g.params_for(0);
+            assert_eq!(params.mode, Mode::Remix);
+            assert_eq!(params.source, Some(second));
+            assert_eq!(params.remix_prompt, ART_STYLES[1].1);
+        });
+        assert!(app.ai_image.sent.is_empty());
+    }
+
+    #[test]
+    fn panel_remix_captures_the_selection_before_a_rejected_retry() {
+        crate::ai_gallery::reset();
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = true;
+        app.ai_image.auto_place = false;
+        let source = select_remix_bitmap(&mut app, 30);
+        app.ai_image.mode = Mode::Remix;
+        app.ai_image.remix_prompt = "brighter".into();
+        assert!(app.ai_image.source.is_none());
+        app.generate_from_panel();
+        assert!(app.poll_ai_image());
+        assert!(!app.poll_ai_image());
+        assert_eq!(app.ai_image.results.len(), 1);
+        let batch = app.ai_image.picture_batch;
+        app.ai_image.remix_prompt.clear();
+        app.generate_from_panel();
+        assert!(matches!(app.ai_image.status, ImageStatus::Failed(_)));
+        assert_eq!(app.ai_image.picture_batch, batch);
+        assert_eq!(app.ai_image.results.len(), 1);
+        crate::ai_gallery::gallery_mut(|g| {
+            g.sync(&app);
+            let params = g.params_for(0);
+            assert_eq!(params.source, Some(source));
+            assert_eq!(params.remix_prompt, "brighter");
+        });
+        assert!(app.ai_image.sent.is_empty());
     }
 
     thread_local! {
