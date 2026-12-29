@@ -1,4 +1,5 @@
 //! Explicit targets for local instructions only.
+pub(crate) mod review;
 use super::{App, SequenceError, ShapeId};
 use crate::assistant::{
     batch, guard,
@@ -98,7 +99,7 @@ impl Scope {
 }
 
 fn choose(app: &mut App, scope: Scope) {
-    if app.assistant_panel.scope == scope {
+    if app.assistant_panel.scope == scope && app.assistant_panel.review.is_none() {
         return;
     }
     super::cancel_pending(app);
@@ -111,15 +112,20 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, blocked: bool) {
         ui.horizontal_wrapped(|ui| {
             for scope in [Scope::Selection, Scope::Page, Scope::Layer, Scope::Document] {
                 if ui
-                    .selectable_label(app.assistant_panel.scope == scope, tr(scope.key()))
+                    .selectable_label(
+                        app.assistant_panel.review.is_none() && app.assistant_panel.scope == scope,
+                        tr(scope.key()),
+                    )
                     .rich_tip(tr("assistant.scope_hint"))
                     .clicked()
                 {
                     choose(app, scope);
                 }
             }
+            review::chip(app, ui);
         });
     });
+    review::controls(app, ui, blocked);
     let scope = app.assistant_panel.scope;
     ui.add(
         egui::Label::new(format!(
@@ -231,6 +237,57 @@ mod tests {
             assert_eq!(Scope::Layer.ids(&app), [next]);
         }
     }
+    #[test]
+    fn open_drawings_require_independent_previews_and_undo() {
+        use super::super::{apply_current, submit, ApplyOutcome, SubmitOutcome};
+        let mut app = App::headless();
+        let first = rect(&mut app);
+        let before = app.doc().shape_on_page(first).unwrap().bounds();
+        app.new_window();
+        app.new_document();
+        rect(&mut app);
+        let current = app.engine.instance();
+        choose(&mut app, Scope::Page);
+        review::begin(&mut app);
+        app.assistant_panel.input = "上移 3 毫米".into();
+        assert!(matches!(submit(&mut app), SubmitOutcome::Previewed { .. }));
+        review::advance(&mut app);
+        assert_eq!(app.engine.instance(), current);
+        assert!(matches!(apply_current(&mut app), ApplyOutcome::Applied { count: 1, .. }));
+        review::advance(&mut app);
+        assert_ne!(app.engine.instance(), current);
+        assert_eq!(app.doc().shape_on_page(first).unwrap().bounds(), before);
+        assert!(app.assistant_sequence.is_some());
+        assert!(matches!(apply_current(&mut app), ApplyOutcome::Applied { count: 1, .. }));
+        assert_ne!(app.doc().shape_on_page(first).unwrap().bounds(), before);
+        app.undo();
+        assert_eq!(app.doc().shape_on_page(first).unwrap().bounds(), before);
+        review::advance(&mut app);
+        assert!(app.assistant_panel.review.is_none());
+        app.switch_document(2);
+        assert_eq!(app.assistant_panel.scope, Scope::Page);
+    }
+
+    #[test]
+    fn manual_switch_drops_the_review_and_does_not_widen_scope() {
+        let mut app = App::headless();
+        rect(&mut app);
+        app.new_document();
+        rect(&mut app);
+        review::begin(&mut app);
+        let ctx = crate::theme::ui_context();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(180.);
+            show(&mut app, ui, false);
+            assert!(ui.min_rect().width() <= 181.);
+        });
+        out.textures_delta.clear();
+        app.switch_document(0);
+        app.switch_document(1);
+        assert_eq!(app.assistant_panel.scope, Scope::Selection);
+        assert!(app.assistant_panel.review.is_none());
+    }
+
     #[test]
     fn narrow_scope_summary_wraps() {
         let mut app = App::headless();
