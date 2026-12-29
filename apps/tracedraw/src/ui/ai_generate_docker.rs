@@ -574,6 +574,7 @@ fn create_body(app: &mut App, ui: &mut Ui) {
         app.ai_image.prompt = pick.to_string();
     }
     reference_materials(app, ui);
+    edit_tools::references(app, ui, Mode::Create);
     provider_row(app, ui);
     compare::models(app, ui);
     size_row(app, ui);
@@ -1004,6 +1005,9 @@ fn body(app: &mut App, ui: &mut Ui, mode: Mode, svg: bool) {
             app.ai_image.source = None;
         }
         source(app, ui, mode);
+        if mode == Mode::Remix {
+            edit_tools::references(app, ui, mode);
+        }
     }
     // What the picture is made with, its shape and how many are made.
     heading(ui, "aigen.settings", false);
@@ -1170,6 +1174,9 @@ fn source(app: &mut App, ui: &mut Ui, mode: Mode) {
         });
     });
 }
+
+#[path = "ai_edit_tools.rs"]
+mod edit_tools;
 
 #[path = "ai_result_cards.rs"]
 mod result_cards;

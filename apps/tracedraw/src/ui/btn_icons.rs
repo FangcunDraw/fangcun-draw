@@ -324,7 +324,7 @@ fn exact(key: &str) -> Option<Src> {
         "ai.refresh_models" | "aigen.seed_random_tip" => Src::B(B::Refresh),
         "aigen.reset" => Src::B(B::Reset),
         "aigen.inspire" => Src::B(B::Wand),
-        "aigen.use_selection" => Src::B(B::Picture),
+        "aigen.edit_redraw" | "aigen.edit_expand" | "aigen.use_selection" => Src::B(B::Picture),
         "aigen.import_source" | "aigen.import_reference" => Src::B(B::Folder),
         "aigen.tpl_append" | "aigen.add_reference" => Src::B(B::Plus),
         "aigen.gallery_enlarge" => Src::Pic(Pic::ZoomPage),
