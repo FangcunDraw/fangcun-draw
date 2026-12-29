@@ -10,6 +10,7 @@ use crate::i18n::{tr, trf};
 use crate::theme::Tokens;
 use crate::tools::Tool;
 use crate::ui::dockers::kind_name;
+use crate::ui::time_text::DisplayFormat;
 use crate::ui::tips::RichTip;
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use serde::{Deserialize, Serialize};
@@ -107,10 +108,11 @@ pub fn object_info(app: &App) -> String {
     }
 }
 
+// Changing the displayed language, unit or scale need not edit the drawing.
+type AreaKey = (u64, u64, Vec<ShapeId>, crate::app::Units, u64, String);
+
 thread_local! {
-    /// The area text of the selection last asked for, by drawing,
-    /// revision and selection: worked out once, not every frame.
-    static AREA_TEXT: std::cell::RefCell<Option<((u64, u64, Vec<ShapeId>), String)>> =
+    static AREA_TEXT: std::cell::RefCell<Option<(AreaKey, String)>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -118,7 +120,14 @@ thread_local! {
 /// cover and the area of their boxes, added up, in the drawing's units
 /// through the drawing scale (#5508).
 fn selection_area_text(app: &App) -> String {
-    let key = (app.engine.instance(), app.engine.revision(), app.selection.clone());
+    let key = (
+        app.engine.instance(),
+        app.engine.revision(),
+        app.selection.clone(),
+        app.units,
+        app.units.world_mm().to_bits(),
+        crate::i18n::shown_language(),
+    );
     if let Some(t) = AREA_TEXT.with(|c| c.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, t)| t.clone())) {
         return t;
     }
@@ -134,11 +143,13 @@ pub(crate) fn area_line(units: crate::app::Units, sizes: &crate::sizes::ObjectSi
     if sizes.objects == 0 {
         return String::new();
     }
-    let boxes = crate::sizes::area_text(units, sizes.box_area, true);
+    let display = DisplayFormat::current();
+    let area = |mm2| crate::sizes::area_text_with(units, mm2, true, |s| display.number(&s));
+    let boxes = area(sizes.box_area);
     if sizes.closed > 0 {
         trf(
             "status.area_and_box",
-            &[("area", &crate::sizes::area_text(units, sizes.filled_area, true)), ("box", &boxes)],
+            &[("area", &area(sizes.filled_area)), ("box", &boxes)],
         )
     } else {
         trf("status.box_area", &[("box", &boxes)])
@@ -274,7 +285,7 @@ fn object_info_plain(app: &App) -> String {
             };
             let first = layer_of(many[0].id);
             let same = many.iter().all(|s| layer_of(s.id) == first);
-            let n = many.len().to_string();
+            let n = DisplayFormat::current().number(&many.len().to_string());
             if same {
                 trf("status.n_selected_on_layer", &[("n", &n), ("l", &first)])
             } else {
@@ -290,7 +301,8 @@ fn length_text(app: &App, path: tracedraw_core::geometry::BezPath) -> String {
     let mm = tracedraw_core::shaping::path_length(&path);
     let u = app.units;
     let d = app.settings.precision.min(10) as usize;
-    format!("{:.*} {}", d, u.world_from_mm(mm), u.label())
+    let length = DisplayFormat::current().number(&format!("{:.*}", d, u.world_from_mm(mm)));
+    format!("{length} {}", u.label())
 }
 
 /// The selection's size and centre in the drawing units.
@@ -304,7 +316,8 @@ pub(super) fn object_details(app: &App) -> String {
 pub(super) fn object_details_at(app: &App, b: tracedraw_core::geometry::Rect) -> String {
     let u = app.units;
     let d = app.settings.precision.min(10) as usize;
-    let f = |mm: f64| format!("{:.*}", d, u.world_from_mm(mm));
+    let display = DisplayFormat::current();
+    let f = |mm: f64| display.number(&format!("{:.*}", d, u.world_from_mm(mm)));
     let c = app.to_ruler(b.center());
     trf(
         "status.details",
@@ -327,7 +340,12 @@ pub(crate) fn drag_info(app: &App) -> Option<String> {
     }
     let u = app.units;
     let d = app.settings.precision.min(10) as usize;
-    let len = |mm: f64| format!("{:.*} {}", d, u.world_from_mm(mm), u.label());
+    let display = DisplayFormat::current();
+    let len = |mm: f64| {
+        let v = display.number(&format!("{:.*}", d, u.world_from_mm(mm)));
+        format!("{v} {}", u.label())
+    };
+    let one_decimal = |v: f64| display.number(&format!("{v:.1}"));
     let text = match &app.drag {
         Drag::Move { total, .. } => trf(
             "status.drag_move",
@@ -335,7 +353,7 @@ pub(crate) fn drag_info(app: &App) -> Option<String> {
                 ("dx", &len(total.x)),
                 ("dy", &len(total.y)),
                 ("d", &len(total.hypot())),
-                ("a", &format!("{:.1}", total.y.atan2(total.x).to_degrees())),
+                ("a", &one_decimal(total.y.atan2(total.x).to_degrees())),
             ],
         ),
         drag @ Drag::Scale { frame, .. } => {
@@ -350,8 +368,8 @@ pub(crate) fn drag_info(app: &App) -> Option<String> {
             trf(
                 "status.drag_scale",
                 &[
-                    ("sx", &format!("{:.1}", t[0] * 100.0)),
-                    ("sy", &format!("{:.1}", t[3] * 100.0)),
+                    ("sx", &one_decimal(t[0] * 100.0)),
+                    ("sy", &one_decimal(t[3] * 100.0)),
                 ],
             )
         }
@@ -363,7 +381,7 @@ pub(crate) fn drag_info(app: &App) -> Option<String> {
             // Counter-clockwise positive, within -180 to 180.
             let mut a = (current_angle - start_angle).to_degrees();
             a = (a + 180.0).rem_euclid(360.0) - 180.0;
-            trf("status.drag_rotate", &[("a", &format!("{a:.1}"))])
+            trf("status.drag_rotate", &[("a", &one_decimal(a))])
         }
         drag @ Drag::Skew { handle, .. } => {
             let t = app.preview_transform_of(drag)?.as_coeffs();
@@ -374,7 +392,7 @@ pub(crate) fn drag_info(app: &App) -> Option<String> {
             };
             trf(
                 "status.drag_skew",
-                &[("a", &format!("{:.1}", k.atan().to_degrees()))],
+                &[("a", &one_decimal(k.atan().to_degrees()))],
             )
         }
         _ => return None,
@@ -391,12 +409,11 @@ fn cursor_coordinates(app: &App) -> String {
         Some(p) => {
             let u = app.units;
             let d = app.settings.precision.min(10) as usize;
+            let display = DisplayFormat::current();
             format!(
-                "({:.*}, {:.*}) {}",
-                d,
-                u.world_from_mm(p.x),
-                d,
-                u.world_from_mm(p.y),
+                "({}, {}) {}",
+                display.number(&format!("{:.*}", d, u.world_from_mm(p.x))),
+                display.number(&format!("{:.*}", d, u.world_from_mm(p.y))),
                 u.label()
             )
         }
@@ -1442,6 +1459,68 @@ fn proof_icon(painter: &egui::Painter, r: Rect) {
 mod tests {
     use super::*;
     use tracedraw_core::geometry::Rect as PRect;
+
+    #[test]
+    fn selection_and_pointer_follow_the_display_language_without_an_edit() {
+        let mut app = App::headless();
+        app.units = crate::app::Units::Millimeters;
+        app.settings.precision = 2;
+        let width = app.units.world_to_mm(1234.5);
+        let height = app.units.world_to_mm(23.75);
+        let rect = PRect::new(0., 0., width, height);
+        app.pointer_page = Some(app.from_ruler(tracedraw_core::geometry::Point::new(width, -height)));
+        let revision = app.engine.revision();
+        for (lang, x, y) in [("en", "1,234.50", "23.75"), ("de", "1.234,50", "23,75")] {
+            crate::i18n::with_thread_language(lang, || {
+                let line = object_details_at(&app, rect);
+                assert!(line.contains(x) && line.contains(y), "{line}");
+                assert_eq!(cursor_coordinates(&app), format!("({x}, -{y}) {}", app.units.label()));
+            });
+        }
+        assert_eq!(app.engine.revision(), revision);
+        app.pointer_page = None;
+        assert!(cursor_coordinates(&app).is_empty());
+    }
+
+    #[test]
+    fn cached_selection_area_follows_language_and_measurement_units() {
+        use crate::app::Units;
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: PRect::new(0., 0., 20., 10.),
+                radius: 0.,
+                corners: None,
+            })
+            .unwrap();
+        app.select(vec![id]);
+        let revision = app.engine.revision();
+        let sizes = crate::sizes::object_sizes(&app.selected_rc());
+        assert_eq!(sizes.closed, 1);
+        let old_scale = crate::app::drawing_scale();
+        crate::app::set_drawing_scale(1.);
+        for (lang, units) in [
+            ("en", Units::Millimeters),
+            ("de", Units::Millimeters),
+            ("de", Units::Inches),
+            ("en", Units::Millimeters),
+        ] {
+            app.units = units;
+            crate::i18n::with_thread_language(lang, || {
+                let text = selection_area_text(&app);
+                assert_eq!(text, area_line(units, &sizes));
+                let metric = if lang == "de" { "0,0002 m²" } else { "0.0002 m²" };
+                assert!(text.contains(metric), "{text}");
+                assert_eq!(text.contains("ft²"), units == Units::Inches);
+            });
+        }
+        crate::app::set_drawing_scale(2.);
+        crate::i18n::with_thread_language("en", || {
+            assert!(selection_area_text(&app).contains("0.0008 m²"));
+        });
+        crate::app::set_drawing_scale(old_scale);
+        assert_eq!(app.engine.revision(), revision);
+    }
 
     #[test]
     fn status_zoom_fits_between_reserved_controls() {
