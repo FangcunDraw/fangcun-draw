@@ -493,12 +493,19 @@ mod tests {
         for width in [180., 340.] {
             let output = frame(&ctx, &mut app, width, vec![]);
             let update = output.platform_output.accesskit_update.unwrap();
-            let visible: Vec<_> = update
+            // AccessKit updates need not enumerate nodes in visual order.
+            let mut rows: Vec<_> = update
                 .nodes
                 .iter()
                 .filter(|(_, node)| node.role() == Role::CheckBox)
-                .map(|(_, node)| node.label().unwrap_or_default().to_owned())
+                .map(|(_, node)| {
+                    let top = node.bounds().expect("visible step bounds").y0;
+                    (top, node.label().expect("step label").to_owned())
+                })
                 .collect();
+            rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert!(rows.windows(2).all(|pair| pair[0].0 < pair[1].0));
+            let visible: Vec<_> = rows.into_iter().map(|(_, label)| label).collect();
             assert_eq!(visible, labels);
         }
         assert_eq!(app.engine.revision(), revision);
