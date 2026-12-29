@@ -9429,6 +9429,7 @@ options.reset_to_default_tip = "Revenas al grandeco taŭga por ĉi tiu ekrano." 
 options.follow_text_size_title = "Kreski laŭ la teksta grandeco de la labortablo" # mt
 options.follow_text_size_unread = "Ne eblis legi ĉi tie la sisteman tekstgrandecon (ĝi estas legebla en Windows, GNOME, KDE, Android kaj laŭ la retumila tipargrandeco)." # mt
 options.follow_text_size_tip = "Pligrandigas la interfacon kiam la sistema teksto estas pli granda." # mt
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "La koloroj de menuoj, bretoj kaj dialogujoj." # mt
 options.follow_high_contrast_title = "Alta kontrasto" # mt
 options.follow_high_contrast_unread = "Ne eblis legi ĉi tie la sisteman kontrastagordon (ĝi estas legebla en Windows, macOS, GNOME, KDE, la labortabla portalo, Android kaj la retumilo)." # mt

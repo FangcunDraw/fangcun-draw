@@ -9403,6 +9403,7 @@ options.reset_to_default_tip = "Torna alla dimensione adatta a questo schermo."
 options.follow_text_size_title = "Crescere con la dimensione del testo del desktop"
 options.follow_text_size_unread = "Qui non è stato possibile leggere la dimensione del testo di sistema (viene letta da Windows, GNOME, KDE, Android e dalla dimensione dei caratteri del browser)." # mt
 options.follow_text_size_tip = "Ingrandisce l'interfaccia quando il testo di sistema è più grande."
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "I colori di menu, barre e finestre."
 options.follow_high_contrast_title = "Contrasto elevato"
 options.follow_high_contrast_unread = "Qui non è stato possibile leggere l'impostazione di contrasto del sistema (viene letta da Windows, macOS, GNOME, KDE, dal portale del desktop, da Android e dal browser)." # mt

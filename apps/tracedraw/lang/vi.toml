@@ -9498,6 +9498,7 @@ options.reset_to_default_tip = "Quay lại kích thước phù hợp với màn 
 options.follow_text_size_title = "Phát triển với kích thước văn bản trên máy tính để bàn"
 options.follow_text_size_unread = "Không thể đọc được kích thước văn bản của hệ thống ở đây (nó được đọc từ Windows, Gnome, KDE, Android và kích thước phông chữ của trình duyệt)."
 options.follow_text_size_tip = "Làm cho giao diện lớn hơn khi kích thước văn bản hệ thống được đặt lớn hơn."
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "Màu sắc của menu, thanh và hộp thoại."
 options.follow_high_contrast_title = "Độ tương phản cao"
 options.follow_high_contrast_unread = "Không thể đọc cài đặt độ tương phản của hệ thống ở đây (nó được đọc từ Windows, macOS, GNOME, KDE, cổng máy tính để bàn, Android và trình duyệt)."

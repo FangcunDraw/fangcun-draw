@@ -9403,6 +9403,7 @@ options.reset_to_default_tip = "この画面に合うサイズに戻します。
 options.follow_text_size_title = "デスクトップの文字サイズに合わせる"
 options.follow_text_size_unread = "ここではシステムの文字サイズを読み取れませんでした (Windows、GNOME、KDE、Android、ブラウザーのフォント サイズから読み取ります)。" # mt
 options.follow_text_size_tip = "システムの文字サイズを大きくするとインターフェイスも大きくします。"
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "メニュー、バー、ダイアログの色。"
 options.follow_high_contrast_title = "ハイコントラスト"
 options.follow_high_contrast_unread = "ここではシステムのコントラスト設定を読み取れませんでした (Windows、macOS、GNOME、KDE、デスクトップ ポータル、Android、ブラウザーから読み取ります)。" # mt

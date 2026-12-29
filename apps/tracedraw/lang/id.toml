@@ -9403,6 +9403,7 @@ options.reset_to_default_tip = "Kembali ke ukuran yang pas untuk layar ini."
 options.follow_text_size_title = "Ikuti ukuran teks desktop"
 options.follow_text_size_unread = "Ukuran teks sistem tidak dapat dibaca di sini (dibaca dari Windows, GNOME, KDE, Android, dan ukuran fon peramban)." # mt
 options.follow_text_size_tip = "Perbesar antarmuka bila ukuran teks sistem lebih besar."
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "Warna menu, bilah, dan dialog."
 options.follow_high_contrast_title = "Kontras tinggi"
 options.follow_high_contrast_unread = "Pengaturan kontras sistem tidak dapat dibaca di sini (dibaca dari Windows, macOS, GNOME, KDE, portal desktop, Android, dan peramban)." # mt

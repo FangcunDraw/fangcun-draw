@@ -9403,6 +9403,7 @@ options.reset_to_default_tip = "Gaat terug naar de grootte die bij dit scherm pa
 options.follow_text_size_title = "Meegroeien met de tekstgrootte van het bureaublad"
 options.follow_text_size_unread = "De tekstgrootte van het systeem kon hier niet worden gelezen (die wordt gelezen in Windows, GNOME, KDE, Android en uit de lettergrootte van de browser)." # mt
 options.follow_text_size_tip = "Maakt de interface groter als de systeemtekst groter is ingesteld."
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "De kleuren van menu's, balken en dialoogvensters."
 options.follow_high_contrast_title = "Hoog contrast"
 options.follow_high_contrast_unread = "De contrastinstelling van het systeem kon hier niet worden gelezen (die wordt gelezen in Windows, macOS, GNOME, KDE, via het bureaubladportaal, in Android en in de browser)." # mt

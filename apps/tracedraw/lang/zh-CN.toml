@@ -9403,6 +9403,7 @@ options.reset_to_default_tip = "恢复为适合此屏幕的大小。"
 options.follow_text_size_title = "随桌面文字大小放大"
 options.follow_text_size_unread = "此处无法读取系统文字大小（可从 Windows、GNOME、KDE、Android 和浏览器的字体大小读取）。" # mt
 options.follow_text_size_tip = "系统文字设得更大时，界面也随之放大。"
+options.theme_hover_tip = "悬停预览主题，移开恢复，点击选择。"
 options.theme_tip = "菜单、工具栏和对话框的颜色。"
 options.follow_high_contrast_title = "高对比度"
 options.follow_high_contrast_unread = "此处无法读取系统对比度设置（可从 Windows、macOS、GNOME、KDE、桌面门户、Android 和浏览器读取）。" # mt
