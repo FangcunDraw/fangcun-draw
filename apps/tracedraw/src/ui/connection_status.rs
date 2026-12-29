@@ -109,6 +109,22 @@ fn repair(ui: &mut Ui, target: Jump, jump: &mut Option<Jump>) {
     }
 }
 
+fn show_limits(ui: &mut Ui, limits: crate::net::quota::Limits) {
+    let reset = limits
+        .reset
+        .and_then(|n| jiff::Timestamp::from_second(n as i64).ok());
+    if limits.remaining.is_none() && reset.is_none() {
+        ui.add(egui::Label::new(tr("conn.limit_unknown")).wrap());
+        return;
+    }
+    let left = limits
+        .remaining
+        .map_or_else(|| "-".to_string(), |n| n.to_string());
+    let when = reset.map_or_else(|| "-".to_string(), |t| t.to_string());
+    ui.add(egui::Label::new(format!("{} {left}", tr("conn.limit_remaining"))).wrap());
+    ui.add(egui::Label::new(format!("{} {when}", tr("conn.limit_reset"))).wrap());
+}
+
 fn channel_card(ui: &mut Ui, row: Row, app: &mut App, jump: &mut Option<Jump>) {
     let panel = &app.assistant_capabilities;
     let running = row.probe.is_some_and(|cap| panel.is_running(cap));
@@ -196,6 +212,9 @@ fn channel_card(ui: &mut Ui, row: Row, app: &mut App, jump: &mut Option<Jump>) {
         if let Some((reason, target)) = row.issue.filter(|_| !running) {
             ui.label(RichText::new(tr(reason)).size(11.).color(error_ink()));
             repair(ui, target, jump);
+        }
+        if let Some(cap) = row.probe.filter(|_| !running) {
+            show_limits(ui, app.assistant_capabilities.limits(cap));
         }
     });
 }
@@ -310,6 +329,24 @@ mod tests {
     use super::*;
     use crate::assistant::capability_check::CapabilityChecks;
     use crate::assistant::capability_panel::CapabilityPanel;
+
+    #[test]
+    fn provider_limits_fit_narrow_cards() {
+        let ctx = crate::theme::ui_context();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(180.);
+            show_limits(ui, Default::default());
+            show_limits(
+                ui,
+                crate::net::quota::Limits {
+                    remaining: Some(u64::MAX),
+                    reset: Some(1800000000),
+                },
+            );
+            assert!(ui.min_rect().width() <= 181.);
+        });
+        out.textures_delta.clear();
+    }
 
     fn configured() -> App {
         let mut app = App::headless();
