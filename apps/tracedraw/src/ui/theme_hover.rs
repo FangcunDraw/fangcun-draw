@@ -29,6 +29,7 @@ pub(in crate::ui) fn display(ctx: &Context, app: &super::App) -> String {
     };
     if !matches!(app.dialog, Dialog::Options)
         || !matches!(app.options_page, OptionsPage::Appearance)
+        || super::cards::active(ctx)
         || !ctx
             .pointer_hover_pos()
             .is_some_and(|pos| rect.contains(pos))
@@ -78,4 +79,34 @@ fn hovering_a_card_changes_only_the_display_until_exit() {
     app.dialog = Dialog::None;
     assert_eq!(display(&ctx, &app), Theme::Light.id());
     assert!(ctx.data(|d| d.get_temp::<Preview>(key())).is_none());
+}
+
+#[test]
+fn quick_settings_end_the_preview_even_if_the_pointer_does_not_move() {
+    use super::cards;
+    let ctx = crate::theme::ui_context();
+    super::App::setup_context(&ctx);
+    let mut app = super::App::headless();
+    app.dialog = Dialog::Options;
+    app.options_page = OptionsPage::Appearance;
+    app.settings.theme = Theme::Light.id().into();
+    app.settings.follow_high_contrast = false;
+    let rect = Rect::from_min_size(egui::pos2(30., 80.), egui::vec2(200., 38.));
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320., 520.))),
+        events: vec![egui::Event::PointerMoved(rect.center())],
+        focused: true,
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |ui| {
+        update(&ctx, Some((Theme::Dark, rect)));
+        assert_eq!(display(&ctx, &app), Theme::Dark.id());
+        assert_eq!(cards::show(&mut app, ui), (false, false));
+        assert!(cards::active(&ctx));
+        assert_eq!(display(&ctx, &app), Theme::Light.id());
+        cards::close(&ctx);
+        assert_eq!(display(&ctx, &app), Theme::Light.id());
+        assert_eq!(app.settings.theme, Theme::Light.id());
+    });
+    out.textures_delta.clear();
 }
