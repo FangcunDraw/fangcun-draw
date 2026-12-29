@@ -854,14 +854,98 @@ impl Transport for ReplayTransport {
 /// Android, a `fetch` in the browser). The browser build does not block
 /// on a synchronous send, so there it reports a transport failure until
 /// an async path is wired.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NetTransport;
+#[derive(Debug, Clone, Copy)]
+pub struct NetTransport {
+    channel: crate::connections::Channel,
+    seconds: u64,
+    concurrency: u32,
+    retries: u8,
+}
+
+impl NetTransport {
+    pub(crate) fn new(
+        channel: crate::connections::Channel,
+        conn: &crate::connections::Connection,
+    ) -> Self {
+        Self {
+            channel,
+            seconds: conn.timeout_secs,
+            concurrency: conn.max_concurrency,
+            retries: conn.slot_retries.min(crate::connections::MAX_SLOT_RETRIES),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Slot<'a>(&'a std::sync::atomic::AtomicU32);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl NetTransport {
+    // Only retry local admission. Once admitted, even a timeout ends the attempt.
+    fn admit<'a>(
+        &self,
+        active: &'a std::sync::atomic::AtomicU32,
+        wait: impl Fn(),
+    ) -> Result<Slot<'a>, TransportError> {
+        use std::sync::atomic::Ordering::Relaxed;
+        for attempt in 0..=self.retries {
+            if attempt != 0 {
+                wait();
+            }
+            if active
+                .fetch_update(Relaxed, Relaxed, |n| (n < self.concurrency).then(|| n + 1))
+                .is_ok()
+            {
+                return Ok(Slot(active));
+            }
+        }
+        Err(TransportError::Failed("connection is busy".into()))
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn local_admission_observes_edits_and_releases_slots() {
+    use crate::connections::{Channel, Connection};
+    let active = std::sync::atomic::AtomicU32::new(0);
+    let mut conn = Connection::default();
+    conn.max_concurrency = 1;
+    let first = NetTransport::new(Channel::Text, &conn);
+    let slot = first.admit(&active, || panic!()).unwrap();
+    assert!(first.admit(&active, || panic!()).is_err());
+    conn.slot_retries = 3;
+    conn.timeout_secs = 17;
+    let next = NetTransport::new(Channel::Text, &conn);
+    assert_eq!(next.seconds, 17);
+    let waits = std::cell::Cell::new(0);
+    assert!(next.admit(&active, || waits.set(waits.get() + 1)).is_err());
+    assert_eq!(waits.get(), 3);
+    drop(slot);
+    assert!(next.admit(&active, || panic!()).is_ok());
+}
 
 impl Transport for NetTransport {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            match crate::net::send(request, MAX_RESPONSE_BYTES) {
+            use std::sync::atomic::AtomicU32;
+            static TEXT: AtomicU32 = AtomicU32::new(0);
+            static IMAGE: AtomicU32 = AtomicU32::new(0);
+            let active = match self.channel {
+                crate::connections::Channel::Text => &TEXT,
+                crate::connections::Channel::Image => &IMAGE,
+            };
+            let _slot = self.admit(active, || {
+                std::thread::sleep(std::time::Duration::from_millis(100))
+            })?;
+            match crate::net::send_with_timeout(request, MAX_RESPONSE_BYTES, self.seconds) {
                 Ok(response) => Ok(response),
                 Err(message) if message == crate::net::TIMED_OUT => Err(TransportError::TimedOut),
                 Err(message) => Err(TransportError::Failed(message)),

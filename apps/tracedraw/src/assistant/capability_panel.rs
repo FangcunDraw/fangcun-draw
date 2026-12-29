@@ -179,7 +179,7 @@ impl CapabilityPanel {
             &conn.model,
             &conn.key_ref,
             conn.timeout_secs,
-            conn.max_concurrency,
+            (conn.max_concurrency, conn.slot_retries),
             conn.cost_limit.map(f64::to_bits),
             conn.text,
             conn.tools,
@@ -253,8 +253,13 @@ impl CapabilityPanel {
         }
         let (tx, answer) = mpsc::channel();
         let secret = Secret::new(key);
+        let channel = match capability {
+            Capability::Text | Capability::Vision => Channel::Text,
+            Capability::Image | Capability::Upscale => Channel::Image,
+        };
+        let transport = NetTransport::new(channel, conn);
         let probe = move || {
-            let client = ProviderClient::new(NetTransport);
+            let client = ProviderClient::new(transport);
             let started = web_time::Instant::now();
             let outcome = check(&client, capability, true, &config, &secret);
             let elapsed = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;

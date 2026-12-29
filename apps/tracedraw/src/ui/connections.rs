@@ -837,6 +837,8 @@ fn group(
             });
         });
         ui.add_space(6.0);
+        advanced_tile(ui, conn);
+        ui.add_space(6.0);
         if !supported {
             return;
         }
@@ -987,6 +989,26 @@ fn field(ui: &mut Ui, label_key: &str, add: impl FnOnce(&mut Ui)) {
     ui.add_space(5.0);
 }
 
+fn advanced_tile(ui: &mut Ui, conn: &mut Connection) {
+    use crate::assistant::provider::{MAX_CONCURRENCY, MAX_TIMEOUT_SECS};
+    tile().show(ui, |ui| {
+        ui.strong(tr("conn.advanced"));
+        field(ui, "conn.timeout_secs", |ui| {
+            ui.add(egui::DragValue::new(&mut conn.timeout_secs).range(1..=MAX_TIMEOUT_SECS));
+        });
+        field(ui, "conn.max_concurrency", |ui| {
+            ui.add(egui::DragValue::new(&mut conn.max_concurrency).range(1..=MAX_CONCURRENCY));
+        });
+        field(ui, "conn.slot_retries", |ui| {
+            ui.add(
+                egui::DragValue::new(&mut conn.slot_retries)
+                    .range(0..=crate::connections::MAX_SLOT_RETRIES),
+            );
+        });
+        ui.add(egui::Label::new(tr("conn.slot_hint")).wrap());
+    });
+}
+
 fn key_status(ui: &mut Ui, conn: &Connection, key_input: &str) {
     if !key_input.trim().is_empty() {
         notice(ui, &tr("conn.key_session_set"), BannerVariant::Info);
@@ -1052,6 +1074,29 @@ fn session_key_for<'a>(capability: CheckCapability, keys: &'a (String, String)) 
 mod render_tests {
     use super::*;
     use crate::assistant::capability_check::{CapabilityChecks, Failure};
+
+    #[test]
+    fn advanced_controls_fit_narrow_panels() {
+        for width in [180.0, 240.0, 340.0] {
+            let ctx = crate::theme::ui_context();
+            let mut conn = Connection::default();
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let right = ui.max_rect().right();
+                    advanced_tile(ui, &mut conn);
+                    assert!(ui.min_rect().right() <= right + 1.0);
+                },
+            );
+            assert_eq!(conn, Connection::default());
+        }
+    }
 
     #[test]
     fn bookmark_rename_keeps_the_draft_until_enter_then_closes() {

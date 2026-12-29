@@ -56,6 +56,8 @@ pub struct Connection {
     pub key_ref: String,
     pub timeout_secs: u64,
     pub max_concurrency: u32,
+    #[serde(deserialize_with = "load_slot_retries")]
+    pub slot_retries: u8,
     pub cost_limit: Option<f64>,
     pub text: bool,
     pub tools: bool,
@@ -80,6 +82,12 @@ pub struct EndpointBookmark {
 /// oldest.
 const MAX_BOOKMARKS: usize = 12;
 
+pub(crate) const MAX_SLOT_RETRIES: u8 = 5;
+
+fn load_slot_retries<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    Ok(i64::deserialize(d)?.clamp(0, i64::from(MAX_SLOT_RETRIES)) as u8)
+}
+
 impl Default for Connection {
     fn default() -> Connection {
         Connection {
@@ -91,6 +99,7 @@ impl Default for Connection {
             key_ref: "env:OPENAI_API_KEY".into(),
             timeout_secs: 60,
             max_concurrency: 2,
+            slot_retries: 0,
             cost_limit: None,
             text: true,
             tools: false,
@@ -418,6 +427,44 @@ mod tests {
     fn ready(mut conn: Connection) -> Connection {
         conn.model = "test-model".into();
         conn
+    }
+
+    #[test]
+    fn advanced_limits_are_per_channel_and_old_settings_keep_defaults() {
+        let mut c = Connections::default();
+        c.text = ready(c.text);
+        let mut saved = serde_json::to_value(&c).unwrap();
+        saved["text"]
+            .as_object_mut()
+            .unwrap()
+            .remove("slot_retries");
+        let old: Connections = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(
+            (
+                old.text.timeout_secs,
+                old.text.max_concurrency,
+                old.text.slot_retries
+            ),
+            (60, 2, 0)
+        );
+        for (raw, expected) in [(-1, 0), (3, 3), (6, 5)] {
+            saved["text"]["slot_retries"] = serde_json::json!(raw);
+            let back: Connections = serde_json::from_value(saved.clone()).unwrap();
+            assert_eq!(back.text.slot_retries, expected);
+            assert_eq!(back.image.slot_retries, 0);
+        }
+        for (seconds, count, valid) in [
+            (0, 1, false),
+            (601, 1, false),
+            (1, 0, false),
+            (1, 17, false),
+            (1, 1, true),
+            (600, 16, true),
+        ] {
+            c.text.timeout_secs = seconds;
+            c.text.max_concurrency = count;
+            assert_eq!(c.text.validate().is_ok(), valid);
+        }
     }
 
     #[test]
