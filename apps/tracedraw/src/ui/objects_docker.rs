@@ -33,6 +33,7 @@ use tracedraw_core::{
 mod batch;
 mod drag_expand;
 mod filter;
+mod sorting;
 mod tags;
 
 /// Height of a row.
@@ -743,6 +744,7 @@ const LAYER_FILTER: &str = "objects_layer_filter";
 /// Combined name and category search, with a single reset.
 pub(crate) fn layer_search(ui: &mut Ui) {
     filter::show(ui);
+    sorting::show(ui);
 }
 
 /// The search text in lower case, empty when no search is on.
@@ -963,6 +965,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
         let active = app.active_layer();
         ui.spacing_mut().item_spacing.y = 0.0;
         let all = app.settings.objects_all_pages;
+        let order = sorting::selected(ui);
         let needle = layer_needle(ui);
         let hits = filter::hits(app, ui, &needle);
         let tag = tags::selected(ui);
@@ -1051,11 +1054,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
             if page_open {
                 act.row_page = Some(page.id);
                 let count = page.layers.len();
-                for (i, layer) in page
-                    .layers
-                    .iter()
-                    .enumerate()
-                    .rev()
+                for (i, layer) in sorting::rows(&page.layers, order)
                     .filter(|(_, l)| matches(l))
                 {
                     let place = Place {
@@ -1096,11 +1095,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
         }
         if master_open && (!filtering || master_hit) {
             let count = doc.master.len();
-            for (i, layer) in doc
-                .master
-                .iter()
-                .enumerate()
-                .rev()
+            for (i, layer) in sorting::rows(&doc.master, order)
                 .filter(|(_, l)| l.page_range.is_none() && matches(l))
             {
                 let place = Place {
@@ -1153,11 +1148,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
                     });
                 }
                 let count = doc.master.len();
-                for (i, layer) in doc
-                    .master
-                    .iter()
-                    .enumerate()
-                    .rev()
+                for (i, layer) in sorting::rows(&doc.master, order)
                     .filter(|(_, l)| l.page_range.is_some() && matches(l))
                 {
                     layer_rows(
