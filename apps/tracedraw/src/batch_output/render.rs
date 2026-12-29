@@ -25,10 +25,19 @@ pub(super) fn kind(mode: Mode) -> &'static str {
     }
 }
 
-pub(super) fn write(doc: &Document, records: usize, mode: Mode, dir: &Path) -> io::Result<()> {
+pub(super) fn write_cancellable(
+    doc: &Document,
+    records: usize,
+    mode: Mode,
+    dir: &Path,
+    run: &super::Progress,
+) -> io::Result<super::resume::Outcome> {
+    if run.stopped() {
+        return Ok(super::resume::Outcome::Cancelled);
+    }
     let input = input_hash(doc)?;
     let kind = kind(mode);
-    super::resume::save(dir, &input, records, kind, |i, legacy_png| {
+    super::resume::save_cancellable(dir, &input, records, kind, run, |i, legacy_png| {
         let invalid = || io::Error::other(kind);
         let page = doc.pages.get(i).ok_or_else(invalid)?;
         if mode == Mode::Png {
@@ -61,6 +70,28 @@ mod tests {
     use super::super::resume;
     use super::*;
     use std::fs;
+
+    fn write(doc: &Document, records: usize, mode: Mode, dir: &Path) -> io::Result<()> {
+        let result = write_cancellable(doc, records, mode, dir, &Default::default())?;
+        assert_eq!(result, resume::Outcome::Complete);
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_before_render_never_starts_a_recipe() {
+        let run = super::super::Progress::default();
+        let dir = std::env::temp_dir().join(format!("p08-stop-early-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let doc = Document::new("sample", tracedraw_core::geometry::Size::new(25.4, 12.7));
+        run.cancel();
+        for mode in [Mode::Png, Mode::Pdf, Mode::Sheets] {
+            let outcome = write_cancellable(&doc, 1, mode, &dir, &run).unwrap();
+            assert_eq!(outcome, resume::Outcome::Cancelled);
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir(dir).unwrap();
+    }
+
     #[test]
     fn three_formats_from_two_distinct_pages() {
         let mut doc = Document::new("sample", tracedraw_core::geometry::Size::new(25.4, 12.7));

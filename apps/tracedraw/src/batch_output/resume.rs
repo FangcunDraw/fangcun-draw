@@ -18,7 +18,7 @@ fn recipes(input: &str, records: usize, kind: &str) -> [Vec<u8>; 2] {
 fn present(path: &Path, directory: bool) -> io::Result<bool> {
     match path.symlink_metadata() {
         Ok(meta) if (directory && meta.is_dir()) || (!directory && meta.is_file()) => Ok(true),
-        Ok(_) => Err(io::Error::new(io::ErrorKind::AlreadyExists, path.display().to_string())),
+        Ok(_) => Err(io::Error::new(io::ErrorKind::AlreadyExists, super::folder_name(path))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
     }
@@ -71,13 +71,36 @@ fn file_hash(path: &Path, pdf: bool) -> io::Result<String> {
     Ok(format!("{:x}", digest.finalize()))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Outcome {
+    Complete,
+    Cancelled,
+}
+
+#[cfg(test)]
 pub(super) fn save(
     dir: &Path,
     input: &str,
     records: usize,
     kind: &str,
-    mut encode: impl FnMut(usize, bool) -> io::Result<Vec<u8>>,
+    encode: impl FnMut(usize, bool) -> io::Result<Vec<u8>>,
 ) -> io::Result<()> {
+    let result = save_cancellable(dir, input, records, kind, &Default::default(), encode)?;
+    assert_eq!(result, Outcome::Complete);
+    Ok(())
+}
+
+pub(super) fn save_cancellable(
+    dir: &Path,
+    input: &str,
+    records: usize,
+    kind: &str,
+    run: &super::Progress,
+    mut encode: impl FnMut(usize, bool) -> io::Result<Vec<u8>>,
+) -> io::Result<Outcome> {
+    if run.stopped() {
+        return Ok(Outcome::Cancelled);
+    }
     let merged = kind == "sheets";
     let count = if merged { 1 } else { records };
     let name = |i| {
@@ -133,11 +156,14 @@ pub(super) fn save(
     let task = input;
     let mut report = "task,record,file,input_sha256,output_sha256,status\n".to_owned();
     for i in 0..count {
+        if run.stopped() {
+            return Ok(Outcome::Cancelled);
+        }
         let file = name(i);
         let receipt = format!("{file}.sha256");
         let receipt_path = state.join(&receipt);
         let output = dir.join(&file);
-        let result = (|| {
+        let result = (|| -> io::Result<Option<String>> {
             check_job()?;
             let expected = if present(&receipt_path, false)? {
                 Some(read_receipt(&receipt_path)?)
@@ -147,7 +173,7 @@ pub(super) fn save(
             if present(&output, false)? {
                 let actual = file_hash(&output, pdf)?;
                 if expected.as_deref() == Some(actual.as_str()) {
-                    return Ok(actual);
+                    return Ok(Some(actual));
                 }
                 return Err(io::Error::new(io::ErrorKind::AlreadyExists, file.clone()));
             }
@@ -182,7 +208,7 @@ pub(super) fn save(
                         check_receipt(old)
                     })?;
                     cleanup(&path, old);
-                    return Ok(hash);
+                    return Ok(Some(hash));
                 }
             }
             let bytes = encode(i, legacy_png)?;
@@ -191,13 +217,18 @@ pub(super) fn save(
             }
             let digest = format!("{:x}", Sha256::digest(&bytes));
             check_job()?;
+            // Discard a cancelled encode before publishing anything for it.
+            // Once a file starts publishing, finish that file and its receipt.
+            if run.stopped() {
+                return Ok(None);
+            }
             if let Some(old) = expected {
                 if old != digest {
                     return Err(io::Error::other("encoded output changed"));
                 }
                 if pdf {
                     check_receipt(&old)?;
-                    return publish(dir, &file, &bytes);
+                    return publish(dir, &file, &bytes).map(Some);
                 }
             } else if pdf {
                 // Another run of this recipe may have finished while we encoded.
@@ -209,7 +240,7 @@ pub(super) fn save(
                     }
                     let actual = file_hash(&output, true)?;
                     check_receipt(&actual)?;
-                    return Ok(actual);
+                    return Ok(Some(actual));
                 }
                 // PDF dates and IDs vary across runs. Keep the exact bytes before
                 // issuing a v1 receipt. Never adopt an orphan, even if identical.
@@ -228,7 +259,7 @@ pub(super) fn save(
                 // This run created the synced, verified file. Publish it once.
                 fs::hard_link(&path, &output)?;
                 cleanup(&path, &digest);
-                return Ok(digest);
+                return Ok(Some(digest));
             } else {
                 // Persist the expected hash before publishing the output.
                 publish_checked(&state, &receipt, digest.as_bytes())?;
@@ -236,8 +267,11 @@ pub(super) fn save(
             // The job or receipt can change while a large PNG is copied and synced.
             super::store::publish_from(dir, &file, bytes.as_slice(), &digest, |_| {
                 check_receipt(&digest)
-            })
+            }).map(Some)
         })();
+        let Some(result) = result.transpose() else {
+            return Ok(Outcome::Cancelled);
+        };
         let (hash, status) = match &result {
             Ok(h) => (h.as_str(), "ok"),
             Err(_) => ("", "failed"),
@@ -255,8 +289,12 @@ pub(super) fn save(
             }
             return Err(err);
         }
+        run.done.store(i + 1, std::sync::atomic::Ordering::Relaxed);
     }
     check_job()?;
+    if !run.begin_manifest() {
+        return Ok(Outcome::Cancelled);
+    }
     let manifest = dir.join("batch.csv");
     if present(&manifest, false)? {
         if read_record(&manifest, report.len())? != report.as_bytes() {
@@ -265,7 +303,7 @@ pub(super) fn save(
     } else {
         publish_checked(dir, "batch.csv", report.as_bytes())?;
     }
-    Ok(())
+    Ok(Outcome::Complete)
 }
 
 pub(super) fn changed(dir: &Path, input: &str, records: usize, kind: &str) -> io::Result<bool> {
@@ -292,6 +330,93 @@ pub(super) fn separate_folder(dir: &Path, input: &str, records: usize, kind: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_batches_resume_only_unpublished_records_from_disk() {
+        let root = std::env::temp_dir().join(format!("p08-stop-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        for (tag, kind, legacy) in [
+            ("png-v1", "png", true),
+            ("png-v2", "png", false),
+            ("pdf", "pdf", false),
+            ("sheets", "sheets", false),
+        ] {
+            let dir = root.join(tag);
+            let state = dir.join(".batch-resume-v1");
+            fs::create_dir_all(&state).unwrap();
+            if legacy {
+                fs::write(state.join("recipe"), b"v1\nsample\n3\npng\n").unwrap();
+            }
+            let page = |i: usize| {
+                if kind == "png" {
+                    vec![i as u8]
+                } else {
+                    format!("%PDF-1.7\npage {i}\n%%EOF").into_bytes()
+                }
+            };
+            let stop_at = usize::from(kind != "sheets");
+            let run = super::super::Progress::default();
+            let stopped = save_cancellable(&dir, "sample", 3, kind, &run, |i, old| {
+                assert_eq!(old, legacy);
+                assert!(i <= stop_at);
+                if i == stop_at {
+                    run.cancel();
+                }
+                Ok(page(i))
+            }).unwrap();
+            assert_eq!(stopped, Outcome::Cancelled);
+            assert_eq!(run.done.load(std::sync::atomic::Ordering::Relaxed), stop_at);
+            drop(run);
+            // Only the recipe and previously completed files and receipts remain.
+            assert_eq!(fs::read_dir(&state).unwrap().count(), 1 + stop_at);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1 + stop_at);
+            assert!(!dir.join("batch.csv").exists());
+            assert!(!dir.join(format!("batch-failed-{:04}.csv", stop_at + 1)).exists());
+            if stop_at == 1 {
+                let first = format!("record-0001.{kind}");
+                assert_eq!(fs::read(dir.join(&first)).unwrap(), page(0));
+                assert_eq!(
+                    fs::read_to_string(state.join(format!("{first}.sha256"))).unwrap(),
+                    format!("{:x}", Sha256::digest(page(0)))
+                );
+            }
+            assert!(!changed(&dir, "sample", 3, kind).unwrap());
+            let other = if kind == "png" { "pdf" } else { "png" };
+            for (input, count, mode) in [
+                ("different", 3, kind), ("sample", 2, kind), ("sample", 3, other),
+            ] {
+                assert!(changed(&dir, input, count, mode).unwrap());
+                let err = save(&dir, input, count, mode, |_, _| unreachable!()).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            }
+            let mut encoded = Vec::new();
+            save(&dir, "sample", 3, kind, |i, old| {
+                assert_eq!(old, legacy);
+                encoded.push(i);
+                Ok(page(i))
+            }).unwrap();
+            assert_eq!(encoded, if kind == "sheets" { vec![0] } else { vec![1, 2] });
+            assert_eq!(fs::read_to_string(dir.join("batch.csv")).unwrap().lines().count(), 4);
+            save(&dir, "sample", 3, kind, |_, _| unreachable!()).unwrap();
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_cancel_request_does_not_hide_an_encoding_failure() {
+        let dir = std::env::temp_dir().join(format!("p08-stop-fail-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let run = super::super::Progress::default();
+        let err = save_cancellable(&dir, "sample", 1, "pdf", &run, |_, _| {
+            run.cancel();
+            Err(io::Error::other("fixture"))
+        }).unwrap_err();
+        assert_eq!(err.to_string(), "fixture");
+        assert!(dir.join("batch-failed-0001.csv").is_file());
+        assert!(!dir.join("batch.csv").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn unknown_or_incomplete_recipes_never_resume() {
         let dir = std::env::temp_dir().join(format!("png-recipe-{}", std::process::id()));
