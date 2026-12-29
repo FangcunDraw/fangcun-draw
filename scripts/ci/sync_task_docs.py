@@ -964,7 +964,7 @@ def run_github(tasks_path, repo, token, api_url="https://api.github.com", branch
 # ---------------------------------------------------------------- reviewed task mappings
 
 
-DEFAULT_REPO = "mxl2498/fangcun-draw"
+DEFAULT_REPO = "FangcunDraw/fangcun-draw"
 CSV_FIELD = re.compile(r'("(?:[^"]|"")*"|[^,"\r\n]*)(,|\r?\n|\Z)')
 
 

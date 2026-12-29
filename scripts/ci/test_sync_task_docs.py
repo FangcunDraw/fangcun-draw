@@ -532,6 +532,7 @@ class GitHubTest(DocSyncCase):
 
         def fake_get(url, token=None, timeout=None):
             self.assertIn("ghp_secret_token_value", token)
+            self.assertTrue(url.startswith("https://api.github.com/repos/o/r/"))
             short = url.replace("https://api.github.com", "")
             if short.endswith("/issues/12"):
                 return {"number": 12, "state": "closed", "title": "feat: B01", "pull_request": {"url": "x"}}
@@ -612,7 +613,7 @@ class BackfillTest(DocSyncCase):
         self.write(self.tasks, make_csv(SAMPLE_ROWS), bom=True, crlf=True)
         self.pr = dict(task="B02", type="pr", number=15, state="closed", base="main", merged=True)
         self.issue = dict(task="Q02", type="issue", number=1, state="closed", state_reason="completed")
-        self.root = f"https://github.com/{sync.DEFAULT_REPO}"
+        self.root = "https://github.com/FangcunDraw/fangcun-draw"
 
     def run_map(self, items, *args):
         self.write(self.source, json.dumps(items))
@@ -636,7 +637,7 @@ class BackfillTest(DocSyncCase):
 
     def test_fetch_refuses_redirects_without_forwarding_credentials_or_using_the_body(self):
         before = self.tasks.read_bytes()
-        endpoint = f"https://api.github.com/repos/{sync.DEFAULT_REPO}/issues/1"
+        endpoint = "https://api.github.com/repos/FangcunDraw/fangcun-draw/issues/1"
 
         def redirect(_connection, request, **kwargs):
             self.assertEqual(request.full_url, endpoint, "must not request the redirect destination")
