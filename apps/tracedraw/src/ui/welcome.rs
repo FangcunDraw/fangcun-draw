@@ -686,7 +686,7 @@ fn start_buttons(app: &mut App, ui: &mut Ui) {
 }
 
 /// Open the same unsaved drawing from the start page or the Templates tab.
-fn open_template(app: &mut App, template: &crate::templates::Template) {
+pub(super) fn open_template(app: &mut App, template: &crate::templates::Template) {
     let name = app.next_untitled_name();
     if let Some(doc) = crate::templates::document(template, &name) {
         app.open_document(doc, None);
