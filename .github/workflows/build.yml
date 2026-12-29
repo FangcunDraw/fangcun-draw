@@ -859,14 +859,34 @@ jobs:
     if: needs.pages-config.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     continue-on-error: true
+    concurrency:
+      group: fangcun-web-pages
+      cancel-in-progress: false
+      queue: max
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
+      # A newer main revision may have arrived while waiting for the Pages lock.
+      - name: Confirm the current main revision
+        id: tip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]] &&
+             tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) &&
+             [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping Pages because this commit could not be confirmed as the current main revision."
+          fi
       - id: deploy
+        if: steps.tip.outputs.current == 'true'
         uses: actions/deploy-pages@v4
 
   # Version tags publish a release; the daily nightly schedule (and a
