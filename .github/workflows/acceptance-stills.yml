@@ -1,0 +1,130 @@
+name: UI acceptance stills
+on:
+  push:
+    branches: [qa/acceptance-11]
+permissions:
+  contents: read
+jobs:
+  stills:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_TEST_INCREMENTAL: "false"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      FANGCUN_PANEL_SHOTS: /tmp/shots
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: app-test
+          save-if: 'false'
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgtk-3-dev
+      - name: Instrument offline scenes in the runner only
+        working-directory: apps/tracedraw/src/ui
+        run: |
+          sed -i -E 's/^mod (result_multi|snap_card|object_names|size_steps);/pub(crate) mod \1;/' ai_generate_docker.rs grid_docker.rs dockers2.rs options.rs
+          sed -i 's/^fn control_geometry(/pub(crate) fn control_geometry(/' options.rs
+          sed -i 's/^fn apply(/pub(crate) fn apply(/' dockers2/object_names.rs
+          sed -i 's/^pub(super) fn show(/pub(crate) fn show(/' grid_snap_card.rs size_steps.rs
+          sed -i 's/^mod tests {/pub(crate) mod tests {/;s/^    fn sample()/    pub(crate) fn sample()/' ai_result_multi.rs
+          sed -i 's/mod tests {/pub(crate) mod tests {/;s/^    fn app_with_tasks()/    pub(crate) fn app_with_tasks()/;s/^fn table(/pub(crate) fn table(/' time_tracker.rs
+          sed -i 's/tr("docker.rename_matches")).show/tr("docker.rename_matches")).default_open(true).show/' dockers2/object_names.rs
+          cat >> time_tracker.rs <<'EOF'
+
+          #[cfg(test)]
+          pub(crate) fn fixture() -> App {
+              let mut app=tests::app_with_tasks();
+              let seconds=tt::parse_date_time("2025-10-09 12:30",&tt::local_zone()).unwrap().unwrap();
+              app.edit_time_tracker(|t| t.tasks[0].start=Some(seconds));
+              app
+          }
+          EOF
+          cat >> ai_result_multi.rs <<'EOF'
+
+          #[cfg(test)]
+          pub(crate) fn capture(a:&App,ui:&mut Ui){
+              let key=id(a);
+              ui.data_mut(|d|d.insert_temp(key,true));
+              store(a,ui,BTreeSet::from([0usize,2]));
+              panel(a,ui,&[2,1,0],&mut None);
+          }
+          EOF
+          cat >> dockers2/object_names.rs <<'EOF'
+
+          #[cfg(test)]
+          pub(crate) fn capture(a:&mut App,ui:&mut Ui){
+              ui.data_mut(|d|d.insert_temp(name_key(a),"Final".to_owned()));
+              show(a,ui,&mut FindReplaceState{kind:1,find:"Poster".into(),..Default::default()});
+          }
+          EOF
+          cat >> panel_regression.rs <<'EOF'
+
+          #[test]
+          fn acceptance_stills() {
+              let root = std::path::PathBuf::from(std::env::var_os("FANGCUN_PANEL_SHOTS").unwrap());
+              std::fs::create_dir_all(&root).unwrap();
+              with_thread_language("en", || {
+                  for n in [423,439,460,462,468,474,475,476,482,485,495,509,1495,1475,1476,1474] {
+                      let mut app = sample();
+                      let ctx = crate::theme::ui_context();
+                      App::setup_context(&ctx);
+                      let mut textures = Textures::default();
+                      let [w,h] = match n {
+                          482 => [1100,800],
+                          495|1495 => [980,290],
+                          475|1475 => [180,180],
+                          468 => [680,440],
+                          474|1474|476|1476 => [440,400],
+                          _ => [340,800],
+                      };
+                      let screen = Rect::from_min_size(Pos2::ZERO,egui::vec2(w as f32,h as f32));
+                      match n {
+                          495|1495 => app=super::time_tracker::fixture(),
+                          423 => app = super::ai_generate_docker::result_multi::tests::sample(),
+                          439 => {app.open_docker(DockerTab::Assistant);app.assistant_panel.input="Move the sign 10 mm to the right".into();},
+                          460 => app.open_docker(DockerTab::Objects),
+                          468 => {app=App::headless();app.show_welcome=false;app.dialog=super::dialogs::Dialog::None;},
+                          485 => {let ids=app.selection.clone();super::dockers2::object_names::apply(&mut app,&ids,"Poster");},
+                          _ => {}
+                      }
+                      let draw = |a: &mut App, ui: &mut Ui| {
+                          match n {
+                              423 => super::ai_generate_docker::result_multi::capture(a,ui),
+                              439|460 => docker(a,ui),
+                              462 => super::grid_docker::snap_card::show(a,ui),
+                              468 => super::canvas_empty_state::show(a,ui,screen),
+                              509 => {egui::ScrollArea::vertical().show(ui,|ui|super::connections::section(a,ui));},
+                              474|1474 => {crate::theme::accent::picker(ui,&mut a.settings.accent,crate::theme::Theme::from_id(if n==1474 {"high-contrast"}else{"light"}));},
+                              475|1475 => {a.settings.sharp_ui=false;a.settings.ui_size=if n==475 {0.8}else{1.2};super::options::size_steps::show(ui,&mut a.settings);},
+                              476|1476 => {super::options::control_geometry(ui,&mut a.settings.control_geometry,n==1476);},
+                              482 => {let mut st=super::template_dialog::TemplateState::new();st.selected=Some(0);st.details=true;super::template_dialog::dialog(a,ui.ctx(),&mut st,&mut false);},
+                              485 => super::dockers2::object_names::capture(a,ui),
+                              495|1495 => with_thread_language(if n==495 {"en"}else{"de"},||super::time_tracker::table(a,ui,&mut Default::default())),
+                              _ => {}
+                          }
+                      };
+                      for frame in 0..5 {
+                          let (mut out,_) = render_frame(&mut app,&ctx,screen,1.,frame,&draw);
+                          textures.apply(&out.textures_delta);
+                          if frame==4 {
+                              let canvas = paint(&ctx,&mut out,&textures,[w,h],1);
+                              canvas.save(&root.join(format!("issue-{n}.png")),(0,0,w,h));
+                          }
+                          for id in &out.textures_delta.free {textures.0.remove(id);}
+                          out.textures_delta.clear();
+                      }
+                  }
+              });
+          }
+          EOF
+      - run: cargo test --locked -p tracedraw --lib acceptance_stills -- --test-threads=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-stills
+          path: /tmp/shots
+          if-no-files-found: error
