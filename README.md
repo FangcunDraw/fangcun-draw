@@ -35,7 +35,7 @@
 
 ## 开发进度
 
-主分支已完成 A、B 两个技术预览阶段，覆盖中文改稿、预览与撤销、另存 PDF 校样和[双页广告编辑验证](docs/fangcun/reports/b10-edit-chain.md)。安装包包含哪些功能，请看[版本说明](https://github.com/mxl2498/fangcun-draw/releases)。
+主分支已完成 A、B 两个技术预览阶段，覆盖中文改稿、预览与撤销、另存 PDF 校样和[双页广告编辑验证](docs/fangcun/reports/b10-edit-chain.md)。安装包包含哪些功能，请看[版本说明](https://github.com/FangcunDraw/fangcun-draw/releases)。
 
 首版还要验证新手能否独立建稿和导出、批量出图能否中断后续做，以及真实服务能否完成整单。接任务前请先核对[任务表](docs/fangcun/DesignTasks-v1.1.csv)和[组件合入记录](docs/fangcun/ROADMAP.md#组件合入记录)，有些待办已经有代码可以复用。
 
@@ -59,7 +59,7 @@
 **第一次来？请看[新朋友加入指南](docs/fangcun/JOIN.md)。** 不会写代码也能参加。复制指南里的指令，让 AI 帮你选任务、反馈问题或提交改动。
 
 ```sh
-git clone https://github.com/mxl2498/fangcun-draw.git
+git clone https://github.com/FangcunDraw/fangcun-draw.git
 cd fangcun-draw
 cargo build -p tracedraw          # 构建桌面端
 cargo test --workspace           # 全量测试
