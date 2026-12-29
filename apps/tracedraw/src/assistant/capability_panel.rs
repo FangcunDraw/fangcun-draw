@@ -25,6 +25,7 @@ struct SeenConfiguration {
 
 struct Pending {
     answer: Receiver<(Outcome, u64, web_time::Instant)>,
+    limits: Option<Receiver<crate::net::quota::Limits>>,
     discard: bool,
 }
 
@@ -34,6 +35,7 @@ pub struct CapabilityPanel {
     checks: CapabilityChecks,
     pub(crate) recent: crate::connections::history::History,
     pending: std::collections::HashMap<Capability, Pending>,
+    limits: std::collections::HashMap<Capability, crate::net::quota::Limits>,
     timings: std::collections::HashMap<Capability, u64>,
     completed: std::collections::HashMap<Capability, web_time::Instant>,
     // Only capability IDs, never credentials or copies of a connection.
@@ -60,6 +62,10 @@ impl CapabilityPanel {
     /// The outcome of `capability`.
     pub fn outcome(&self, capability: Capability) -> &Outcome {
         self.checks.outcome(capability)
+    }
+
+    pub(crate) fn limits(&self, cap: Capability) -> crate::net::quota::Limits {
+        self.limits.get(&cap).copied().unwrap_or_default()
     }
 
     /// Worker time of the most recent check, excluding frame and polling delays.
@@ -214,6 +220,7 @@ impl CapabilityPanel {
         };
         for capability in affected {
             self.timings.remove(&capability);
+            self.limits.remove(&capability);
             self.completed.remove(&capability);
             self.checks.record(capability, Outcome::Unchecked);
             if let Some(pending) = self.pending.get_mut(&capability) {
@@ -234,6 +241,7 @@ impl CapabilityPanel {
 
     fn start_probe(&mut self, capability: Capability, conn: &Connection, session_key: &str) {
         self.timings.remove(&capability);
+        self.limits.remove(&capability);
         let config = conn.config();
         if !Declarations::from_config(&config).get(capability) {
             self.record(capability, Outcome::Unsupported(Unsupported::NotDeclared));
@@ -254,12 +262,15 @@ impl CapabilityPanel {
             );
             return;
         }
+        let (limits_tx, limits_rx) = mpsc::channel();
         let (tx, answer) = mpsc::channel();
         let secret = Secret::new(key);
         let probe = move || {
             let client = ProviderClient::new(NetTransport);
             let started = web_time::Instant::now();
-            let outcome = check(&client, capability, true, &config, &secret);
+            let (outcome, limits) =
+                crate::net::quota::capture(|| check(&client, capability, true, &config, &secret));
+            let _ = limits_tx.send(limits);
             let elapsed = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
             let _ = tx.send((outcome, elapsed, web_time::Instant::now()));
         };
@@ -278,6 +289,9 @@ impl CapabilityPanel {
         #[cfg(target_arch = "wasm32")]
         probe();
         self.track(capability, answer);
+        if let Some(worker) = self.pending.get_mut(&capability) {
+            worker.limits = Some(limits_rx);
+        }
     }
 
     fn track(&mut self, cap: Capability, answer: Receiver<(Outcome, u64, web_time::Instant)>) {
@@ -285,6 +299,7 @@ impl CapabilityPanel {
             cap,
             Pending {
                 answer,
+                limits: None,
                 discard: false,
             },
         );
@@ -302,6 +317,11 @@ impl CapabilityPanel {
                 continue;
             }
             let discard = worker.discard;
+            if !discard && result.is_ok() {
+                if let Some(data) = worker.limits.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                    self.limits.insert(cap, data);
+                }
+            }
             self.pending.remove(&cap);
             changed = true;
             if !discard {

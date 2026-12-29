@@ -28,6 +28,8 @@ pub struct HttpResponse {
 /// A response, or why none came (network, address, certificate).
 pub type HttpResult = Result<HttpResponse, String>;
 
+pub(crate) mod quota;
+
 /// The error of a request that got no answer in time.
 pub const TIMED_OUT: &str = "timed out";
 
@@ -178,6 +180,7 @@ pub fn send(req: &HttpRequest, limit: u64) -> HttpResult {
     }
     .map_err(failure)?;
     let status = resp.status().as_u16();
+    quota::observe(|name| resp.headers().get(name)?.to_str().ok());
     let retry_after = resp
         .headers()
         .get("retry-after")
