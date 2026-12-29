@@ -22,6 +22,7 @@
 //! the drawing shows.
 
 use crate::app::{App, Drag, PageNumberSettings};
+use crate::assistant::panel_input::{self, scope::Scope};
 use crate::view::View;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,6 +43,8 @@ pub struct DocSlot {
     pub holds: bool,
     pub engine: Engine,
     pub(crate) assistant_history: crate::assistant::history::History,
+    /// Only the scope choice travels with a parked drawing, never its targets.
+    assistant_scope: Scope,
     image_session: Box<crate::ai_image::ImageSession>,
     image_gallery: Box<crate::ai_gallery::Gallery>,
     image_candidates: crate::ai_candidates::CandidatePool,
@@ -101,6 +104,7 @@ impl Default for DocSlot {
             holds: false,
             engine: Engine::default(),
             assistant_history: Default::default(),
+            assistant_scope: Scope::default(),
             image_session: Default::default(),
             image_gallery: Default::default(),
             image_candidates: Default::default(),
@@ -250,9 +254,27 @@ impl App {
     fn park_active(&mut self) {
         let a = self.active_doc;
         self.swap_window(a);
-        self.swap_drawing(a);
-        if let Some(slot) = self.docs.get_mut(a) {
+        self.park_drawing(a);
+    }
+
+    fn park_drawing(&mut self, i: usize) {
+        self.swap_drawing(i);
+        if let Some(slot) = self.docs.get_mut(i) {
+            slot.assistant_scope = self.assistant_panel.scope;
             slot.holds = true;
+        }
+    }
+
+    fn activate_assistant_scope(&mut self, scope: Scope) {
+        // The input box is shared. Never widen an unfinished instruction
+        // to the page, layer or drawing remembered by the destination.
+        let empty = self.assistant_panel.input.is_empty()
+            && !self.assistant_panel.ime.is_composing();
+        crate::assistant::teaching::exit(self);
+        panel_input::cancel_pending(self);
+        self.assistant_panel.forget_targets();
+        if empty {
+            self.assistant_panel.scope = scope;
         }
     }
 
@@ -260,11 +282,14 @@ impl App {
     /// from whichever slot keeps it.
     fn unpark(&mut self, i: usize) {
         self.swap_window(i);
+        let mut scope = Scope::default();
         if let Some(h) = self.holder(i) {
             self.swap_drawing(h);
             self.docs[h].holds = false;
+            scope = std::mem::take(&mut self.docs[h].assistant_scope);
         }
         self.settle_window();
+        self.activate_assistant_scope(scope);
     }
 
     /// Show parked window `i` in the fields for a moment (to draw it);
@@ -390,9 +415,7 @@ impl App {
         self.selection.clear();
         self.assistant_requests.cancel_all();
         self.assistant_panel_state = Default::default();
-        crate::assistant::teaching::exit(self);
-        self.assistant_panel.forget_targets();
-        self.assistant_sequence = None;
+        self.activate_assistant_scope(Scope::default());
         self.file = file;
         self.saved_clock = None;
         self.opened_from = None;
@@ -537,9 +560,6 @@ impl App {
         self.active_doc = i;
         self.assistant_requests.cancel_all();
         self.assistant_panel_state = Default::default();
-        crate::assistant::teaching::exit(self);
-        self.assistant_panel.forget_targets();
-        self.assistant_sequence = None;
         // The status bar's message was about the other drawing (#1128).
         self.status.clear();
     }
@@ -652,14 +672,10 @@ impl App {
         self.end_transient_editing();
         self.assistant_requests.cancel_all();
         self.assistant_panel_state = Default::default();
-        crate::assistant::teaching::exit(self);
-        self.assistant_panel.forget_targets();
-        self.assistant_sequence = None;
         let i = self.active_doc.min(self.docs.len() - 1);
         if let Some(j) = self.twin(i) {
             // The drawing stays, with its other window.
-            self.swap_drawing(j);
-            self.docs[j].holds = true;
+            self.park_drawing(j);
         }
         let drawing = self.docs.remove(i).drawing;
         // The drawing's other windows are numbered again from 1, in tab
@@ -703,6 +719,7 @@ impl App {
         self.status.clear();
         if self.docs.is_empty() {
             self.active_doc = 0;
+            self.activate_assistant_scope(Scope::default());
             // The last drawing gone, however it was closed (File > Close,
             // its tab, Close All): the kept pictures, fills, outlines and
             // picture layers go with it, so the memory goes back (#5513).
@@ -1015,6 +1032,80 @@ mod tests {
             corners: None,
         })
         .expect("a layer")
+    }
+
+    #[test]
+    fn assistant_scopes_follow_open_drawings_but_neither_preview_returns() {
+        use crate::assistant::panel_input::{apply_current, submit, ApplyOutcome, SubmitOutcome};
+        use crate::assistant::{movement::MoveDirection, preview};
+
+        let mut app = App::headless();
+        let a = add_rect(&mut app);
+        app.select(vec![a]);
+        app.assistant_panel.scope = Scope::Page;
+        app.assistant_panel.input = "上移 3 毫米".into();
+        assert!(matches!(submit(&mut app), SubmitOutcome::Previewed { .. }));
+        let revision = app.engine.revision();
+
+        app.new_document();
+        assert_eq!(app.assistant_panel.scope, Scope::Selection);
+        assert!(app.assistant_sequence.is_none());
+        assert!(app.assistant_panel.last_batch.is_none());
+        let b = add_rect(&mut app);
+        app.select(vec![b]);
+        app.assistant_panel.scope = Scope::Layer;
+        app.assistant_preview = Some(preview::build(&app, MoveDirection::Up, 2.).unwrap());
+        panel_input::remember_move_preview(&mut app);
+
+        // Painting a parked drawing must not change the foreground controls.
+        let holder = app.peek(0);
+        app.end_peek(0, holder);
+        assert_eq!(app.assistant_panel.scope, Scope::Layer);
+        assert!(app.assistant_preview.as_ref().unwrap().is_valid(&app));
+
+        app.switch_document(0);
+        assert_eq!(app.assistant_panel.scope, Scope::Page);
+        assert!(app.assistant_panel.input.is_empty());
+        assert!(app.assistant_panel.last_batch.is_none());
+        assert_eq!(apply_current(&mut app), ApplyOutcome::Nothing);
+        assert_eq!(app.engine.revision(), revision);
+        app.switch_document(1);
+        assert_eq!(app.assistant_panel.scope, Scope::Layer);
+        assert!(app.assistant_preview.is_none());
+        assert_eq!(apply_current(&mut app), ApplyOutcome::Nothing);
+
+        app.close_active_document();
+        assert_eq!(app.assistant_panel.scope, Scope::Page);
+        app.close_active_document();
+        assert_eq!(app.assistant_panel.scope, Scope::Selection);
+        app.new_document();
+        assert_eq!(app.assistant_panel.scope, Scope::Selection);
+    }
+
+    #[test]
+    fn a_shared_draft_never_inherits_the_destinations_wider_scope() {
+        let mut app = App::headless();
+        let a = add_rect(&mut app);
+        add_rect(&mut app);
+        app.select(vec![a]);
+        app.assistant_panel.scope = Scope::Document;
+        app.new_window();
+        assert_eq!(app.assistant_panel.scope, Scope::Document);
+        app.assistant_panel.scope = Scope::Page;
+        app.close_active_document();
+        assert_eq!(app.assistant_panel.scope, Scope::Page);
+
+        app.new_document();
+        app.assistant_panel.input = "上移 3 毫米".into();
+        app.switch_document(0);
+        assert_eq!(app.assistant_panel.input, "上移 3 毫米");
+        assert_eq!(app.assistant_panel.scope, Scope::Selection);
+        assert_eq!(app.selection, [a]);
+        assert!(matches!(
+            panel_input::submit(&mut app),
+            panel_input::SubmitOutcome::Previewed { .. }
+        ));
+        assert_eq!(app.assistant_sequence.as_ref().unwrap().target_count(), 1);
     }
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
