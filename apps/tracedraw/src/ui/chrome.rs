@@ -1488,7 +1488,6 @@ fn number_field_with_unit(
     // focus. An edit belongs only to the value and unit it started with.
     // Track actual typing separately: retyping the rounded text is an
     // edit, whereas simply tabbing past that same text is not.
-    type LengthEdit = (f64, f64, String, bool);
     let (stored, edited) = ui.ctx().data(|d| match unit_mm {
         Some(unit) => d
             .get_temp::<LengthEdit>(edit_id)
@@ -1540,6 +1539,16 @@ fn number_field_with_unit(
 /// to give it the keyboard.
 pub fn number_edit_id(id: &str) -> egui::Id {
     egui::Id::new((id, "number_edit"))
+}
+
+/// Pending text in a length field: the value and unit it belongs to, the
+/// text, and whether it was actually edited.
+type LengthEdit = (f64, f64, String, bool);
+
+/// Discard pending typed text in `id`'s length field, e.g. when a preset
+/// replaces the dimension without changing its displayed value.
+pub(crate) fn discard_pending_number(ctx: &Context, id: &str) {
+    ctx.data_mut(|d| d.remove::<LengthEdit>(egui::Id::new((id, "number_text"))));
 }
 
 /// A number as the fields show it: `decimals` places, the suffix after a
