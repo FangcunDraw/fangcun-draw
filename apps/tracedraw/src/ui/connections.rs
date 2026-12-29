@@ -1210,6 +1210,16 @@ mod render_tests {
         draw_texts(app, width, &crate::theme::ui_context(), body)
     }
 
+    fn capability_texts(app: &mut App, width: f32) -> Vec<String> {
+        // The connection forms can push the results below the viewport.
+        // Follow the manager's jump on the first frame and read the next one.
+        draw_texts(app, width, &crate::theme::ui_context(), |app, ui| {
+            egui::ScrollArea::vertical().animated(false).show(ui, |ui| {
+                body_at(app, ui, Some(Jump::Checks));
+            });
+        })
+    }
+
     #[test]
     fn local_estimate_distinguishes_this_session_from_saved_totals_at_small_widths() {
         let mut app = App::headless();
@@ -1488,7 +1498,8 @@ mod render_tests {
         app.settings.connections.image.key_ref = format!("env:{name}");
         app.settings.connections.image.model = "painter-2".into();
 
-        let drawn = texts(&mut app, 320.0);
+        assert!(!texts(&mut app, 320.0).join("\n").contains(secret));
+        let drawn = capability_texts(&mut app, 320.0);
         let all = drawn.join("\n");
         for capability in CheckCapability::ALL {
             assert!(all.contains(&tr(capability.key())), "{capability:?}: {drawn:?}");
@@ -1537,7 +1548,7 @@ mod render_tests {
         );
         app.assistant_capabilities = crate::assistant::capability_panel::CapabilityPanel::with_checks(checks);
 
-        let drawn = texts(&mut app, 320.0);
+        let drawn = capability_texts(&mut app, 320.0);
         let all = drawn.join("\n");
         assert!(all.contains(&tr("conn.cap_state_failed")), "{drawn:?}");
         assert!(all.contains(&tr("conn.cap_state_passed")), "{drawn:?}");
