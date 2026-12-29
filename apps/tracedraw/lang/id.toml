@@ -14012,6 +14012,7 @@ math.err_args = "{name} menerima jumlah nilai yang salah." # mt
 math.err_long = "Rumus terlalu panjang atau terlalu bersarang." # mt
 grid.show = "Tampilkan kisi-kisi" # mt
 grid.show_tip = "Menggambar kisi-kisi dokumen di atas jendela gambar." # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "Tempel ke kisi-kisi" # mt
 grid.snap_tip = "Titik, tepi, dan objek yang digambar atau dipindah menempel ke garis kisi-kisi, subdivisinya, dan pada kisi-kisi miring, ke perpotongannya." # mt
 grid.axis_controls = "Tampilkan kontrol sumbu" # mt

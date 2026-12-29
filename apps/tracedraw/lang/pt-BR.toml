@@ -14012,6 +14012,7 @@ math.err_args = "{name} recebeu a quantidade errada de valores." # mt
 math.err_long = "A fórmula é longa demais ou tem parênteses demais um dentro do outro." # mt
 grid.show = "Mostrar grade" # mt
 grid.show_tip = "Desenha a grade do documento sobre a janela de desenho." # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "Encaixar na grade" # mt
 grid.snap_tip = "Pontos, bordas e objetos desenhados ou movidos se encaixam nas linhas da grade, nas subdivisões e, numa grade inclinada, nos cruzamentos." # mt
 grid.axis_controls = "Mostrar controles dos eixos" # mt

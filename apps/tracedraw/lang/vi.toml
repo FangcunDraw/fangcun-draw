@@ -14007,6 +14007,7 @@ math.err_args = "{name} nhận sai số lượng giá trị." # mt
 math.err_long = "Công thức quá dài hoặc lồng quá sâu." # mt
 grid.show = "Hiện lưới" # mt
 grid.show_tip = "Vẽ lưới tài liệu lên cửa sổ vẽ." # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "Bám theo lưới" # mt
 grid.snap_tip = "Điểm, cạnh và đối tượng đang vẽ hoặc di chuyển bám vào đường lưới, các vạch chia và, trên lưới nghiêng, vào các giao điểm." # mt
 grid.axis_controls = "Hiện điều khiển trục" # mt

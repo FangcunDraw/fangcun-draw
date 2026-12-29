@@ -14012,6 +14012,7 @@ math.err_args = "{name} 的值個數不正確。" # mt
 math.err_long = "公式太長或嵌套太深。" # mt
 grid.show = "顯示格線" # mt
 grid.show_tip = "在繪圖視窗上繪製文件格線。" # mt
+grid.snap_card = "格線與吸附"
 grid.snap = "貼齊格線" # mt
 grid.snap_tip = "正在繪製或移動的點、邊和物件會貼齊格線及其細分線，在傾斜格線上還會貼齊交點。" # mt
 grid.axis_controls = "顯示軸控制項" # mt
