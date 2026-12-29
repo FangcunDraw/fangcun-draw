@@ -7,7 +7,50 @@ use crate::{
 use egui::Ui;
 use tracedraw_core::{Command, ShapeId};
 
-pub(super) fn matches(app: &App, st: &FindReplaceState) -> Vec<ShapeId> {
+// The text and property searches have their own cursor. Keep only a query
+// fingerprint and the last object ID, never a row number that edits can shift.
+fn cursor() -> egui::Id {
+    egui::Id::new("find_object_cursor")
+}
+
+pub(super) fn sync_query(app: &App, ctx: &egui::Context, st: &mut FindReplaceState, entered: bool) {
+    let query = egui::Id::new((app.engine.instance(), app.page, &st.find));
+    ctx.data_mut(|d| {
+        if entered || d.get_temp::<egui::Id>(cursor()) != Some(query) {
+            d.insert_temp(cursor(), query);
+            d.remove::<ShapeId>(cursor());
+            st.results.clear();
+        }
+    });
+}
+
+fn locate(app: &mut App, ctx: &egui::Context, id: ShapeId) {
+    ctx.data_mut(|d| d.insert_temp(cursor(), id));
+    app.select(vec![id]);
+    app.zoom_to_selection();
+}
+
+pub(super) fn find(app: &mut App, ctx: &egui::Context, st: &mut FindReplaceState, all: bool) {
+    st.results = matches(app, st);
+    let previous = ctx.data_mut(|d| {
+        let id = d.get_temp::<ShapeId>(cursor());
+        d.remove::<ShapeId>(cursor());
+        id
+    });
+    if all {
+        app.select(st.results.clone());
+        return;
+    }
+    let next = previous
+        .and_then(|id| st.results.iter().position(|&hit| hit == id))
+        .and_then(|index| st.results.get(index + 1))
+        .or_else(|| st.results.first());
+    if let Some(&id) = next {
+        locate(app, ctx, id);
+    }
+}
+
+fn matches(app: &App, st: &FindReplaceState) -> Vec<ShapeId> {
     rows(app, st).into_iter().map(|row| row.0).collect()
 }
 
@@ -85,8 +128,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, st: &mut FindReplaceState) {
                             .rich_tip(&label)
                             .clicked()
                         {
-                            app.select(vec![*id]);
-                            app.zoom_to_selection();
+                            locate(app, ui.ctx(), *id);
                         }
                         if !name.trim().is_empty() && old != name.trim() {
                             changes.push(*id);
@@ -125,6 +167,65 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, st: &mut FindReplaceState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_navigation_starts_at_the_first_match_and_follows_the_clicked_row() {
+        let ctx = egui::Context::default();
+        let mut app = App::headless();
+        app.canvas_rect = egui::Rect::from_min_size(egui::pos2(50., 80.), egui::vec2(800., 600.));
+        for x in [0., 50., 100.] {
+            let id = app
+                .new_shape(tracedraw_core::ShapeKind::Rect {
+                    rect: tracedraw_core::Rect::new(x, 0., x + 10., 10.),
+                    radius: 0.,
+                    corners: None,
+                })
+                .unwrap();
+            apply(&mut app, &[id], "Poster");
+        }
+        let mut st = FindReplaceState {
+            kind: 1,
+            find: "Post".into(),
+            cursor: 7,
+            ..Default::default()
+        };
+        let ids = matches(&app, &st);
+        assert_eq!(ids.len(), 3);
+        let revision = app.engine.revision();
+        let next = |app: &mut App, st: &mut FindReplaceState, expected: ShapeId| {
+            sync_query(app, &ctx, st, false);
+            find(app, &ctx, st, false);
+            assert_eq!(app.selection, [expected]);
+            let center = app.view.to_screen(app.selection_bounds().unwrap().center());
+            assert!(center.distance(app.canvas_rect.center()) < 0.1);
+        };
+        for &id in ids.iter().chain(ids.first()) {
+            next(&mut app, &mut st, id);
+        }
+        // Clicking the second preview row moves the starting point.
+        locate(&mut app, &ctx, ids[1]);
+        next(&mut app, &mut st, ids[2]);
+        find(&mut app, &ctx, &mut st, true);
+        assert_eq!(app.selection, ids);
+        next(&mut app, &mut st, ids[0]);
+        // A different query can have exactly the same result set.
+        st.find = "Poster".into();
+        next(&mut app, &mut st, ids[0]);
+        assert_eq!(st.cursor, 7, "the text search cursor is independent");
+        assert_eq!(app.engine.revision(), revision);
+
+        // Remap the clicked object by ID when an earlier match disappears.
+        locate(&mut app, &ctx, ids[1]);
+        apply(&mut app, &ids[..1], "Renamed");
+        next(&mut app, &mut st, ids[2]);
+        apply(&mut app, &ids[2..], "Renamed");
+        next(&mut app, &mut st, ids[1]);
+        apply(&mut app, &ids[1..2], "Renamed");
+        find(&mut app, &ctx, &mut st, false);
+        assert!(st.results.is_empty());
+        assert!(ctx.data(|d| d.get_temp::<ShapeId>(cursor())).is_none());
+    }
+
     #[test]
     fn name_and_type_results_preview_without_mutation_and_undo_together() {
         let mut app = App::headless();
