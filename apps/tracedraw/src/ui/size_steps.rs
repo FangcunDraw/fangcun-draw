@@ -1,5 +1,6 @@
 //! Quick sizes share the existing UI zoom and settings persistence.
 use super::{shown_ui_size, Ui};
+use crate::ui::tips::RichTip;
 
 pub(super) fn show(ui: &mut Ui, size: &mut f32, sharp: &mut bool) -> bool {
     let native = ui.ctx().native_pixels_per_point();
@@ -8,7 +9,12 @@ pub(super) fn show(ui: &mut Ui, size: &mut f32, sharp: &mut bool) -> bool {
     ui.horizontal_wrapped(|ui| {
         for percent in [80, 90, 100, 110, 120] {
             let scale = percent as f32 / 100.0;
-            let response = ui.selectable_label(current == percent as f32, format!("{percent}%"));
+            let response = ui
+                .selectable_label(current == percent as f32, format!("{percent}%"))
+                .rich_tip(crate::ui::tips::pair(
+                    "options.interface_size",
+                    "options.ui_size_tip",
+                ));
             #[cfg(test)]
             super::remember_dialog_control(ui, &format!("scale{percent}"), &response);
             if response.clicked() {
@@ -40,10 +46,11 @@ fn narrow_scale_presets_apply_and_roundtrip() {
                 events,
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| {
+            let mut out = ctx.run_ui(input, |ui| {
                 show(ui, &mut settings.ui_size, &mut settings.sharp_ui);
                 assert!(ui.min_rect().width() <= 161.);
             });
+            out.textures_delta.clear();
         };
         draw(vec![]);
         let key = egui::Id::new(("options_dialog_test_control", format!("scale{percent}")));
