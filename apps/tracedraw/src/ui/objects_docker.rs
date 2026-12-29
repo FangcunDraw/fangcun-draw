@@ -33,6 +33,7 @@ use tracedraw_core::{
 mod batch;
 mod drag_expand;
 mod filter;
+mod tags;
 
 /// Height of a row.
 const ROW_H: f32 = 22.0;
@@ -964,9 +965,14 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
         let all = app.settings.objects_all_pages;
         let needle = layer_needle(ui);
         let hits = filter::hits(app, ui, &needle);
-        let filtering = !needle.is_empty() || hits.is_some();
+        let tag = tags::selected(ui);
+        let colors: std::collections::HashMap<_, _> = doc.layer_colors.iter()
+            .map(|(id, color)| (*id, color.to_rgb8()))
+            .collect();
+        let filtering = !needle.is_empty() || hits.is_some() || tag.is_some();
         let matches = |layer: &Layer| {
-            !layer.guides && hits.as_ref().map_or_else(
+            !layer.guides && tag.is_none_or(|rgb| colors.get(&layer.id) == Some(&rgb))
+                && hits.as_ref().map_or_else(
                 || layer_hit(layer, &needle),
                 |h| h.layers.contains(&layer.id),
             )
@@ -1059,7 +1065,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
                         shown: true,
                         page: Some(page.id),
                     };
-                    layer_rows(app, ui, layer, place, active, &mut act);
+                    layer_rows(app, ui, layer, colors.get(&layer.id).copied(), place, active, &mut act);
                 }
                 // The page's own guidelines (#1928).
                 if !filtering {
@@ -1104,7 +1110,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
                     shown: doc.layer_shows_on(layer, index),
                     page: None,
                 };
-                layer_rows(app, ui, layer, place, active, &mut act);
+                layer_rows(app, ui, layer, colors.get(&layer.id).copied(), place, active, &mut act);
             }
             if !filtering {
                 let objects = doc.master.iter().find(|l| l.guides);
@@ -1158,6 +1164,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
                         app,
                         ui,
                         layer,
+                        colors.get(&layer.id).copied(),
                         Place {
                             index: i,
                             count,
@@ -1243,6 +1250,7 @@ fn layer_rows(
     app: &App,
     ui: &mut Ui,
     layer: &Layer,
+    tag: Option<[u8; 3]>,
     at: Place,
     active: Option<LayerId>,
     act: &mut Actions,
@@ -1322,6 +1330,9 @@ fn layer_rows(
     }
     x += 22.0;
     paint_layer_icon(ui.painter(), square(rect, x, 16.0), at.master);
+    if let Some(rgb) = tag {
+        tags::dot(ui, Pos2::new(x + 15., rect.center().y + 4.), rgb, 4.);
+    }
     x += 22.0;
     let font = if is_active {
         crate::theme::bold(13.0)
@@ -4214,6 +4225,7 @@ pub fn layer_properties_fields(ui: &mut Ui, st: &mut LayerProps, page_count: usi
             crate::ui::color_picker::color_button(ui, c);
         }
     });
+    tags::palette(ui, &mut st.color);
     if st.master {
         ui.separator();
         ui.horizontal_wrapped(|ui| {
