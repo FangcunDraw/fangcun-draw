@@ -5623,6 +5623,7 @@ impl App {
     pub fn view_prefs(&self) -> crate::settings::ViewPrefs {
         crate::settings::ViewPrefs {
             grid: self.show_grid,
+            grid_axis_controls: self.grid_axis_controls,
             guides: self.show_guides,
             page_border: self.show_page_border,
             page_shadow: self.show_page_shadow,
@@ -5643,6 +5644,7 @@ impl App {
 
     pub fn apply_view_prefs(&mut self, v: &crate::settings::ViewPrefs) {
         self.show_grid = v.grid;
+        self.grid_axis_controls = v.grid_axis_controls;
         self.show_guides = v.guides;
         self.show_page_border = v.page_border;
         self.show_page_shadow = v.page_shadow;
@@ -17588,6 +17590,27 @@ mod tests {
     }
 
     #[test]
+    fn grid_axis_controls_are_saved_independently_of_grid_visibility() {
+        let mut app = App::headless();
+        for (grid, controls) in [(false, true), (true, false)] {
+            app.show_grid = grid;
+            app.grid_axis_controls = controls;
+            let json = serde_json::to_string(&app.view_prefs()).expect("view");
+            let saved = serde_json::from_str(&json).expect("read back");
+            app.show_grid = !grid;
+            app.grid_axis_controls = !controls;
+            app.apply_view_prefs(&saved);
+            assert_eq!(app.show_grid, grid);
+            assert_eq!(app.grid_axis_controls, controls);
+            assert!(!app.grid_axis_shown());
+        }
+        let old = serde_json::from_str(r#"{"grid":true}"#).expect("old view");
+        app.grid_axis_controls = true;
+        app.apply_view_prefs(&old);
+        assert!(app.show_grid && !app.grid_axis_controls);
+    }
+
+    #[test]
     fn tools_view_snapping_and_dockers_survive_a_restart() {
         let mut app = App::headless();
         // A first start has the preferences' defaults.
@@ -17603,6 +17626,7 @@ mod tests {
         app.text_default_size = 36.0;
         app.eraser_square = true;
         app.show_grid = true;
+        app.grid_axis_controls = true;
         app.show_page_border = false;
         app.view_mode = ViewMode::Wireframe;
         app.snap.dynamic_guides = true;
@@ -17643,6 +17667,7 @@ mod tests {
         assert_eq!(next.text_size_pt, 36.0);
         assert!(next.eraser_square);
         assert!(next.show_grid && !next.show_page_border);
+        assert!(next.grid_axis_controls);
         assert_eq!(next.view_mode, ViewMode::Wireframe);
         assert!(next.multipage);
         assert!(next.snap.dynamic_guides && next.snap.off);
