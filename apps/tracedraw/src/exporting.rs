@@ -21,6 +21,7 @@ pub struct Exporting {
     /// end (`ui::dialogs::export_done`).
     pub last_options: bool,
     pub started: web_time::Instant,
+    completed_at: Option<(usize, std::time::Duration)>,
     cancelled: Arc<AtomicBool>,
     rx: mpsc::Receiver<Result<String, String>>,
 }
@@ -47,6 +48,7 @@ impl Exporting {
             steps,
             last_options,
             started: web_time::Instant::now(),
+            completed_at: None,
             cancelled,
             rx,
         })
@@ -90,14 +92,24 @@ impl Exporting {
             self.cancelled.store(true, Ordering::Relaxed);
         }
     }
-}
 
-/// Estimate from completed files only. A single file has no usable sample.
-fn seconds_left(waited: std::time::Duration, done: usize, steps: usize) -> Option<u64> {
-    if done == 0 || done >= steps {
-        return None;
+    /// Sample the average only when a file finishes. Waiting for the next
+    /// file consumes the estimate instead of increasing the average.
+    fn seconds_left(&mut self, waited: std::time::Duration, done: usize) -> Option<u64> {
+        if done == 0 || done >= self.steps || self.cancelled.load(Ordering::Relaxed) {
+            return None;
+        }
+        let measured = match self.completed_at {
+            Some((count, time)) if count == done => time,
+            _ => {
+                self.completed_at = Some((done, waited));
+                waited
+            }
+        };
+        let estimate = measured.as_secs_f64() * (self.steps - done) as f64 / done as f64;
+        let left = estimate - waited.checked_sub(measured)?.as_secs_f64();
+        (left > 0.0).then(|| left.ceil() as u64)
     }
-    Some((waited.as_secs_f64() * (steps - done) as f64 / done as f64).ceil() as u64)
 }
 
 /// The window of an export on its way, once it has taken
@@ -107,10 +119,12 @@ fn seconds_left(waited: std::time::Duration, done: usize, steps: usize) -> Optio
 /// meanwhile (the input is held back, as while a large drawing is saved).
 pub fn window(app: &mut crate::app::App, ctx: &egui::Context) {
     use crate::i18n::{tr, trf};
-    let Some(job) = &app.exporting else {
+    let Some(job) = &mut app.exporting else {
         return;
     };
     let waited = job.started.elapsed();
+    let done = job.done.load(Ordering::Relaxed).min(job.steps);
+    let remaining = job.seconds_left(waited, done);
     if waited < WINDOW_AFTER {
         ctx.request_repaint_after(WINDOW_AFTER - waited);
         return;
@@ -120,7 +134,6 @@ pub fn window(app: &mut crate::app::App, ctx: &egui::Context) {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let done = job.done.load(Ordering::Relaxed).min(job.steps);
     let width = (ctx.content_rect().width() - 32.0).clamp(64.0, 360.0);
     egui::Window::new(trf("exporting.title", &[("name", &name)]))
         .id(egui::Id::new("exporting_window"))
@@ -141,7 +154,7 @@ pub fn window(app: &mut crate::app::App, ctx: &egui::Context) {
                     egui::ProgressBar::new(done as f32 / job.steps as f32).show_percentage(),
                 );
                 let cancelled = job.cancelled.load(Ordering::Relaxed);
-                if let Some(seconds) = seconds_left(waited, done, job.steps).filter(|_| !cancelled) {
+                if let Some(seconds) = remaining {
                     let (key, amount) = if seconds < 60 {
                         ("updates.left_seconds", seconds)
                     } else {
@@ -194,6 +207,7 @@ mod tests {
     #[test]
     fn export_estimate_requires_a_completed_file_and_remaining_work() {
         let elapsed = Duration::from_millis(2500);
+        let seconds_left = |waited, done, steps| job(steps).seconds_left(waited, done);
         assert_eq!(seconds_left(elapsed, 0, 4), None);
         assert_eq!(seconds_left(elapsed, 1, 4), Some(8));
         assert_eq!(seconds_left(elapsed, 2, 4), Some(3));
@@ -204,17 +218,35 @@ mod tests {
     }
 
     #[test]
-    fn escape_requests_cancellation_only_for_an_unfinished_batch() {
+    fn export_estimates_count_down_and_are_local_to_each_job() {
+        let mut first = job(3);
+        let mut second = job(3);
+        assert_eq!(first.seconds_left(Duration::from_secs(10), 1), Some(20));
+        assert_eq!(first.seconds_left(Duration::from_secs(15), 1), Some(15));
+        assert_eq!(second.seconds_left(Duration::from_secs(3), 1), Some(6));
+        assert_eq!(first.seconds_left(Duration::from_secs(30), 1), None);
+        assert_eq!(first.seconds_left(Duration::from_secs(32), 2), Some(16));
+        assert_eq!(first.seconds_left(Duration::from_secs(35), 2), Some(13));
+        assert_eq!(first.seconds_left(Duration::from_secs(36), 3), None);
+    }
+
+    fn job(steps: usize) -> Exporting {
         let (_, rx) = mpsc::channel();
-        let mut job = Exporting {
+        Exporting {
             path: PathBuf::new(),
             done: Arc::new(AtomicUsize::new(0)),
-            steps: 1,
+            steps,
             last_options: true,
             started: web_time::Instant::now(),
+            completed_at: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             rx,
-        };
+        }
+    }
+
+    #[test]
+    fn escape_requests_cancellation_only_for_an_unfinished_batch() {
+        let mut job = job(1);
         let raw = egui::RawInput {
             events: vec![egui::Event::Key {
                 key: egui::Key::Escape,
@@ -228,8 +260,10 @@ mod tests {
         job.cancel_on_escape(&raw);
         assert!(!job.cancelled.load(Ordering::Relaxed));
         job.steps = 2;
+        assert_eq!(job.seconds_left(Duration::from_secs(5), 1), Some(5));
         job.cancel_on_escape(&raw);
         assert!(job.cancelled.load(Ordering::Relaxed));
         assert!(!job.last_options);
+        assert_eq!(job.seconds_left(Duration::from_secs(6), 1), None);
     }
 }
