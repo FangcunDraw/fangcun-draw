@@ -155,7 +155,7 @@ fn tool(ui: &mut Ui, key: &str, name: &str) -> bool {
 // The prompt editor keeps one overflow character to block generation after
 // a clipped paste. Do not let a preset silently remove it or append only
 // part of a paragraph (including just the separator).
-fn append(prompt: &mut String, template: &str) -> Result<(), String> {
+pub(super) fn append(prompt: &mut String, template: &str) -> Result<(), String> {
     let kept = prompt.trim_end();
     let template = template.trim();
     let needs_room = !template.is_empty() && !kept.contains(template);

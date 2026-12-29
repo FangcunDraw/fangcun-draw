@@ -572,15 +572,78 @@ fn prompt_template_library(app: &mut App, ui: &mut Ui) {
         .id_salt("aigen_template_library")
         .default_open(false)
         .show(ui, |ui| {
+            template_choices(app, ui);
+        });
+}
+
+fn template_choices(app: &mut App, ui: &mut Ui) {
+    use crate::ai_features::PromptCategory::*;
+    let id = ui.make_persistent_id("template_category");
+    let mut category = ui.data(|d| d.get_temp(id)).unwrap_or(Poster);
+    ui.horizontal_wrapped(|ui| {
+        for (kind, key) in [
+            (Poster, "aigen.tpl_poster"),
+            (Ecommerce, "aigen.tpl_product"),
+            (Illustration, "aigen.tpl_art"),
+            (Retouch, "aigen.tpl_photo"),
+        ] {
+            ui.selectable_value(&mut category, kind, tr(key));
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, category));
+    for template in PROMPT_TEMPLATES.iter().filter(|t| t.category == category) {
+        let (name, summary) = match template.category {
+            Poster => ("aigen.tpl_poster_name", "aigen.tpl_poster_desc"),
+            Ecommerce => ("aigen.tpl_product_name", "aigen.tpl_product_desc"),
+            Illustration => ("aigen.tpl_art_name", "aigen.tpl_art_desc"),
+            Retouch => ("aigen.tpl_photo_name", "aigen.tpl_photo_desc"),
+        };
+        ui.group(|ui| {
+            ui.add(egui::Label::new(RichText::new(tr(name)).strong()).wrap());
+            ui.add(egui::Label::new(tr(summary)).wrap());
             ui.horizontal_wrapped(|ui| {
-                for template in PROMPT_TEMPLATES {
-                    let label = format!("{}\n{}", template.name, template.summary);
-                    if ui.small_button(label).rich_tip(template.prompt).clicked() {
-                        crate::ai_features::apply_template(&mut app.ai_image.prompt, template.prompt, false);
+                if ui
+                    .add(crate::ui::btn_icons::Ib::new("aigen.tpl_fill").small())
+                    .rich_tip(template.prompt)
+                    .clicked()
+                {
+                    crate::ai_features::apply_template(
+                        &mut app.ai_image.prompt,
+                        template.prompt,
+                        false,
+                    );
+                }
+                if ui
+                    .add(crate::ui::btn_icons::Ib::new("aigen.tpl_append").small())
+                    .rich_tip(template.prompt)
+                    .clicked()
+                {
+                    if let Err(message) =
+                        prompt_presets::append(&mut app.ai_image.prompt, template.prompt)
+                    {
+                        app.status = message;
                     }
                 }
             });
         });
+    }
+}
+
+#[test]
+fn offline_templates_fit_a_narrow_column_without_starting_a_request() {
+    let mut app = App::headless();
+    let ctx = crate::theme::ui_context();
+    for template in PROMPT_TEMPLATES {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(180.0);
+            let id = ui.make_persistent_id("template_category");
+            ui.data_mut(|d| d.insert_temp(id, template.category));
+            template_choices(&mut app, ui);
+            assert!(ui.min_rect().width() <= 181.0);
+        });
+        out.textures_delta.clear();
+        assert!(!app.ai_image.busy());
+    }
 }
 
 /// Collapsible negative prompt input with common, deduplicated chips.
