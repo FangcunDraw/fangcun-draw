@@ -12,6 +12,9 @@ use crate::ui::btn_icons::Ib;
 use crate::ui::tips::{self, RichTip};
 use egui::RichText;
 
+#[path = "connection_diagnosis.rs"]
+mod diagnosis;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Jump {
     #[default]
@@ -193,6 +196,9 @@ fn channel_card(ui: &mut Ui, row: Row, app: &mut App, jump: &mut Option<Jump>) {
                 }
             }
         });
+        if app.ai_features_on() {
+            diagnosis::show(ui, app, row);
+        }
         if let Some((reason, target)) = row.issue.filter(|_| !running) {
             ui.label(RichText::new(tr(reason)).size(11.).color(error_ink()));
             repair(ui, target, jump);
