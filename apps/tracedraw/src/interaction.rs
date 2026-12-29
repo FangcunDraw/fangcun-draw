@@ -230,6 +230,12 @@ pub(crate) fn is_paste_key(key: egui::Key, mods: Modifiers) -> bool {
     key == Key::Paste || (mods.command && key == Key::V) || (mods.shift && key == Key::Insert)
 }
 
+/// Reserve only the Welcome Screen's navigation presses. Modified shortcuts
+/// and other events in the same frame still go to their usual handlers.
+fn reserve_welcome_tab(events: &mut Vec<egui::Event>) {
+    events.retain(|event| crate::ui::tab_focus::navigation_tab(event).is_none());
+}
+
 /// The presses of the align and distribute keys (L, R, T, B, E, C, P,
 /// plain or with Shift, and Shift+A) that come after a press or release
 /// of a pointer button among `events` (see D#5149), with their releases.
@@ -6358,6 +6364,15 @@ impl App {
             return;
         }
         let dialog_open = !matches!(self.dialog, crate::ui::dialogs::Dialog::None);
+        // Switching to Welcome can leave a text or table edit active behind it.
+        // tab_focus still reads the original key from raw.events.
+        if self.show_welcome
+            && !dialog_open
+            && (self.text_edit.is_some() || self.table_edit.is_some())
+            && !ctx.egui_wants_keyboard_input()
+        {
+            ctx.input_mut(|i| reserve_welcome_tab(&mut i.events));
+        }
         // Table cell typing has priority while a cell is active (not
         // behind a dialog, which owns the keyboard, nor while a field has
         // the keyboard: a font size typed into the property bar went into
@@ -6908,11 +6923,15 @@ impl App {
         }
         // With the Shape tool, Tab steps through the nodes of the curve.
         let shape_tool = self.tool == Tool::Shape;
-        if pressed(Key::Tab, Modifiers::NONE) && !(shape_tool && self.cycle_node(true)) {
-            self.cycle_selection(true);
-        }
-        if pressed(Key::Tab, Modifiers::SHIFT) && !(shape_tool && self.cycle_node(false)) {
-            self.cycle_selection(false);
+        // The first Tab on the Welcome Screen must not also select an
+        // object or a node in the drawing behind it.
+        if !self.show_welcome {
+            if pressed(Key::Tab, Modifiers::NONE) && !(shape_tool && self.cycle_node(true)) {
+                self.cycle_selection(true);
+            }
+            if pressed(Key::Tab, Modifiers::SHIFT) && !(shape_tool && self.cycle_node(false)) {
+                self.cycle_selection(false);
+            }
         }
         if pressed(Key::K, cmd) {
             self.break_apart();
@@ -7919,6 +7938,21 @@ mod paste_shortcut_tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    #[test]
+    fn welcome_navigation_keeps_document_shortcuts_and_other_events() {
+        let keep = vec![
+            key_event(Key::Tab, true, Modifiers::CTRL),
+            key_event(Key::Tab, true, Modifiers::CTRL | Modifiers::SHIFT),
+            key_event(Key::ArrowRight, true, Modifiers::NONE),
+            key_event(Key::Tab, false, Modifiers::NONE),
+        ];
+        let mut events = keep.clone();
+        events.insert(0, key_event(Key::Tab, true, Modifiers::NONE));
+        events.insert(2, key_event(Key::Tab, true, Modifiers::SHIFT));
+        reserve_welcome_tab(&mut events);
+        assert_eq!(events, keep);
     }
 
     fn frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>) {
