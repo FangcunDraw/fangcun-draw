@@ -29,7 +29,15 @@ struct Run {
 }
 
 pub(crate) fn startup(ctx: &Context, settings: &Settings) {
-    if settings.onboarding_pending {
+    let typing_check = cfg!(target_os = "android") && crate::soft_keyboard::check::active();
+    startup_for(ctx, settings, typing_check);
+}
+
+fn startup_for(ctx: &Context, settings: &Settings, typing_check: bool) {
+    // The emulator taps the canvas. The tour intercepts that tap before
+    // the editor sees it, independently of the welcome screen and dialogs.
+    // Leave the tour pending for a normal launch.
+    if settings.onboarding_pending && !typing_check {
         replay(ctx);
     }
 }
@@ -555,6 +563,37 @@ mod onboarding {
         });
         out.textures_delta.clear();
         assert!(observed);
+    }
+
+    #[test]
+    fn typing_check_defers_the_first_run_tour_without_dismissing_it() {
+        let mut app = App::headless();
+        app.settings = Settings::first_run();
+        // Use a fresh context for each launch, keeping the same settings.
+        for typing in [true, false] {
+            let ctx = crate::theme::ui_context();
+            startup_for(&ctx, &app.settings, typing);
+            for _ in 0..3 {
+                frame(&ctx, &mut app, 320., 10., vec![]);
+            }
+            let pos = pos2(30., 20.);
+            let mut clicked = false;
+            for pressed in [true, false] {
+                let events = vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: Modifiers::NONE,
+                    },
+                ];
+                clicked |= frame(&ctx, &mut app, 320., 10., events);
+            }
+            assert_eq!(clicked, typing);
+            assert_eq!(frame(&ctx, &mut app, 320., 10., key(Key::Delete)), typing);
+            assert!(app.settings.onboarding_pending);
+        }
     }
 
     #[test]
