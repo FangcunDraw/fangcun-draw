@@ -464,7 +464,7 @@ fn request_count_tracks_batched_images_and_edits() {
     assert_eq!(picture_requests(ImageProvider::OpenRouter, false, 1), 1);
 }
 /// Results kept in the docker.
-const MAX_RESULTS: usize = 12;
+pub(crate) const MAX_RESULTS: usize = 12;
 /// Largest reply taken, in bytes (pictures come as base64).
 const MAX_REPLY: u64 = 64 * 1024 * 1024;
 /// The undo steps.
@@ -1417,6 +1417,7 @@ pub struct ImageSession {
     pub result_filter: ResultFilter,
     /// The order the gallery draws the results in (E105). View only.
     pub result_sort: ResultSort,
+    pub(crate) enlargement: Option<(u64, std::sync::mpsc::Receiver<(GenImage, Option<GenImage>)>)>,
     /// The last replacement and its persistent identity, so switching candidates
     /// can reuse it without hiding another original or touching another drawing.
     replacement: Option<(ShapeId, tracedraw_core::document::Uid)>,
@@ -1514,6 +1515,7 @@ impl Default for ImageSession {
             result_index: 0,
             result_filter: ResultFilter::default(),
             result_sort: ResultSort::default(),
+            enlargement: None,
             replacement: None,
             models: Vec::new(),
             models_scope: None,

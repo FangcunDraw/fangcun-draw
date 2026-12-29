@@ -331,6 +331,7 @@ fn exact(key: &str) -> Option<Src> {
         "aigen.gallery_previous" => Src::B(B::ArrowLeft),
         "aigen.gallery_next" => Src::B(B::ArrowRight),
         "aigen.make_again" => Src::B(B::Refresh),
+        "aigen.local_double" | "aigen.local_sr" => Src::B(B::Grow),
         "aigen.discard" => Src::B(B::Cross),
         "ai.empty.action.configure_provider" => Src::B(B::Plug),
         "ai.empty.action.insert_example" => Src::B(B::Wand),
