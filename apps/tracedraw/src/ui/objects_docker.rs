@@ -114,6 +114,7 @@ struct Actions {
     /// selected, and asking the list for each of 50,000 selected objects
     /// took most of a second a frame.
     selected: std::collections::HashSet<ShapeId>,
+    selected_layers: std::collections::HashSet<LayerId>,
     layer_drop_rows: Vec<(LayerId, Rect)>,
     /// The Guides rows (a page's, the master page's with `None`): object
     /// rows let go on one go to its guides layer (#5810).
@@ -953,6 +954,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
         thumb_size: crate::object_thumbs::clamp_size(app.settings.object_thumb_size),
         drawing: (app.engine.instance(), app.engine.revision()),
         selected: app.selection.iter().copied().collect(),
+        selected_layers: app.selected_layers.iter().copied().collect(),
         ..Default::default()
     };
     act.thumbs.begin_frame();
@@ -1271,7 +1273,7 @@ fn layer_rows(
         || act.drag_open.contains(&crate::layer_tree::RowId::Layer(layer.id)))
         && !app.settings.objects_layers_only;
     let is_active = active == Some(layer.id);
-    let is_selected = app.selected_layers.contains(&layer.id);
+    let is_selected = act.selected_layers.contains(&layer.id);
     act.layer_order.push(layer.id);
     let (rect, resp) = row(ui, Look::Layer {
         active: is_active,
@@ -5609,21 +5611,30 @@ pub(crate) fn select_layer_row(
 ) -> LayerId {
     app.select(Vec::new());
     app.selected_guides.clear();
-    let mut base: Vec<LayerId> = app
-        .selected_layers
-        .iter()
-        .copied()
-        .filter(|id| app.doc().layer(*id).is_ok())
-        .collect();
-    if base.is_empty() && (ctrl || shift) {
-        // Ctrl or Shift right after a drawing was opened: the layer that
-        // was active already belongs to the selection.
-        base = app.active_layer().into_iter().collect();
-    }
     if !shift && !ctrl {
         app.selected_layers = vec![layer];
         app.picked_layer = Some(layer);
         return layer;
+    }
+    let mut base = std::mem::take(&mut app.selected_layers);
+    if base.len() > 1 {
+        // A filtered list can omit valid picks. Check all pages and masters
+        // in one pass, keeping the original selection order.
+        let mut missing: std::collections::HashSet<_> = base.iter().copied().collect();
+        for l in app.doc().all_layers() {
+            missing.remove(&l.id);
+            if missing.is_empty() {
+                break;
+            }
+        }
+        base.retain(|id| !missing.contains(id));
+    } else {
+        base.retain(|id| app.doc().layer(*id).is_ok());
+    }
+    if base.is_empty() {
+        // Ctrl or Shift right after a drawing was opened: the layer that
+        // was active already belongs to the selection.
+        base.extend(app.active_layer());
     }
     if ctrl && !shift {
         if let Some(i) = base.iter().position(|id| *id == layer) {
@@ -5656,8 +5667,9 @@ pub(crate) fn select_layer_row(
     };
     let range = &order[ia.min(ib)..=ia.max(ib)];
     if ctrl {
+        let mut seen: std::collections::HashSet<_> = base.iter().copied().collect();
         for id in range {
-            if !base.contains(id) {
+            if seen.insert(*id) {
                 base.push(*id);
             }
         }
@@ -7883,6 +7895,49 @@ pub(crate) mod tests {
         assert_eq!(count(&app, low), 0);
         run(&mut app, (low, LayerClip::Paste));
         assert_eq!(count(&app, low), 2);
+    }
+
+    #[test]
+    fn ctrl_shift_keeps_valid_picks_and_follows_the_sorted_layer_range() {
+        let mut app = without_desktop();
+        new_master_layer(&mut app, MasterScope::All);
+        let master = app.picked_layer.unwrap();
+        let ids: Vec<_> = (0..10_000).map(|i| LayerId(10_000 + i)).collect();
+        let mut doc = app.doc().clone();
+        doc.pages[0].layers = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| Layer::new(id, format!("Layer {i:05}")))
+            .collect();
+        app.engine.replace(doc);
+        let revision = app.engine.revision();
+        let page_rows = |app: &App, order| {
+            sorting::rows(&app.doc().pages[0].layers, order)
+                .map(|(_, layer)| layer.id)
+                .collect::<Vec<_>>()
+        };
+        // The filter excludes the master row, but its pick remains valid.
+        let names = page_rows(&app, sorting::Order::Name);
+        assert_eq!(names, ids);
+        let mut expected = vec![master];
+        expected.extend(ids.iter().step_by(2).copied());
+        app.selected_layers = expected.clone();
+        app.selected_layers.insert(3, LayerId(30_000)); // A deleted layer.
+        let anchor = select_layer_row(&mut app, ids[9_999], &names, Some(ids[2]), true, true);
+        expected.extend(ids.iter().skip(3).step_by(2).copied());
+        assert_eq!(app.selected_layers, expected);
+        assert_eq!(app.picked_layer, Some(ids[9_999]));
+        assert_eq!(anchor, ids[2]);
+
+        // Clear the filter and restore document order. The same anchor now
+        // spans only the bottom three page layers and the master row.
+        let mut order = page_rows(&app, sorting::Order::Document);
+        assert!(order.iter().eq(ids.iter().rev()));
+        order.push(master);
+        select_layer_row(&mut app, master, &order, Some(anchor), true, false);
+        assert_eq!(app.selected_layers, [ids[2], ids[1], ids[0], master]);
+        assert_eq!(app.picked_layer, Some(master));
+        assert_eq!(app.engine.revision(), revision);
     }
 
     /// #3966: in the Objects docker a layer row takes the same clicks as
