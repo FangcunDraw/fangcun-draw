@@ -201,11 +201,16 @@ pub mod check {
         log::info!("typing check: on");
     }
 
+    /// Set by the Android typing-check launch extra before the editor opens.
+    pub(crate) fn active() -> bool {
+        ON.load(Ordering::Acquire)
+    }
+
     /// After each frame: until the check's tap starts a text, a drawing
     /// is open with the Text tool and nothing in front of it; then each
     /// change of the text being edited is logged.
     pub fn frame(app: &mut crate::app::App) {
-        if !ON.load(Ordering::Acquire) {
+        if !active() {
             return;
         }
         let Ok(mut guard) = STATE.lock() else {
