@@ -39,10 +39,14 @@ fn step_label(index: usize, intent: Intent, count: usize) -> String {
         ),
         Intent::ScaleFont { factor } => {
             // Two decimal places in the card's percentage need four in the multiplier.
-            let factor = egui::emath::format_with_decimals_in_range(factor, 2..=4);
+            let mut shown = egui::emath::format_with_decimals_in_range(factor, 2..=4);
+            // Typed percentages can be finer. Never label a real change as 1.00.
+            if factor != 1.0 && shown.trim_end_matches('0') == "1." {
+                shown = factor.to_string();
+            }
             trf(
                 "assistant.sequence_step_font",
-                &[("i", &i), ("factor", &factor), ("n", &n)],
+                &[("i", &i), ("factor", &shown), ("n", &n)],
             )
         }
     }
@@ -344,7 +348,14 @@ mod tests {
         use crate::assistant::workflow_cards::{WorkflowCard, WorkflowTemplate};
 
         let mut card = WorkflowCard::for_template(WorkflowTemplate::TitleUpFontScale);
-        for (percent, expected) in [(0.25, "1.0025"), (-0.01, "0.9999"), (20.0, "1.20")] {
+        for (percent, expected) in [
+            (0.25, "1.0025"),
+            (-0.01, "0.9999"),
+            (0.001, "1.00001"),
+            (-0.001, "0.99999"),
+            (0.0001, "1.000001"),
+            (20.0, "1.20"),
+        ] {
             card.params.font_percent = percent;
             let text = card.instruction().expect("valid card");
             let steps = crate::assistant::intent::parse_all(&text).expect("card steps");
