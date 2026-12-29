@@ -174,12 +174,11 @@ fn object_info_plain(app: &App) -> String {
     }
     let shapes = app.selected_rc();
     // An object inside a group is on its group's layer.
-    let layer_of = |id| {
-        let doc = app.doc();
+    let doc = app.doc();
+    let owning_layer = |id| {
         doc.top_level_of(id)
             .and_then(|top| doc.shape(top).ok())
-            .map(|(l, _)| l.name.clone())
-            .unwrap_or_default()
+            .map(|(layer, _)| layer)
     };
     match shapes.as_slice() {
         [] => String::new(),
@@ -264,30 +263,28 @@ fn object_info_plain(app: &App) -> String {
             if app.doc().is_nested(s.id) {
                 kind = trf("status.in_group", &[("k", &kind)]);
             }
-            trf(
-                "status.object_on_layer",
-                &[("k", &kind), ("l", &layer_of(s.id))],
-            )
+            let name = owning_layer(s.id).map_or("", |l| l.name.as_str());
+            trf("status.object_on_layer", &[("k", &kind), ("l", name)])
         }
         many => {
             // The layer of each object on a layer, from one pass (a search
             // of the drawing for each made Select All slow, #367).
-            let mut on_layer: std::collections::HashMap<tracedraw_core::ShapeId, &str> =
-                std::collections::HashMap::new();
-            for l in app.doc().all_layers() {
+            let mut on_layer = std::collections::HashMap::new();
+            for l in doc.all_layers() {
                 for s in &l.shapes {
-                    on_layer.entry(s.id).or_insert(l.name.as_str());
+                    on_layer.entry(s.id).or_insert(l);
                 }
             }
-            let layer_of = |id| match on_layer.get(&id) {
-                Some(name) => name.to_string(),
-                None => layer_of(id),
-            };
-            let first = layer_of(many[0].id);
-            let same = many.iter().all(|s| layer_of(s.id) == first);
+            let layer_of = |id| on_layer.get(&id).copied().or_else(|| owning_layer(id));
+            // Different layers can have the same display name.
+            let shared = layer_of(many[0].id).filter(|first| {
+                many.iter()
+                    .skip(1)
+                    .all(|s| layer_of(s.id).is_some_and(|l| l.id == first.id))
+            });
             let n = DisplayFormat::current().number(&many.len().to_string());
-            if same {
-                trf("status.n_selected_on_layer", &[("n", &n), ("l", &first)])
+            if let Some(layer) = shared {
+                trf("status.n_selected_on_layer", &[("n", &n), ("l", &layer.name)])
             } else {
                 trf("status.n_selected_on_layers", &[("n", &n)])
             }

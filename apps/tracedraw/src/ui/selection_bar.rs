@@ -332,6 +332,41 @@ mod tests {
     }
 
     #[test]
+    fn the_summary_distinguishes_layers_with_the_same_name() {
+        use crate::ui::objects_docker;
+
+        crate::i18n::with_thread_language("en", || {
+            let mut app = App::headless();
+            app.settings.status_area = false;
+            let ctx = crate::theme::ui_context();
+            let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 600.));
+            let a = rect(&mut app, 0.);
+            let b = rect(&mut app, 60.);
+            let name = app.doc().shape(a).unwrap().0.name.clone();
+            let one = trf("status.n_selected_on_layer", &[("n", "2"), ("l", &name)]);
+            let multiple = trf("status.n_selected_on_layers", &[("n", "2")]);
+            app.select(vec![a, b]);
+            let _ = frame(&mut app, &ctx, canvas);
+            assert!(frame(&mut app, &ctx, canvas)
+                .iter()
+                .any(|(s, _)| s == &one));
+
+            objects_docker::new_layer(&mut app);
+            let layer = app.picked_layer.unwrap();
+            app.run(tracedraw_core::Command::RenameLayer { layer, name });
+            objects_docker::move_to_layer(&mut app, &[b], layer);
+            let first = app.doc().shape(a).unwrap().0;
+            let second = app.doc().shape(b).unwrap().0;
+            assert_ne!(first.id, second.id);
+            assert_eq!(first.name, second.name);
+            app.select(vec![a, b]);
+            let labels = frame(&mut app, &ctx, canvas);
+            assert!(labels.iter().any(|(s, _)| s == &multiple));
+            assert!(!labels.iter().any(|(s, _)| s == &one));
+        });
+    }
+
+    #[test]
     fn the_details_follow_a_move_until_release_and_a_resize_until_escape() {
         use crate::app::{Drag, Handle};
         use tracedraw_core::geometry::{Point, Vec2 as Delta};
