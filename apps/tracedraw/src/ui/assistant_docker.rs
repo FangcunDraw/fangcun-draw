@@ -880,6 +880,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
 
         sessions::show(app, ui);
         clarification_ui(app, ui, anchor);
+        panel_input::queue::show(app, ui, composing || overlay_open);
         timeline::show(app, ui);
     });
 }

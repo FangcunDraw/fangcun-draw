@@ -680,6 +680,7 @@ pub(crate) fn template_preview(app: &App) -> TemplatePreview {
 /// Submit the instruction box's text: clarify, parse, build a preview, or
 /// continue the previous batch. Never edits the drawing directly.
 pub fn submit(app: &mut App) -> SubmitOutcome {
+    app.assistant_panel.queue.interrupt();
     let started = web_time::Instant::now();
     // Only keep the typed template, never the expanded document values.
     let input = app
@@ -856,6 +857,15 @@ pub enum ApplyOutcome {
 /// exact-move preview), consuming it. The applied batch's targets stay
 /// remembered for a follow-up.
 pub fn apply_current(app: &mut App) -> ApplyOutcome {
+    let queued = app.assistant_sequence.is_some() && app.assistant_panel.queue.owns(app);
+    let result = apply_preview(app);
+    if queued {
+        app.assistant_panel.queue.applied(result);
+    }
+    result
+}
+
+fn apply_preview(app: &mut App) -> ApplyOutcome {
     if app
         .assistant_sequence
         .as_ref()
@@ -910,6 +920,7 @@ fn mark_applied(app: &mut App, count: usize) {
 /// Cancel the pending preview and any clarification. An applied batch is
 /// kept for follow-ups; an unapplied one is forgotten.
 pub fn cancel_pending(app: &mut App) {
+    app.assistant_panel.queue.interrupt();
     if let Some(mut preview) = app.assistant_sequence.take() {
         preview.choices.diff.cancel();
     }
@@ -927,6 +938,7 @@ pub fn cancel_pending(app: &mut App) {
 /// Remember the exact-move form's preview as the pending batch, so a
 /// follow-up in the instruction box can merge with it.
 pub fn remember_move_preview(app: &mut App) {
+    app.assistant_panel.queue.interrupt();
     let Some(preview) = app.assistant_preview.as_ref() else {
         return;
     };
@@ -1009,9 +1021,12 @@ fn same_selection(selection: &[ShapeId], ids: &[ShapeId]) -> bool {
     selection.len() == ids.len() && ids.iter().all(|id| selection.contains(id))
 }
 
+pub(crate) mod queue;
+
 /// The panel's own state, kept on the App across frames.
 #[derive(Debug, Clone, Default)]
 pub struct PanelState {
+    pub(crate) queue: queue::Queue,
     /// The text in the instruction box.
     pub input: String,
     pub(crate) sessions: super::sessions::State,
@@ -1066,6 +1081,7 @@ impl PanelState {
     /// Forget everything bound to the previous drawing: a new document
     /// never inherits the old document's object references.
     pub fn forget_targets(&mut self) {
+        self.queue = Default::default();
         self.conversation = Default::default();
         self.last_batch = None;
         self.clarification = None;
