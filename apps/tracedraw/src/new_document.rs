@@ -870,9 +870,10 @@ fn dimensions(
         chrome::number_edit_id("newdoc_width"),
         chrome::number_edit_id("newdoc_height"),
     );
-    // Asked for until it holds: a window's first frame only measures it.
+    // Retry after the window's sizing pass. Once Width held focus, let
+    // controls drawn before it (including Save Preset's OK) take it.
     if st.focus_width {
-        if ui.memory(|m| m.has_focus(width_box)) {
+        if ui.memory(|m| m.has_focus(width_box) || m.had_focus_last_frame(width_box)) {
             st.focus_width = false;
         } else {
             ui.memory_mut(|m| m.request_focus(width_box));
@@ -1464,6 +1465,10 @@ mod tests {
         let tree = frame(vec![]);
         if let Some(label) = label {
             use egui::accesskit::Role;
+            if focus_width {
+                let width = crate::ui::chrome::number_edit_id("newdoc_width");
+                assert_eq!(tree.focus, width.accesskit_id());
+            }
             // Save Preset has its own OK button above the dialog's.
             let target = tree
                 .nodes
@@ -1541,7 +1546,9 @@ mod tests {
         assert_eq!(press_enter(&mut app, &mut st, Some(&ok)), (false, false));
         assert!(st.saving_preset.is_none());
         assert_eq!(st.settings.preset, "Print");
+        assert!(st.settings.saved_presets.iter().any(|p| p.name == "Print"));
         assert_eq!(app.docs.len(), before);
+        assert!(app.settings.new_document.recent_sizes.is_empty());
     }
 
     #[test]
