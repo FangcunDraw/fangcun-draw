@@ -43,6 +43,7 @@ ai.provider = "Сервіс:" # mt
 ai.provider_anthropic = "Anthropic (Messages API)"
 ai.provider_openai_compatible = "Сумісний з OpenAI (chat completions)" # mt
 ai.refresh_models = "Отримати список моделей сервісу" # mt
+ai.models_updated = "Models refreshed {ago}"
 ai.show_all_models = "Показати всі моделі сервісу" # mt
 ai.remember_key = "Запам'ятати ключ на цьому комп'ютері" # mt
 ai.request = "Що намалювати або змінити:" # mt

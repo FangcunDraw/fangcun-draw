@@ -89,12 +89,12 @@ pub fn ai_bar(app: &mut App, ui: &mut Ui) {
 }
 
 /// The model list: the service's models once fetched (else the usual
-/// ones), and an entry that fetches them.
+/// ones), and a compact refresh control.
 fn model_list(app: &mut App, ui: &mut Ui) {
     let current = app.settings.ai.model();
     let choices = app.ai_model_choices();
     let hidden = app.ai_models_hidden();
-    let mut fetch = false;
+    let busy = app.ai.busy();
     crate::ui::keynav::ComboBox::from_id_salt("ai_bar_model").named("ai.model")
         .selected_text(RichText::new(current.clone()).size(12.0))
         .width(MODEL_W)
@@ -104,19 +104,28 @@ fn model_list(app: &mut App, ui: &mut Ui) {
                     app.settings.ai.model = m.clone();
                 }
             }
-            ui.separator();
             // The models that cannot draw stay out unless asked for.
             if hidden {
+                ui.separator();
                 ui.checkbox(&mut app.ai.show_all_models, tr("ai.show_all_models"));
-            }
-            if ui.ibutton("ai.refresh_models").clicked() {
-                fetch = true;
             }
         })
         .response
         .rich_tip(tr("ai.model"));
-    if fetch {
+    let last = app.ai.last_models_refresh.map(|t| crate::ui::time_text::ago_text(t.elapsed().as_secs()));
+    let mut tip = tr("ai.refresh_models");
+    if let Some(ago) = &last {
+        tip.push_str(&format!(" · {ago}"));
+    }
+    if ui.add_enabled(!busy, crate::ui::btn_icons::Ib::with_text("ai.refresh_models", "").small())
+        .rich_tip(tip).clicked()
+    {
         app.ai_fetch_models();
+    }
+    if ui.available_width() > RIGHT_W + 235.0 {
+        if let Some(ago) = last {
+            ui.small(ago);
+        }
     }
 }
 
@@ -236,6 +245,8 @@ mod tests {
         assert_eq!(prefs.models_endpoint(), "http://localhost:11434/v1/models");
         prefs.endpoint = "https://example.org/api".into();
         assert_eq!(prefs.models_endpoint(), "https://example.org/api/models");
+        let refreshed = app.ai.last_models_refresh.expect("successful refresh");
+        let old = app.ai.models.clone();
         // Errors are shown.
         app.ai.fake = Some(|_| {
             Ok(HttpResponse {
@@ -246,5 +257,11 @@ mod tests {
         });
         app.ai_fetch_models();
         assert!(matches!(&app.ai.status, AiStatus::Failed(e) if e.contains("no access")));
+        assert_eq!(app.ai.last_models_refresh, Some(refreshed));
+        assert_eq!(app.ai.models, old);
+        assert_eq!(app.settings.ai.model, "model-b");
+        app.ai_forget_service();
+        assert!(app.ai.models.is_empty());
+        assert!(app.ai.last_models_refresh.is_none());
     }
 }

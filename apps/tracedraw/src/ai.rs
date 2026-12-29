@@ -473,6 +473,8 @@ pub struct AiSession {
     pub history: Vec<Turn>,
     /// The models the service listed (empty until asked).
     pub models: Vec<String>,
+    /// When the current model list was last refreshed successfully.
+    pub last_models_refresh: Option<web_time::Instant>,
     /// The model lists show every model the service listed, also those
     /// whose names say they cannot draw (#2039).
     pub show_all_models: bool,
@@ -1027,6 +1029,7 @@ impl App {
         self.settings.ai.key.clear();
         self.settings.ai.remember_key = false;
         self.ai.models.clear();
+        self.ai.last_models_refresh = None;
         if self.ai.pending.as_ref().is_some_and(|p| matches!(p.job, Job::Models)) {
             self.ai_cancel();
         }
@@ -1165,6 +1168,7 @@ impl App {
                     Ok(models) => {
                         self.ai.status = AiStatus::Listed(models.len());
                         self.ai.models = models;
+                        self.ai.last_models_refresh = Some(web_time::Instant::now());
                     }
                     Err(e) => self.ai.status = AiStatus::Failed(e),
                 }
