@@ -337,11 +337,11 @@ mod tests {
             .with((app.engine.instance(), "details"))
             .with("expanded");
         for expanded in [false, true] {
+            // Between frames read_response can still see the area's sizing
+            // pass. Use the same finished layout as the next hit test.
             let at = ctx
-                .read_response(toggle)
-                .expect("the fold button")
-                .rect
-                .center();
+                .viewport(|v| v.prev_pass.widgets.get(toggle).map(|w| w.rect.center()))
+                .expect("the fold button");
             click_at(&mut app, &ctx, canvas, at);
             assert_eq!(shown(&mut app), expanded);
         }
