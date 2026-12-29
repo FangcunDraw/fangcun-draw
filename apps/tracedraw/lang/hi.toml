@@ -3972,6 +3972,7 @@ options.baseline_start = "ऊपर से शुरू:"
 options.bitmap = "बिटमैप"
 options.bitmap_tracing = "बिटमैप ट्रेसिंग"
 options.bleed = "ब्लीड:"
+options.trim_spec = "Current page trim and document bleed"
 options.bleed_page = "ब्लीड"
 options.browse = "ब्राउज़ करें..."
 options.bitmap_editor = "बिटमैप संपादक (बिटमैप संपादित करें इसमें चित्र खोलता है):" # mt

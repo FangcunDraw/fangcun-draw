@@ -3542,6 +3542,7 @@ options.baseline_start = "Почати згори:" # mt
 options.bitmap = "Растрове зображення" # mt
 options.bitmap_tracing = "Трасування зображення" # mt
 options.bleed = "Випуск за обріз:" # mt
+options.trim_spec = "Current page trim and document bleed"
 options.bleed_page = "Випуск за обріз" # mt
 options.browse = "Огляд..." # mt
 options.bitmap_editor = "Bitmap editor (Edit Bitmap opens pictures in it):" # review

@@ -3972,6 +3972,7 @@ options.baseline_start = "距顶部："
 options.bitmap = "位图"
 options.bitmap_tracing = "位图描摹"
 options.bleed = "出血:"
+options.trim_spec = "当前页成品尺寸与文档出血"
 options.bleed_page = "出血"
 options.browse = "浏览..."
 options.bitmap_editor = "位图编辑器（“编辑位图”在其中打开图像）：" # mt
