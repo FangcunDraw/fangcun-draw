@@ -478,6 +478,9 @@ pub struct Settings {
     /// The Special thanks card was shown on the Welcome Screen once; it
     /// does not come back (`ui::thanks`).
     pub thanks_card_seen: bool,
+    /// Offer the canvas introduction once on fresh installs only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub canvas_team_pending: bool,
     /// The Crop tool cuts an upright picture's pixels instead of putting
     /// it in a clip frame (#1913).
     pub crop_picture_pixels: bool,
@@ -3909,6 +3912,7 @@ impl Default for Settings {
             last_run_version: String::new(),
             welcome_tab_closed: false,
             thanks_card_seen: false,
+            canvas_team_pending: false,
             crop_picture_pixels: true,
             table: Default::default(),
             units: "mm".into(),
@@ -4726,6 +4730,7 @@ impl Settings {
     pub fn first_run() -> Settings {
         let mut settings = Settings {
             onboarding_pending: true,
+            canvas_team_pending: true,
             theme: crate::theme::Theme::Dark.id().to_string(),
             colored_icons: true,
             // A first start shows the AI Generate panel in front, with
