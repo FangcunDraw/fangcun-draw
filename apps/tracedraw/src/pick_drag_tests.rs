@@ -27865,6 +27865,245 @@ fn tab_in_paragraph_text_moves_the_text_to_the_next_stop() {
     assert_eq!(layout.lines.len(), 1);
 }
 
+/// #125: the Get Started actions share the drawing's layer. Check the
+/// actual focus after the next frame, independently of button styling.
+#[test]
+fn tab_moves_between_welcome_actions_without_selecting_the_drawing() {
+    use crate::app::WelcomeTab;
+    use crate::ui::dialogs::Dialog;
+    crate::i18n::with_thread_language("zh-CN", || {
+        let (ctx, mut app, id) = setup();
+        app.select(Vec::new());
+        app.show_welcome = true;
+        app.welcome_tab = WelcomeTab::GetStarted;
+        app.settings.welcome_entry = Some(WelcomeTab::GetStarted);
+        app.settings.thanks_card_seen = true;
+        let tab = |app: &mut App, mods| {
+            frame(&ctx, app, vec![key(egui::Key::Tab, mods)], mods);
+            frame(&ctx, app, vec![key_up(egui::Key::Tab, mods)], mods);
+            ctx.memory(|m| m.focused())
+        };
+        let action = |app: &mut App, mods, name: &str| {
+            let focused = tab(app, mods).expect("a focused action");
+            let texts = texts_drawn(&ctx, app, Vec::new());
+            let at = text_at(&texts, &crate::i18n::tr(name)).expect("action label");
+            let button = ctx.read_response(focused).expect("action button");
+            assert!(button.has_focus() && button.rect.contains(at), "{name}");
+            assert!(app.selection.is_empty());
+            focused
+        };
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        let first = action(&mut app, Modifiers::NONE, "welcome.brief");
+        action(&mut app, Modifiers::NONE, "welcome.sheet");
+        assert_eq!(action(&mut app, Modifiers::SHIFT, "welcome.brief"), first);
+        ctx.memory_mut(|m| m.surrender_focus(first));
+        let last = action(&mut app, Modifiers::SHIFT, "welcome.resume");
+        ctx.memory_mut(|m| m.surrender_focus(last));
+
+        app.show_welcome = false;
+        assert_eq!(tab(&mut app, Modifiers::NONE), None);
+        assert_eq!(app.selection, vec![id]);
+
+        app.show_welcome = true;
+        app.dialog = Dialog::CreateTable {
+            rows: 3,
+            cols: 4,
+            width: 80.0,
+            height: 50.0,
+        };
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        }
+        let field = tab(&mut app, Modifiers::NONE).expect("dialog field");
+        let response = ctx.read_response(field).expect("dialog input");
+        assert_eq!(response.layer_id.order, egui::Order::Foreground);
+        assert!(egui::TextEdit::load_state(&ctx, field).is_some());
+    });
+}
+
+/// A text or cell edit can still be active after opening the Welcome tab.
+#[test]
+fn welcome_tab_navigation_leaves_hidden_text_and_cells_alone() {
+    for mods in [Modifiers::NONE, Modifiers::SHIFT] {
+        let (ctx, mut app, _) = setup();
+        app.select(Vec::new());
+        app.settings.autocorrect.enabled = false;
+        app.start_text(Point::new(30.0, 50.0), None);
+        app.text_insert("ab");
+        app.show_welcome = true;
+        app.welcome_tab = crate::app::WelcomeTab::GetStarted;
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        let revision = app.engine.revision();
+        frame(&ctx, &mut app, vec![key(egui::Key::Tab, mods)], mods);
+        frame(&ctx, &mut app, vec![key_up(egui::Key::Tab, mods)], mods);
+        assert_eq!(app.edit_text(), "ab");
+        assert_eq!(app.engine.revision(), revision);
+        assert!(ctx.memory(|m| m.focused().is_some()));
+    }
+
+    let (ctx, mut app, _) = setup();
+    let table = tracedraw_core::Table::new(Rect::new(10.0, 10.0, 130.0, 40.0), 3, 4, None);
+    let id = app.new_shape(ShapeKind::Table(table)).expect("table");
+    app.select(vec![id]);
+    app.set_tool(Tool::Table);
+    app.table_click(id, Point::new(12.0, 38.0), false);
+    app.show_welcome = true;
+    app.welcome_tab = crate::app::WelcomeTab::GetStarted;
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let mods = Modifiers::NONE;
+    frame(&ctx, &mut app, vec![key(egui::Key::Tab, mods)], mods);
+    frame(&ctx, &mut app, vec![key_up(egui::Key::Tab, mods)], mods);
+    assert_eq!(app.table_edit.as_ref().expect("cell").cells, vec![(0, 0)]);
+    assert!(ctx.memory(|m| m.focused().is_some()));
+}
+
+/// Switching away from Welcome must work both before and after an action
+/// takes focus, even with a text or table edit in the hidden drawing.
+#[test]
+fn ctrl_tab_from_welcome_switches_real_documents_in_both_directions() {
+    let (ctx, mut app, _) = setup();
+    let first = app.engine.instance();
+    let first_pages = app.doc().pages.clone();
+    app.new_document();
+    let middle = app.engine.instance();
+    app.new_document();
+    let last = app.engine.instance();
+    app.settings.autocorrect.enabled = false;
+    app.settings.thanks_card_seen = true;
+    app.welcome_tab = crate::app::WelcomeTab::GetStarted;
+    let welcome = |app: &mut App| {
+        app.show_welcome = true;
+        frame(&ctx, app, Vec::new(), Modifiers::NONE);
+    };
+    let tab = |app: &mut App, mods| {
+        frame(&ctx, app, vec![key(egui::Key::Tab, mods)], mods);
+        frame(&ctx, app, vec![key_up(egui::Key::Tab, mods)], mods);
+    };
+
+    app.start_text(Point::new(30.0, 50.0), None);
+    app.text_insert("ab");
+    let pages = app.doc().pages.clone();
+    welcome(&mut app);
+    let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+    let events = vec![
+        key(egui::Key::Delete, Modifiers::NONE),
+        key_up(egui::Key::Delete, Modifiers::NONE),
+        key(egui::Key::Tab, ctrl),
+    ];
+    frame(&ctx, &mut app, events, ctrl);
+    frame(&ctx, &mut app, vec![key_up(egui::Key::Tab, ctrl)], ctrl);
+    assert!(!app.show_welcome);
+    assert_eq!(app.engine.instance(), first);
+    assert_eq!(app.doc().pages, first_pages, "no Delete in the new drawing");
+
+    welcome(&mut app);
+    tab(&mut app, Modifiers::NONE);
+    assert!(ctx.memory(|m| m.focused().is_some()));
+    tab(&mut app, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(!app.show_welcome);
+    assert_eq!(app.engine.instance(), last);
+    assert_eq!(app.doc().pages, pages, "no Tab typed into the text");
+
+    let table = tracedraw_core::Table::new(Rect::new(10.0, 10.0, 130.0, 40.0), 3, 4, None);
+    let id = app.new_shape(ShapeKind::Table(table)).expect("table");
+    app.select(vec![id]);
+    app.set_tool(Tool::Table);
+    app.table_click(id, Point::new(12.0, 38.0), false);
+    // The same shortcut in a visible table still moves to the next cell.
+    tab(&mut app, Modifiers::CTRL | Modifiers::COMMAND);
+    assert_eq!(app.engine.instance(), last);
+    assert_eq!(app.table_edit.as_ref().expect("cell").cells, vec![(0, 1)]);
+    welcome(&mut app);
+    tab(&mut app, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(!app.show_welcome);
+    assert_eq!(app.engine.instance(), middle);
+}
+
+/// A clipboard without text can send only the release of Ctrl+V. Its
+/// inferred paste and an alignment queued after a click belong to neither
+/// the drawing behind Welcome nor the one brought forward by Ctrl+Tab.
+#[test]
+fn welcome_ctrl_tab_does_not_forward_a_paste_release_or_deferred_alignment() {
+    let (ctx, mut app, _) = setup();
+    app.copy();
+    assert!(app.clipboard.is_some());
+    let first = app.engine.instance();
+    let pages = app.doc().pages.clone();
+    let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+    let switch = |app: &mut App, release| {
+        app.show_welcome = true;
+        frame(&ctx, app, Vec::new(), Modifiers::NONE);
+        let events = vec![
+            button(Pos2::new(-1.0, -1.0), false, PointerButton::Primary, Modifiers::NONE),
+            key(egui::Key::L, Modifiers::NONE),
+            key_up(egui::Key::L, Modifiers::NONE),
+            release,
+            key(egui::Key::Tab, ctrl),
+        ];
+        frame(&ctx, app, events, ctrl);
+        assert!(!app.paste_seen);
+        assert!(app.clipboard_paste.is_none(), "no clipboard read started");
+        assert!(app.deferred_keys.is_empty(), "no alignment next frame");
+        frame(&ctx, app, vec![key_up(egui::Key::Tab, ctrl)], ctrl);
+    };
+
+    switch(&mut app, key_up(egui::Key::Insert, Modifiers::SHIFT));
+    assert!(app.show_welcome);
+    assert_eq!(app.doc().pages, pages);
+
+    app.new_document();
+    let second = app.engine.instance();
+    let blank = app.doc().pages.clone();
+    switch(&mut app, key_up(egui::Key::V, ctrl));
+    assert!(!app.show_welcome);
+    assert_eq!(app.engine.instance(), first);
+    assert_eq!(app.doc().pages, pages);
+    switch(&mut app, key_up(egui::Key::V, ctrl | Modifiers::SHIFT));
+    assert_eq!(app.engine.instance(), second);
+    assert_eq!(app.doc().pages, blank);
+
+    // A user's binding still takes precedence over document cycling.
+    app.settings
+        .shortcuts
+        .push((Tool::Ellipse.id().to_owned(), "Ctrl+Tab".into()));
+    switch(&mut app, key_up(egui::Key::V, ctrl));
+    assert_eq!(app.tool, Tool::Ellipse);
+    assert_eq!(app.engine.instance(), second);
+    assert_eq!(app.doc().pages, blank);
+}
+
+#[test]
+fn ctrl_tab_on_welcome_keeps_a_single_edit_and_respects_a_dialog() {
+    use crate::ui::dialogs::Dialog;
+    let (ctx, mut app, _) = setup();
+    app.settings.autocorrect.enabled = false;
+    app.settings.thanks_card_seen = true;
+    app.select(Vec::new());
+    app.start_text(Point::new(30.0, 50.0), None);
+    app.text_insert("ab");
+    app.show_welcome = true;
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let ctrl = Modifiers::CTRL;
+    frame(&ctx, &mut app, vec![key(egui::Key::Tab, ctrl)], ctrl);
+    frame(&ctx, &mut app, vec![key_up(egui::Key::Tab, ctrl)], ctrl);
+    assert!(app.show_welcome);
+    assert_eq!(app.edit_text(), "ab");
+
+    app.new_document();
+    let second = app.engine.instance();
+    app.show_welcome = true;
+    app.dialog = Dialog::CreateTable {
+        rows: 3,
+        cols: 4,
+        width: 80.0,
+        height: 50.0,
+    };
+    frame(&ctx, &mut app, vec![key(egui::Key::Tab, ctrl)], ctrl);
+    assert!(matches!(app.dialog, Dialog::CreateTable { .. }));
+    assert!(app.show_welcome);
+    assert_eq!(app.engine.instance(), second);
+}
+
 /// Tab and Shift+Tab with the Pick tool go from object to object, one
 /// press after another, and no field of the window takes the keyboard
 /// on the way (#1667).
