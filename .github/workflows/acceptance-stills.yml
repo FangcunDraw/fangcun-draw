@@ -1,7 +1,7 @@
 name: UI acceptance stills
 on:
   push:
-    branches: [qa/acceptance-11]
+    branches: [qa/acceptance-12]
 permissions:
   contents: read
 jobs:
@@ -98,7 +98,7 @@ jobs:
                               462 => super::grid_docker::snap_card::show(a,ui),
                               468 => super::canvas_empty_state::show(a,ui,screen),
                               509 => {egui::ScrollArea::vertical().show(ui,|ui|super::connections::section(a,ui));},
-                              474|1474 => {crate::theme::accent::picker(ui,&mut a.settings.accent,crate::theme::Theme::from_id(if n==1474 {"high-contrast"}else{"light"}));},
+                              474|1474 => {crate::theme::accent::picker(ui,&mut a.settings.accent,crate::theme::Theme::from_id(if n==1474 {"high_contrast"}else{"light"}));},
                               475|1475 => {a.settings.sharp_ui=false;a.settings.ui_size=if n==475 {0.8}else{1.2};super::options::size_steps::show(ui,&mut a.settings);},
                               476|1476 => {super::options::control_geometry(ui,&mut a.settings.control_geometry,n==1476);},
                               482 => {let mut st=super::template_dialog::TemplateState::new();st.selected=Some(0);st.details=true;super::template_dialog::dialog(a,ui.ctx(),&mut st,&mut false);},
