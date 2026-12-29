@@ -20,9 +20,9 @@ use serde::Deserialize;
 use std::sync::{Arc, Mutex};
 
 /// The project's latest release, as GitHub describes it.
-pub const LATEST_URL: &str = "https://api.github.com/repos/mxl2498/fangcun-draw/releases/latest";
+pub const LATEST_URL: &str = "https://api.github.com/repos/FangcunDraw/fangcun-draw/releases/latest";
 /// The release list, for when no download fits this system.
-pub const RELEASES_PAGE: &str = "https://github.com/mxl2498/fangcun-draw/releases";
+pub const RELEASES_PAGE: &str = "https://github.com/FangcunDraw/fangcun-draw/releases";
 /// TraceDraw's page in the Microsoft Store (the browser version offers it
 /// on Windows).
 pub const MICROSOFT_STORE_PAGE: &str = "https://apps.microsoft.com/detail/9P50L12VHF33";
@@ -95,21 +95,25 @@ struct ApiRelease {
     assets: Vec<Asset>,
 }
 
-/// `1.2.3` from `v1.2.3` (pre-release parts after `-` are dropped).
-fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
-    let s = s.trim().trim_start_matches(['v', 'V']);
-    let core = s.split(['-', '+']).next()?;
-    let mut it = core.split('.').map(|p| p.parse::<u64>());
-    let major = it.next()?.ok()?;
-    let minor = it.next().unwrap_or(Ok(0)).ok()?;
-    let patch = it.next().unwrap_or(Ok(0)).ok()?;
-    Some((major, minor, patch))
+/// Keep the short numeric versions used by older releases. SemVer orders
+/// beta and release candidate identifiers and ignores build metadata.
+fn parse_version(s: &str) -> Option<semver::Version> {
+    let s = s.trim();
+    let s = s.strip_prefix(['v', 'V']).unwrap_or(s);
+    semver::Version::parse(s).ok().or_else(|| {
+        if !s.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            return None;
+        }
+        let suffix = if s.contains('.') { ".0" } else { ".0.0" };
+        semver::Version::parse(&format!("{s}{suffix}")).ok()
+    })
 }
 
 /// Whether `tag` names a version later than `current`.
 pub fn is_newer(tag: &str, current: &str) -> bool {
+    let current = current.strip_prefix("preview-").unwrap_or(current);
     match (parse_version(tag), parse_version(current)) {
-        (Some(a), Some(b)) => a > b,
+        (Some(a), Some(b)) => a.cmp_precedence(&b).is_gt(),
         _ => false,
     }
 }
@@ -398,7 +402,11 @@ pub fn parse_latest(
     kind: Kind,
 ) -> Result<Option<Release>, String> {
     let r: ApiRelease = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    if r.draft || r.prerelease || !is_newer(&r.tag_name, current) {
+    if r.draft
+        || r.prerelease
+        || !parse_version(&r.tag_name).is_some_and(|v| v.pre.is_empty())
+        || !is_newer(&r.tag_name, current)
+    {
         return Ok(None);
     }
     let version = r.tag_name.trim_start_matches(['v', 'V']).to_string();
@@ -711,11 +719,7 @@ pub fn unfinished_update(
             let version = name.strip_prefix("TraceDraw-")?.strip_suffix("-setup.log")?;
             is_newer(version, current).then(|| (version.to_string(), e.path()))
         })
-        .max_by(|a, b| {
-            parse_version(&a.0)
-                .unwrap_or_default()
-                .cmp(&parse_version(&b.0).unwrap_or_default())
-        })
+        .max_by_key(|(version, _)| parse_version(version))
 }
 
 /// The status bar's word at start when an update did not finish: its
@@ -2145,6 +2149,27 @@ mod tests {
         assert!(!is_newer("v0.3.9", "0.4.0"));
         assert!(!is_newer("nightly", "0.4.0"));
         assert!(!is_newer("v0.5.0-rc1", "0.5.0"));
+    }
+
+    #[test]
+    fn version_order_includes_previews_and_ignores_build_metadata() {
+        for old in ["preview-v0.1.1", "0.64.0", "1.0.0-beta.1", "1.0.0-rc.2"] {
+            assert!(is_newer("v1.0.0", old));
+        }
+        assert!(is_newer("v1.0.0-beta.10", "1.0.0-beta.2"));
+        assert!(is_newer("v1.0.0-rc.1", "1.0.0-beta.10"));
+        assert!(!is_newer("v1.0.0+build.2", "1.0.0+build.1"));
+        for bad in ["vv1.0.0", "1.0.0.1", "1.0.0-", "1.0.0-rc.01"] {
+            assert!(!is_newer(bad, "0.64.0"));
+        }
+    }
+
+    #[test]
+    fn stable_feed_upgrades_a_beta_but_rejects_mislabeled_candidates() {
+        let check = |json: &str| parse_latest(json, "0.5.0-beta.1", "linux", "x86_64", Kind::AppImage);
+        assert!(matches!(check(SAMPLE), Ok(Some(_))));
+        let candidate = SAMPLE.replace("v0.5.0", "v0.5.0-rc.1");
+        assert_eq!(check(&candidate), Ok(None));
     }
 
     /// Every system, processor and kind of install gets exactly its own

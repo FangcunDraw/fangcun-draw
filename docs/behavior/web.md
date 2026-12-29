@@ -134,7 +134,7 @@ whose contributors keep its attribution and licence), that it is
 independent of Corel Corporation and Alludo, and which screens it suits
 (a desktop browser with a mouse and keyboard; on a tablet the Touch
 workspace; a phone screen is too small for editing), and links to the
-desktop downloads (`https://github.com/mxl2498/fangcun-draw/releases`), the
+desktop downloads (`https://github.com/FangcunDraw/fangcun-draw/releases`), the
 source code and the issues of this fork. When the editor cannot start,
 the splash says so ("方寸 Draw 无法启动"), its bar turns red and the
 reason shows under it, with the links. If the loader script itself fails
@@ -181,7 +181,7 @@ Android or iPadOS program and no app store listing: the installed app is
 the same WebAssembly build, run by the system's browser engine.
 
 - Android tablet (Chrome, Edge, Samsung Internet): open
-  `https://mxl2498.github.io/fangcun-draw/`, then the browser's menu and
+  `https://fangcundraw.github.io/fangcun-draw/`, then the browser's menu and
   "Install app" or "Add to Home screen". Chrome may also show an install
   bar under the address bar.
 - iPad (Safari): open the page, tap Share, then "Add to Home Screen".

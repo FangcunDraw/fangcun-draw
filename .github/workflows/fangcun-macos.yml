@@ -85,6 +85,7 @@ jobs:
         shell: bash
         run: |
           version=${TAG#preview-v}
+          PREVIEW_VERSION="$version" python3 scripts/ci/release_channel.py --preview
           cargo build --locked --release --target "$TARGET" -p tracedraw -p tracedraw-cli
           packaging/macos/build-dmg.sh "$version" "target/$TARGET/release" "$ARCH"
           codesign --verify --deep --strict dist/TraceDraw.app

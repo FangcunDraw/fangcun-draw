@@ -1,4 +1,4 @@
-﻿; Inno Setup script for TraceDraw. Built by CI on windows-latest.
+; Inno Setup script for TraceDraw. Built by CI on windows-latest.
 ; Variables: /DVersion=x.y.z /DSrcDir=<dir with tracedraw.exe and tracedraw-cli.exe>
 ; /DArch=x86 for the 32-bit Windows build (i686-pc-windows-msvc, #1975);
 ; x86_64 when not given.
@@ -19,7 +19,7 @@ AppName=方寸 Draw
 AppVersion={#Version}
 AppPublisher=方寸 Draw
 AppCopyright=Copyright (c) 2026 Fangcun Draw contributors, based on TraceDraw
-AppPublisherURL=https://github.com/mxl2498/fangcun-draw
+AppPublisherURL=https://github.com/FangcunDraw/fangcun-draw
 DefaultDirName={autopf}\Fangcun Draw
 DefaultGroupName=方寸 Draw
 UninstallDisplayIcon={app}\tracedraw.exe

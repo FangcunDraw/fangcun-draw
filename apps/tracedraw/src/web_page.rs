@@ -541,9 +541,9 @@ mod tests {
             "中文分支",
             "CorelDRAW 是 Corel Corporation 的注册商标",
             // Where to go when loading stalls (this fork's repository).
-            "https://github.com/mxl2498/fangcun-draw/releases",
-            "https://github.com/mxl2498/fangcun-draw\"",
-            "https://github.com/mxl2498/fangcun-draw/issues",
+            "https://github.com/FangcunDraw/fangcun-draw/releases",
+            "https://github.com/FangcunDraw/fangcun-draw\"",
+            "https://github.com/FangcunDraw/fangcun-draw/issues",
             // Which screens it is for.
             "桌面浏览器",
             "Window &gt; Workspace &gt; Touch",

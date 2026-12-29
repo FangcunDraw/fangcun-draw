@@ -10,7 +10,7 @@ use serde_json::Value;
 
 /// Revision of the H07 simulated host in assistant/nondestruct_edit.rs.
 pub const MOCK_REVISION: &str = "2ca1388eb73586755147e49f744898ac0772382d";
-pub const MOCK_VERSION: &str = "0.64.0";
+pub const MOCK_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Selection {
@@ -186,7 +186,7 @@ impl PixelHost<'_> {
         use crate::exchange_manifest::ColorModel;
         use crate::exchange_roundtrip::Error;
 
-        if self.revision != MOCK_REVISION || env!("CARGO_PKG_VERSION") != MOCK_VERSION {
+        if self.revision != MOCK_REVISION {
             return Err(OpenError::Disabled(Disabled::VersionMismatch));
         }
         let image = self.image;
@@ -245,11 +245,14 @@ mod tests {
     use super::*;
     use crate::exchange_manifest::ColorModel;
 
-    const DECLARATION: &str = r#"{
-        "schema":1, "host":"fangcun-draw", "version":"0.64.0",
+    const DECLARATION: &str = concat!(
+        r#"{"schema":1, "host":"fangcun-draw", "version":""#,
+        env!("CARGO_PKG_VERSION"),
+        r#"",
         "actions":{"crop":{"supported":true},
                    "mask":{"supported":false,"reason":"DisabledByConfig"},
-                   "color_adjust":{"supported":false,"reason":"FutureReason"}}}"#;
+                   "color_adjust":{"supported":false,"reason":"FutureReason"}}}"#
+    );
 
     fn host() -> MockHost<'static> {
         MockHost {
@@ -327,9 +330,22 @@ mod tests {
             inspect(Some(&source), ACTION_CROP).unwrap_err(),
             Disabled::VersionMismatch
         );
-        let older = DECLARATION.replace("0.64.0", "0.63.0");
+        let older = DECLARATION.replace(MOCK_VERSION, "0.63.0");
         let source = MockHost {
             declaration: &older,
+            ..host()
+        };
+        assert_eq!(
+            inspect(Some(&source), ACTION_CROP).unwrap_err(),
+            Disabled::VersionMismatch
+        );
+    }
+
+    #[test]
+    fn host_version_must_match_even_the_prerelease_identifier() {
+        let mismatch = DECLARATION.replace(MOCK_VERSION, &format!("{MOCK_VERSION}-other"));
+        let source = MockHost {
+            declaration: &mismatch,
             ..host()
         };
         assert_eq!(
@@ -349,7 +365,10 @@ mod tests {
                 Disabled::MissingDeclaration
             );
         }
-        source.declaration = r#"{"schema":1,"host":"fangcun-draw","version":"0.64.0"}"#;
+        let missing = serde_json::json!({
+            "schema": 1, "host": "fangcun-draw", "version": MOCK_VERSION
+        }).to_string();
+        source.declaration = &missing;
         assert_eq!(
             inspect(Some(&source), ACTION_CROP).unwrap_err(),
             Disabled::MissingDeclaration

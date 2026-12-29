@@ -34,7 +34,7 @@ env:
   CARGO_TERM_COLOR: always
   # The tag this run releases ("v0.3.0"): a version tag pushed, or the
   # version asked for when run by hand; empty for every other run.
-  RELEASE_TAG: ${{ (github.event_name == 'workflow_dispatch' && inputs.release != '') && format('v{0}', inputs.release) || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || '') }}
+  RELEASE_TAG: ${{ (github.event_name == 'workflow_dispatch' && inputs.release != '') && format('v{0}', inputs.release) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.ref_name || '') }}
 
 jobs:
   batch:
@@ -69,11 +69,18 @@ jobs:
           done
 
   test:
+    outputs:
+      channel: ${{ steps.channel.outputs.channel }}
     needs: batch
     if: ${{ !cancelled() && needs.batch.outputs.superseded != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Check release version and channel
+        id: channel
+        run: |
+          python3 scripts/ci/test_release_channel.py
+          python3 scripts/ci/release_channel.py
       # Every language file carries each key of en.toml once, with the
       # placeholders of the English text (scripts/ci/check_lang_keys.py,
       # #213). Python only, so it runs before the toolchain is set up.
@@ -380,7 +387,7 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
           description: TraceDraw
-          description-url: https://github.com/tracedraw/tracedraw
+          description-url: https://github.com/FangcunDraw/fangcun-draw
 
       - name: Programs to sign (SignPath)
         id: unsigned-programs
@@ -462,7 +469,7 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
           description: TraceDraw Setup
-          description-url: https://github.com/tracedraw/tracedraw
+          description-url: https://github.com/FangcunDraw/fangcun-draw
 
       - name: Installer to sign (SignPath)
         id: unsigned-installer
@@ -902,7 +909,9 @@ jobs:
   # run the heavy installers any more (E35, #205).
   release:
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.release != '')
-    needs: [build, web, android, flatpak]
+    needs: [test, app-test, build, web, android, flatpak]
+    outputs:
+      channel: ${{ needs.test.outputs.channel }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -950,7 +959,7 @@ jobs:
       # A version's Flathub manifest (#2054), with the SHA-256 of the
       # tar.gz files it attaches: what the Flathub repository is given.
       - name: Flathub manifest
-        if: env.RELEASE_TAG != ''
+        if: needs.test.outputs.channel == 'stable'
         shell: bash
         run: |
           v="${RELEASE_TAG#v}"
@@ -968,8 +977,8 @@ jobs:
           tag_name: ${{ env.RELEASE_TAG != '' && env.RELEASE_TAG || 'nightly' }}
           name: ${{ env.RELEASE_TAG != '' && format('方寸 Draw {0}', env.RELEASE_TAG) || '方寸 Draw 开发测试版' }}
           target_commitish: ${{ github.sha }}
-          prerelease: ${{ env.RELEASE_TAG == '' }}
-          make_latest: ${{ env.RELEASE_TAG != '' && 'true' || 'false' }}
+          prerelease: ${{ needs.test.outputs.channel != 'stable' }}
+          make_latest: ${{ needs.test.outputs.channel == 'stable' && 'true' || 'false' }}
           body_path: release-notes.md
 
   # Chocolatey (#2689): a version's package (tracedraw.<version>.nupkg,
@@ -979,7 +988,7 @@ jobs:
   # where each version passes its checks first. A failure here never
   # holds back the release.
   chocolatey:
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.release != '')
+    if: needs.release.outputs.channel == 'stable'
     needs: release
     runs-on: windows-latest
     continue-on-error: true
@@ -1023,7 +1032,7 @@ jobs:
   # package. It works once the app is live in the Store, and a failure here
   # never holds back the release.
   store:
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.release != '')
+    if: needs.release.outputs.channel == 'stable'
     needs: release
     runs-on: windows-latest
     continue-on-error: true

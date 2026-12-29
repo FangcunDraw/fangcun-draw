@@ -257,7 +257,7 @@ fn show(report: &str, saved: Option<&Path>) {
     let mut text = format!("{first}\n\n");
     if let Some(p) = saved {
         text.push_str(&format!(
-            "The details are in {}. Please attach that file to an issue at https://github.com/mxl2498/fangcun-draw/issues",
+            "The details are in {}. Please attach that file to an issue at https://github.com/FangcunDraw/fangcun-draw/issues",
             p.display()
         ));
     }
