@@ -260,7 +260,8 @@ impl App {
     fn park_drawing(&mut self, i: usize) {
         self.swap_drawing(i);
         if let Some(slot) = self.docs.get_mut(i) {
-            slot.assistant_scope = self.assistant_panel.scope;
+            slot.assistant_scope = self.assistant_panel.review.as_ref()
+                .map_or(self.assistant_panel.scope, |review| review.previous);
             slot.holds = true;
         }
     }

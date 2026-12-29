@@ -682,7 +682,7 @@ pub fn submit(app: &mut App) -> SubmitOutcome {
     app.assistant_panel.queue.interrupt();
     let started = web_time::Instant::now();
     // Only keep the typed template, never the expanded document values.
-    let input = app
+    let input: String = app
         .assistant_panel
         .input
         .trim()
@@ -690,6 +690,15 @@ pub fn submit(app: &mut App) -> SubmitOutcome {
         .take(variables::MAX_TEMPLATE_LEN)
         .collect();
     let result = submit_inner(app);
+    if let Some(review) = &mut app.assistant_panel.review {
+        if !is_follow_up(&input)
+            && matches!(result, SubmitOutcome::Previewed { .. } | SubmitOutcome::Failed(SequenceError::Blocked))
+        {
+            review.template.clone_from(&input);
+        } else {
+            review.template.clear();
+        }
+    }
     conversation::submitted(app, input, result, started.elapsed());
     result
 }
@@ -919,6 +928,7 @@ fn mark_applied(app: &mut App, count: usize) {
 /// Cancel the pending preview and any clarification. An applied batch is
 /// kept for follow-ups; an unapplied one is forgotten.
 pub fn cancel_pending(app: &mut App) {
+    scope::review::stop(app);
     app.assistant_panel.queue.interrupt();
     if let Some(mut preview) = app.assistant_sequence.take() {
         preview.choices.diff.cancel();
@@ -1027,6 +1037,7 @@ pub(crate) mod scope;
 #[derive(Debug, Clone, Default)]
 pub struct PanelState {
     pub(crate) scope: scope::Scope,
+    pub(crate) review: Option<scope::review::Review>,
     pub(crate) queue: queue::Queue,
     /// The text in the instruction box.
     pub input: String,
@@ -1083,6 +1094,7 @@ impl PanelState {
     /// never inherits the old document's object references.
     pub fn forget_targets(&mut self) {
         self.scope = Default::default();
+        self.review = None;
         self.queue = Default::default();
         self.conversation = Default::default();
         self.last_batch = None;
