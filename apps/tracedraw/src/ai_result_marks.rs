@@ -34,6 +34,7 @@ pub(crate) struct ResultMarks {
     pub only_favorites: bool,
     /// The native document already owns these pixels. Keep references only.
     pub placed: BTreeMap<String, ShapeId>,
+    pub history: crate::ai_gallery::history::History,
 }
 
 impl ResultMarks {
@@ -78,6 +79,7 @@ impl ResultMarks {
             placed,
             bin: Default::default(),
             only_favorites: false,
+            history: Default::default(),
         }
     }
 

@@ -18,6 +18,8 @@ use crate::ai_image::{
 };
 use crate::app::App;
 
+pub(crate) mod history;
+
 /// The parameters a picture was made with, so it can be made again the
 /// same way.
 #[derive(Debug, Clone, PartialEq)]

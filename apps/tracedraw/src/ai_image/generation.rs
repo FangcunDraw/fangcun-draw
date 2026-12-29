@@ -73,6 +73,7 @@ impl App {
     }
 
     pub(super) fn begin_picture_rounds(&mut self, requests: usize, rounds: u8, per_round: u8) {
+        crate::ai_gallery::history::record(self);
         self.ai_image_begin(requests);
         self.ai_image.generation_started = Some(web_time::Instant::now());
         let prompt = if self.ai_image.mode == Mode::Remix {
