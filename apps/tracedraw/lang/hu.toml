@@ -6259,6 +6259,7 @@ aigen.prompt_hint = "• Írd le a szereplőket, tárgyakat vagy jellemzőket\n�
 aigen.remix_hint = "Írd le a módosításokat, kiegészítéseket és részleteket\nPéldák:\n• Helyezd el ezt a képet egy pólón\n• Cseréld le a kabátot ingre\n• Adj hozzá egy kutyát a gyerek mellé\n• Állítsd a világítást aranyórára\n• Állítsd helyre a fényképet, hogy újnak tűnjön"
 aigen.reset = "Leírás törlése"
 aigen.inspire = "Inspirálj"
+aigen.match_tip = "Recommended for the first reference. The closest supported ratio is {ratio}. You can also choose a fixed ratio."
 aigen.aspect = "Képarány"
 aigen.style = "Stílus"
 aigen.palette = "Színpaletta"

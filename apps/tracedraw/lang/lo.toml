@@ -6339,6 +6339,7 @@ aigen.prompt_hint = "• ອະທິບາຍຕົວລະຄອນ, ວັ�
 aigen.remix_hint = "ອະທິບາຍການປ່ຽນແປງ, ສິ່ງທີ່ເພີ່ມເຕີມ ແລະ ລາຍລະອຽດ\nຕົວຢ່າງ:\n• ຈຳລອງຮູບນີ້ໃສ່ເສື້ອຢືດ\n• ປ່ຽນເສື້ອກັນໜາວເປັນເສື້ອເຊີດ\n• ເພີ່ມໝາຂ້າງເດັກນ້ອຍ\n• ປັບແສງເປັນຊ່ວງເວລາຕາເວັນໃກ້ຕົກດິນ\n• ປັບແຕ່ງຮູບເກົ່າໃຫ້ເບິ່ງໃໝ່ຂຶ້ນ"
 aigen.reset = "ລຶບລ້າງຂໍ້ຄວາມຄຳສັ່ງ"
 aigen.inspire = "ສ້າງແຮງບັນດານໃຈ"
+aigen.match_tip = "Recommended for the first reference. The closest supported ratio is {ratio}. You can also choose a fixed ratio."
 aigen.aspect = "ອັດຕາສ່ວນຮູບພາບ"
 aigen.style = "ຮູບແບບ"
 aigen.palette = "ຖາດສີ"

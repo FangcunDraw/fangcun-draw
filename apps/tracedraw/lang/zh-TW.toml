@@ -6329,6 +6329,7 @@ aigen.prompt_hint = "• 描述角色、物件或特徵\n• 說明正在發生�
 aigen.remix_hint = "描述變更、新增內容與細節\n範例：\n• 將此影像模擬印在 T 恤上\n• 將夾克換成襯衫\n• 在孩子旁邊加一隻狗\n• 將光線調整為黃金時刻\n• 將照片修復得像新的一樣" # mt
 aigen.reset = "清除提示" # mt
 aigen.inspire = "給我靈感" # mt
+aigen.match_tip = "建議使用最接近首張參考圖的比例 {ratio}。也可選擇固定比例。"
 aigen.aspect = "長寬比" # mt
 aigen.style = "樣式" # mt
 aigen.palette = "色彩調色盤" # mt

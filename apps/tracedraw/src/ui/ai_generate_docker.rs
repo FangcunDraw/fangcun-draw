@@ -478,27 +478,58 @@ fn model_refresh(app: &mut App, ui: &mut Ui, svg: bool) {
     }
 }
 
+fn aspect_choices(app: &mut App, ui: &mut Ui) {
+    if let Some(src) = app.ai_image.source.as_ref() {
+        let nearest = Aspect::nearest(src.width, src.height);
+        let label = RichText::new(tr(Aspect::MatchSource.key())).strong();
+        ui.selectable_value(&mut app.ai_image.aspect, Aspect::MatchSource, label)
+            .rich_tip(trf("aigen.match_tip", &[("ratio", &tr(nearest.key()))]));
+    }
+    for aspect in Aspect::ALL {
+        ui.selectable_value(&mut app.ai_image.aspect, aspect, tr(aspect.key()));
+    }
+}
+
+fn visible_aspect(app: &App) -> Aspect {
+    match (app.ai_image.aspect, app.ai_image.source.is_some()) {
+        (Aspect::MatchSource, false) => Aspect::Square,
+        (aspect, _) => aspect,
+    }
+}
+
+#[test]
+fn removing_a_reference_hides_match_without_changing_fixed_ratios() {
+    let mut app = App::headless();
+    let source = crate::ai_image::SourceImage {
+        png: Vec::new(),
+        width: 1600,
+        height: 900,
+        shape: None,
+    };
+    app.ai_image.source = Some(source.clone());
+    app.ai_image.aspect = Aspect::MatchSource;
+    assert_eq!(visible_aspect(&app), Aspect::MatchSource);
+    app.ai_image.source = None;
+    assert_eq!(visible_aspect(&app), Aspect::Square);
+    app.ai_image.aspect = Aspect::Wide169;
+    app.ai_image.source = Some(source);
+    assert_eq!(visible_aspect(&app), Aspect::Wide169);
+    app.ai_image.source = None;
+    assert_eq!(visible_aspect(&app), Aspect::Wide169);
+}
+
 /// Aspect ratio of the picture, with Match reference image while a
 /// reference picture is chosen.
 fn aspect_row(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.label(tr("aigen.aspect"));
-        let current = app.ai_image.aspect;
+        let current = visible_aspect(app);
         crate::ui::keynav::ComboBox::from_id_salt("aigen_aspect").named("aigen.aspect")
             .width((ui.available_width() - 8.0).max(60.0))
             .truncate()
             .selected_text(tr(current.key()))
             .show_ui(ui, |ui| {
-                if app.ai_image.source.is_some() {
-                    ui.selectable_value(
-                        &mut app.ai_image.aspect,
-                        Aspect::MatchSource,
-                        tr(Aspect::MatchSource.key()),
-                    );
-                }
-                for a in Aspect::ALL {
-                    ui.selectable_value(&mut app.ai_image.aspect, a, tr(a.key()));
-                }
+                aspect_choices(app, ui);
             });
     });
 }
@@ -694,23 +725,14 @@ fn provider_row(app: &mut App, ui: &mut Ui) {
 fn size_row(app: &mut App, ui: &mut Ui) {
     ui.add_space(6.0);
     ui.add(egui::Label::new(RichText::new(tr("aigen.size")).strong()).wrap());
-    let current = app.ai_image.aspect;
+    let current = visible_aspect(app);
     let width = (ui.available_width() - 2.0).max(40.0);
     crate::ui::keynav::ComboBox::from_id_salt("aigen_aspect").named("aigen.aspect")
         .width(width)
         .truncate()
         .selected_text(tr(current.key()))
         .show_ui(ui, |ui| {
-            if app.ai_image.source.is_some() {
-                ui.selectable_value(
-                    &mut app.ai_image.aspect,
-                    Aspect::MatchSource,
-                    tr(Aspect::MatchSource.key()),
-                );
-            }
-            for a in Aspect::ALL {
-                ui.selectable_value(&mut app.ai_image.aspect, a, tr(a.key()));
-            }
+            aspect_choices(app, ui);
         });
     if app.ai_image.comparing() {
         return;

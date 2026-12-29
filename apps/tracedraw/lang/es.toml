@@ -6329,6 +6329,7 @@ aigen.prompt_hint = "• Describa personajes, objetos o rasgos\n• Explique qu�
 aigen.remix_hint = "Describa cambios, añadidos y detalles\nEjemplos:\n• Haz una maqueta de esta imagen en una camiseta\n• Cambia la chaqueta por una camisa\n• Añade un perro junto al niño\n• Ajusta la luz a la hora dorada\n• Restaura la foto para que parezca nueva"
 aigen.reset = "Borrar la indicación"
 aigen.inspire = "Inspírame"
+aigen.match_tip = "Recommended for the first reference. The closest supported ratio is {ratio}. You can also choose a fixed ratio."
 aigen.aspect = "Relación de aspecto"
 aigen.style = "Estilo"
 aigen.palette = "Paleta de colores"

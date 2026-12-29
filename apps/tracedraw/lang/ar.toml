@@ -6329,6 +6329,7 @@ aigen.prompt_hint = "• صف الشخصيات أو الأشياء أو المل
 aigen.remix_hint = "صف التغييرات والإضافات والتفاصيل\nأمثلة:\n• اعرض هذه الصورة على قميص\n• استبدل السترة بقميص\n• أضف كلبًا بجانب الطفل\n• اضبط الإضاءة على الساعة الذهبية\n• رمّم الصورة لتبدو جديدة" # mt
 aigen.reset = "مسح الوصف" # mt
 aigen.inspire = "ألهمني" # mt
+aigen.match_tip = "Recommended for the first reference. The closest supported ratio is {ratio}. You can also choose a fixed ratio."
 aigen.aspect = "نسبة الأبعاد" # mt
 aigen.style = "النمط" # mt
 aigen.palette = "لوحة الألوان" # mt
