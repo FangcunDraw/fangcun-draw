@@ -27,6 +27,7 @@ use crate::assistant::guard::{check_app, GuardPolicy};
 use crate::assistant::intent::{self, Intent, ParseError};
 use crate::assistant::movement::displacement;
 use crate::assistant::preview_diff::PreviewDiff;
+use crate::assistant::panel_input::scope::Scope;
 use crate::assistant::snapshot::SelectionSnapshot;
 use tracedraw_core::document::{Document, Shape, ShapeKind};
 use tracedraw_core::geometry::Rect;
@@ -60,6 +61,7 @@ pub struct StepPreview {
 /// difference and the boxes before and after the whole sequence.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SequencePreview {
+    scope: Scope,
     /// The selection as it was when the preview was built; the preview
     /// only holds while this snapshot still holds.
     pub snapshot: SelectionSnapshot,
@@ -138,6 +140,7 @@ impl SequencePreview {
             .collect::<Result<Vec<_>, _>>()?;
         if selected.is_empty() {
             return Ok(Self {
+                scope: self.scope,
                 snapshot: self.snapshot.clone(),
                 steps: Vec::new(),
                 plan_steps: Vec::new(),
@@ -147,7 +150,7 @@ impl SequencePreview {
                 choices,
             });
         }
-        let mut plan = build(app, &selected)?;
+        let mut plan = build_for(app, self.scope, &selected)?;
         plan.show_before = self.show_before;
         plan.choices = choices;
         Ok(plan)
@@ -175,7 +178,14 @@ impl SequencePreview {
     /// Whether the preview holds: the drawing, page, revision and the
     /// selected objects are still what they were when it was built.
     pub fn is_valid(&self, app: &App) -> bool {
-        self.snapshot.still_holds(app)
+        if self.scope == Scope::Selection {
+            return self.snapshot.still_holds(app);
+        }
+        self.scope == app.assistant_panel.scope
+            && self.snapshot.instance == app.engine.instance()
+            && self.snapshot.revision == app.engine.revision()
+            && self.snapshot.page == app.page
+            && self.snapshot.objects.iter().map(|o| o.id).eq(self.scope.ids(app))
     }
 
     /// Why the preview is stale, as a language key, or `None` while it
@@ -220,17 +230,28 @@ pub fn from_text(app: &App, text: &str) -> Result<SequencePreview, SequenceError
 /// the App only; the original document, history and save state are not
 /// touched.
 pub fn build(app: &App, intents: &[Intent]) -> Result<SequencePreview, SequenceError> {
+    build_for(app, Scope::Selection, intents)
+}
+
+pub(super) fn build_for(
+    app: &App,
+    scope: Scope,
+    intents: &[Intent],
+) -> Result<SequencePreview, SequenceError> {
     if intents.is_empty() {
         return Err(SequenceError::Empty);
     }
     if intents.len() > MAX_STEPS {
         return Err(SequenceError::TooManySteps);
     }
-    let report = check_app(app, &GuardPolicy::default());
-    if !report.can_apply() {
-        return Err(SequenceError::Blocked);
-    }
-    let snapshot = SelectionSnapshot::take(app);
+    let snapshot = if scope == Scope::Selection {
+        if !check_app(app, &GuardPolicy::default()).can_apply() {
+            return Err(SequenceError::Blocked);
+        }
+        SelectionSnapshot::take(app)
+    } else {
+        scope.snapshot(app)?
+    };
     if snapshot.is_empty() {
         return Err(SequenceError::Blocked);
     }
@@ -374,6 +395,7 @@ pub fn build(app: &App, intents: &[Intent]) -> Result<SequencePreview, SequenceE
         actions: steps.iter().map(|s| (s.intent, s.ids.len())).collect(),
     });
     Ok(SequencePreview {
+        scope,
         snapshot,
         plan_steps,
         steps,
@@ -395,9 +417,22 @@ pub fn apply(
     mut preview: SequencePreview,
     plan_id: u64,
 ) -> Result<usize, BatchError> {
+    let scoped = preview.scope != Scope::Selection;
+    if scoped && !preview.is_valid(app) {
+        return Err(BatchError::Stale);
+    }
     let plan = Plan::new(plan_id, preview.snapshot, preview.plan_steps)
         .inspect_err(|_| super::history::failed(app))?;
-    let count = batch::execute(app, &plan)?;
+    let count = if scoped {
+        // Restore the canvas selection before returning to the UI, even on refusal.
+        let ids = preview.scope.ids(app);
+        let saved = std::mem::replace(&mut app.selection, ids);
+        let result = batch::execute(app, &plan);
+        app.selection = saved;
+        result?
+    } else {
+        batch::execute(app, &plan)?
+    };
     preview.choices.diff.mark_applied();
     Ok(count)
 }

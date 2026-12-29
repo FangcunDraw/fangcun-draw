@@ -186,7 +186,7 @@ impl SelectionSnapshot {
 }
 
 /// What one object was, read from its own data.
-fn object_snapshot(shape: &Shape) -> ObjectSnapshot {
+pub(super) fn object_snapshot(shape: &Shape) -> ObjectSnapshot {
     let kind = ObjectKind::of(&shape.kind);
     let (font_size_pt, text) = match &shape.kind {
         ShapeKind::Text { spans, .. } => {

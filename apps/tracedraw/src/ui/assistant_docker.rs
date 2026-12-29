@@ -715,6 +715,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
     };
 
     body(ui, |ui| {
+        panel_input::scope::show(app, ui, composing || overlay_open || request_pending);
         recent::show(app, ui, box_id, composing || overlay_open);
         let edit_frame = egui::Frame::new()
             .fill(Tokens::field())

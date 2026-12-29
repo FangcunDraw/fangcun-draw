@@ -301,7 +301,7 @@ pub fn choose(app: &mut App, choice: ClarifyChoice) -> ClarifyOutcome {
             let intent = Intent::ScaleFont {
                 factor: clarification.direction.factor(),
             };
-            match sequence::build(app, &[intent]) {
+            match sequence::build_for(app, app.assistant_panel.scope, &[intent]) {
                 Ok(preview) => {
                     let steps = preview.len();
                     let ids = ids_of(&preview);
@@ -372,7 +372,7 @@ impl LastBatch {
         {
             return false;
         }
-        same_selection(&app.selection, &self.ids)
+        same_selection(&app.assistant_panel.scope.ids(app), &self.ids)
     }
 }
 
@@ -513,7 +513,8 @@ pub fn status(app: &App) -> PanelStatus {
     if let Some(Notice::Applied { count }) = panel.notice {
         return PanelStatus::Applied { count };
     }
-    if app.selection.is_empty() {
+    let count = panel.scope.count(app);
+    if count == 0 {
         return PanelStatus::WaitingForSelection;
     }
     if matches!(
@@ -528,9 +529,7 @@ pub fn status(app: &App) -> PanelStatus {
     ) {
         return PanelStatus::Failed;
     }
-    PanelStatus::Ready {
-        count: app.selection.len(),
-    }
+    PanelStatus::Ready { count }
 }
 
 /// The status line's text.
@@ -752,7 +751,7 @@ fn submit_inner(app: &mut App) -> SubmitOutcome {
             app.assistant_panel.notice = None;
             return SubmitOutcome::Previewed { steps: 0, merged };
         }
-        return match sequence::build(app, &combined) {
+        return match sequence::build_for(app, app.assistant_panel.scope, &combined) {
             Ok(preview) => {
                 let steps = preview.len();
                 let ids = ids_of(&preview);
@@ -777,7 +776,7 @@ fn submit_inner(app: &mut App) -> SubmitOutcome {
         };
     }
 
-    match sequence::build(app, &intents) {
+    match sequence::build_for(app, app.assistant_panel.scope, &intents) {
         Ok(preview) => {
             let steps = preview.len();
             let ids = ids_of(&preview);
@@ -1022,10 +1021,12 @@ fn same_selection(selection: &[ShapeId], ids: &[ShapeId]) -> bool {
 }
 
 pub(crate) mod queue;
+pub(crate) mod scope;
 
 /// The panel's own state, kept on the App across frames.
 #[derive(Debug, Clone, Default)]
 pub struct PanelState {
+    pub(crate) scope: scope::Scope,
     pub(crate) queue: queue::Queue,
     /// The text in the instruction box.
     pub input: String,
@@ -1081,6 +1082,7 @@ impl PanelState {
     /// Forget everything bound to the previous drawing: a new document
     /// never inherits the old document's object references.
     pub fn forget_targets(&mut self) {
+        self.scope = Default::default();
         self.queue = Default::default();
         self.conversation = Default::default();
         self.last_batch = None;
