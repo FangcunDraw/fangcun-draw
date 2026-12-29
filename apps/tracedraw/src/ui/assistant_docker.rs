@@ -19,6 +19,7 @@ use egui::Ui;
 pub(crate) mod comparison;
 mod history;
 mod sessions;
+mod shortcuts;
 mod suggestions;
 mod timeline;
 
@@ -106,7 +107,7 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         proof_section(app, ui)
     });
     ui.add_space(10.0);
-    if open_connections {
+    if shortcuts::requested(app, ui) || open_connections {
         hero::open_settings(app, ui);
     }
     section_in(
@@ -119,6 +120,8 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         |app, ui| connections_card(app, ui),
     );
     crate::ui::coach::show_after(app, ui, "connections");
+    ui.add_space(10.0);
+    shortcuts::show(app, ui, &badges);
     ui.add_space(10.0);
     crate::ui::coach::replay_button(app, ui);
 }
