@@ -326,6 +326,21 @@ impl NewDocState {
         self.match_page_size(saved);
     }
 
+    fn set_resolution(&mut self, dpi: f64, saved: &[crate::settings::PageSizePreset]) {
+        let pixels = self.units() == Units::Pixels;
+        let v = &mut self.settings.values;
+        let ratio = v.dpi / dpi;
+        v.dpi = dpi;
+        if pixels {
+            // Keep the pixel dimensions and match the new physical size.
+            v.width_mm *= ratio;
+            v.height_mm *= ratio;
+            self.match_page_size(saved);
+        } else {
+            self.settings.refresh_preset();
+        }
+    }
+
     fn apply_preset(&mut self, name: &str) {
         if let Some(values) = self.settings.preset_values(name) {
             self.settings.values = values;
@@ -672,7 +687,8 @@ pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, c
         *close = true;
     }
     crate::app::set_pixel_dpi(outer_dpi);
-    if ok {
+    // Enter on the focused Cancel button is also the dialog's default key.
+    if ok && !*close {
         *close = true;
         create(app, st);
         app.save_settings();
@@ -986,14 +1002,8 @@ fn dimensions(
         &tr("newdoc.dpi"),
     );
     if dpi != v.dpi && dpi > 0.0 {
-        // In pixels the page keeps its pixel size at the new resolution.
-        if units == Units::Pixels {
-            v.width_mm *= v.dpi / dpi;
-            v.height_mm *= v.dpi / dpi;
-        }
-        v.dpi = dpi;
+        st.set_resolution(dpi, saved);
         crate::app::set_pixel_dpi(dpi);
-        st.settings.refresh_preset();
     }
 }
 
@@ -1353,6 +1363,33 @@ mod tests {
     }
 
     #[test]
+    fn pixel_resolution_matches_the_paper_used_for_creation_and_history() {
+        let mut app = App::headless();
+        let mut st = NewDocState::from_settings(&NewDocSettings::default(), "Card".into());
+        let saved = [crate::settings::PageSizePreset {
+            name: "Card".into(),
+            width_mm: 157.5,
+            height_mm: 222.75,
+        }];
+        st.settings.values.units = Units::Pixels.id().into();
+        st.recall_size([297., 210.], &saved);
+        assert_eq!(st.settings.values.page_size, "A4");
+        st.set_resolution(400., &saved);
+        assert_eq!(st.settings.values.page_size, "Card");
+        create(&mut app, &st);
+        assert_eq!(app.doc().metadata.resolution_dpi, 400.);
+        assert_eq!(app.page_size().width, 222.75);
+        assert_eq!(app.page_size().height, 157.5);
+        assert_eq!(app.settings.new_document.recent_sizes, vec![[222.75, 157.5]]);
+        st.set_resolution(300., &saved);
+        assert_eq!(st.settings.values.page_size, "A4");
+        st.settings.values.units = Units::Millimeters.id().into();
+        st.set_resolution(400., &saved);
+        assert_eq!(st.settings.values.width_mm, 297.);
+        assert_eq!(st.settings.values.page_size, "A4");
+    }
+
+    #[test]
     fn wizard_remembers_created_sizes_without_overwriting_other_fields() {
         let mut app = App::headless();
         let old: NewDocSettings = serde_json::from_str("{}").unwrap();
@@ -1380,6 +1417,61 @@ mod tests {
         assert_eq!(app.doc().metadata.bleed, 3.5);
         assert_eq!(app.page_size().width, 124.);
         assert_eq!(app.page_size().height, 90.);
+    }
+
+    #[test]
+    fn enter_on_cancel_does_not_open_a_document_or_record_its_size() {
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let mut app = App::headless();
+        let before = app.docs.len();
+        let mut st = NewDocState::from_settings(&app.settings.new_document, "Draft".into());
+        let mut close = false;
+        let mut frame = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400., 900.),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                new_document_dialog(&mut app, ui.ctx(), &mut st, &mut close)
+            });
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        frame(vec![]);
+        let tree = frame(vec![]);
+        let cancel = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| {
+                n.role() == egui::accesskit::Role::Button
+                    && n.label() == Some(tr("dialog.cancel").as_str())
+            })
+            .expect("Cancel button")
+            .0;
+        let focused = frame(vec![egui::Event::AccessKitActionRequest(
+            egui::accesskit::ActionRequest {
+                action: egui::accesskit::Action::Focus,
+                target_node: cancel,
+                target_tree: egui::accesskit::TreeId::ROOT,
+                data: None,
+            },
+        )]);
+        assert_eq!(focused.focus, cancel);
+        frame(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(close);
+        assert_eq!(app.docs.len(), before);
+        assert!(app.settings.new_document.recent_sizes.is_empty());
     }
 
     #[test]
