@@ -9380,6 +9380,7 @@ options.reset_to_default_tip = "العودة إلى الحجم المناسب ل
 options.follow_text_size_title = "التكبير مع حجم نص سطح المكتب"
 options.follow_text_size_unread = "تعذّرت قراءة حجم نص النظام هنا (يُقرأ من Windows وGNOME وKDE وAndroid وحجم خط المتصفح)." # mt
 options.follow_text_size_tip = "تكبير الواجهة عند تكبير حجم نص النظام."
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "ألوان القوائم والأشرطة ومربعات الحوار."
 options.follow_high_contrast_title = "تباين عالٍ"
 options.follow_high_contrast_unread = "تعذّرت قراءة إعداد التباين في النظام هنا (يُقرأ من Windows وmacOS وGNOME وKDE وبوابة سطح المكتب وAndroid والمتصفح)." # mt

@@ -9380,6 +9380,7 @@ options.reset_to_default_tip = "এই স্ক্রিনের উপযু�
 options.follow_text_size_title = "ডেস্কটপের লেখার আকারের সাথে বাড়ুন"
 options.follow_text_size_unread = "এখানে সিস্টেমের লেখার আকার পড়া যায়নি (এটি Windows, GNOME, KDE, Android ও ব্রাউজারের ফন্টের আকার থেকে পড়া হয়)।" # mt
 options.follow_text_size_tip = "সিস্টেমের লেখার আকার বড় হলে ইন্টারফেস বড় করুন।"
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "মেনু, বার ও ডায়ালগের রং।"
 options.follow_high_contrast_title = "উচ্চ কনট্রাস্ট"
 options.follow_high_contrast_unread = "এখানে সিস্টেমের কনট্রাস্ট সেটিং পড়া যায়নি (এটি Windows, macOS, GNOME, KDE, ডেস্কটপ পোর্টাল, Android ও ব্রাউজার থেকে পড়া হয়)।" # mt

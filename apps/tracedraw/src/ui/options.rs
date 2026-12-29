@@ -4680,7 +4680,11 @@ fn panel_density_control(ui: &mut Ui, density: &mut crate::panel_density::Densit
     });
 }
 
+#[path = "theme_hover.rs"]
+pub(super) mod theme_hover;
+
 fn theme_cards(ui: &mut Ui, current: crate::theme::Theme, preference: &mut String) {
+    let mut hovered = None;
     ui.vertical(|ui| {
         let width = ui.available_width().min(260.);
         ui.set_width(width);
@@ -4697,16 +4701,21 @@ fn theme_cards(ui: &mut Ui, current: crate::theme::Theme, preference: &mut Strin
             }
             #[cfg(test)]
             remember_dialog_control(ui, theme.id(), &card.response);
+            if card.response.hovered() && theme != current && ui.input(|i| i.focused) {
+                hovered = Some((theme, card.response.rect.intersect(ui.clip_rect())));
+            }
             if card
                 .response
-                .rich_tip(crate::ui::tips::pair(theme.key(), "options.theme_tip"))
+                .rich_tip(crate::ui::tips::pair(theme.key(), "options.theme_hover_tip"))
                 .clicked()
             {
                 *preference = theme.id().to_owned();
+                hovered = None;
                 ui.ctx().request_repaint();
             }
         }
     });
+    theme_hover::update(ui.ctx(), hovered);
 }
 
 #[test]

@@ -8424,6 +8424,7 @@ options.reset_to_default_tip = "Go back to the size that fits this screen." # re
 options.follow_text_size_title = "Grow with the desktop text size" # review
 options.follow_text_size_unread = "The system's text size could not be read here (it is read from Windows, GNOME, KDE, Android and the browser's font size)." # review
 options.follow_text_size_tip = "Make the interface larger when the system text size is set larger." # review
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "The colors of the menus, bars and dialogs." # review
 options.follow_high_contrast_title = "Висока контрастність" # mt
 options.follow_high_contrast_unread = "The system's contrast setting could not be read here (it is read from Windows, macOS, GNOME, KDE, the desktop portal, Android and the browser)." # review

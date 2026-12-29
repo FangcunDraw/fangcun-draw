@@ -9380,6 +9380,7 @@ options.reset_to_default_tip = "Вернуть размер, подходящи�
 options.follow_text_size_title = "Расти вместе с размером текста системы"
 options.follow_text_size_unread = "Здесь не удалось прочитать системный размер текста (он читается в Windows, GNOME, KDE, Android и из размера шрифта браузера)." # mt
 options.follow_text_size_tip = "Увеличивать интерфейс, если в системе задан крупный текст."
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "Цвета меню, панелей и диалогов."
 options.follow_high_contrast_title = "Высокая контрастность"
 options.follow_high_contrast_unread = "Здесь не удалось прочитать системную настройку контраста (она читается в Windows, macOS, GNOME, KDE, через портал рабочего стола, в Android и в браузере)." # mt

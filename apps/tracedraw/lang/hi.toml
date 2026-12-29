@@ -9380,6 +9380,7 @@ options.reset_to_default_tip = "इस स्क्रीन के अनुक
 options.follow_text_size_title = "डेस्कटॉप पाठ आकार के साथ बढ़ें"
 options.follow_text_size_unread = "यहाँ सिस्टम टेक्स्ट आकार पढ़ा नहीं जा सका (यह Windows, GNOME, KDE, Android और ब्राउज़र के फ़ॉन्ट आकार से पढ़ा जाता है)।" # mt
 options.follow_text_size_tip = "सिस्टम पाठ आकार बड़ा होने पर इंटरफ़ेस बड़ा करें।"
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "मेनू, बार और डायलॉग के रंग।"
 options.follow_high_contrast_title = "उच्च कंट्रास्ट"
 options.follow_high_contrast_unread = "यहाँ सिस्टम की कंट्रास्ट सेटिंग पढ़ी नहीं जा सकी (यह Windows, macOS, GNOME, KDE, डेस्कटॉप पोर्टल, Android और ब्राउज़र से पढ़ी जाती है)।" # mt

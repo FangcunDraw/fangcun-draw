@@ -9380,6 +9380,7 @@ options.reset_to_default_tip = "Vrátí velikost vhodnou pro tuto obrazovku."
 options.follow_text_size_title = "Zvětšovat s velikostí textu plochy"
 options.follow_text_size_unread = "Systémovou velikost textu zde nelze přečíst (čte se ve Windows, GNOME, KDE, Androidu a z velikosti písma prohlížeče)." # mt
 options.follow_text_size_tip = "Zvětší rozhraní, když je text systému větší."
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "Barvy nabídek, panelů a dialogů."
 options.follow_high_contrast_title = "Vysoký kontrast"
 options.follow_high_contrast_unread = "Systémové nastavení kontrastu zde nelze přečíst (čte se ve Windows, macOS, GNOME, KDE, přes portál plochy, v Androidu a v prohlížeči)." # mt

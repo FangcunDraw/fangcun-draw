@@ -9390,6 +9390,7 @@ options.reset_to_default_tip = "ກັບຄືນສູ່ຂະໜາດທີ
 options.follow_text_size_title = "ປັບຂະໜາດຕາມຂໍ້ຄວາມຂອງລະບົບ"
 options.follow_text_size_unread = "ບໍ່ສາມາດອ່ານຂະໜາດຂໍ້ຄວາມຂອງລະບົບໄດ້ໃນຕອນນີ້ (ລະບົບຮອງຮັບການອ່ານຈາກ Windows, GNOME, KDE, Android ແລະ ຂະໜາດຟອນຂອງບຣາວເຊີ)."
 options.follow_text_size_tip = "ປັບໜ້າຕາໂປຣແກຣມໃຫ້ໃຫຍ່ຂຶ້ນ ເມື່ອຂະໜາດຂໍ້ຄວາມຂອງລະບົບຖືກຕັ້ງໃຫ້ໃຫຍ່ຂຶ້ນ."
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "ສີຂອງເມນູ, ແຖບເຄື່ອງມື ແລະ ໜ້າຕ່າງ."
 options.follow_high_contrast_title = "ສີຕັດກັນສູງ (High contrast)"
 options.follow_high_contrast_unread = "ບໍ່ສາມາດອ່ານຄ່າຄວາມຕັດກັນຂອງລະບົບໄດ້ໃນຕອນນີ້ (ລະບົບຮອງຮັບການອ່ານຈາກ Windows, macOS, GNOME, KDE, desktop portal, Android ແລະ ບຣາວເຊີ)."

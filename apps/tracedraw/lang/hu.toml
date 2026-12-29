@@ -9318,6 +9318,7 @@ options.reset_to_default_tip = "Visszatérés az ehhez a képernyőhöz illő m�
 options.follow_text_size_title = "Növekedés az asztali környezet szövegméretével"
 options.follow_text_size_unread = "A rendszer szövegméretét itt nem sikerült kiolvasni (Windows, GNOME, KDE, Android és a böngésző betűméretéből olvasható ki)."
 options.follow_text_size_tip = "A felület nagyítása, ha a rendszer szövegmérete nagyobbra van állítva."
+options.theme_hover_tip = "Hover to preview, move away to restore, or click to select."
 options.theme_tip = "A menük, a sávok és a párbeszédablakok színei."
 options.follow_high_contrast_title = "Nagy kontraszt"
 options.follow_high_contrast_unread = "A rendszer kontrasztbeállítását itt nem sikerült kiolvasni (Windows, macOS, GNOME, KDE, az asztali portál, Android és a böngésző beállításából olvasható ki)."
