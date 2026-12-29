@@ -706,6 +706,7 @@ fn find_field(ui: &mut Ui, text: &mut String, name: &str, spaces: bool) -> egui:
 
 fn find_replace(app: &mut App, ui: &mut Ui) {
     let mut st = std::mem::take(&mut app.find_state);
+    let was_objects = st.kind == 1;
     ui.horizontal(|ui| {
         ui.radio_value(&mut st.kind, 0, tr("dialog.find_text"))
             .rich_tip(crate::ui::tips::pair(
@@ -760,6 +761,9 @@ fn find_replace(app: &mut App, ui: &mut Ui) {
             "docker.find_field_desc",
         ));
     });
+    if st.kind == 1 {
+        object_names::sync_query(app, ui.ctx(), &mut st, !was_objects);
+    }
     if st.kind == 0 {
         ui.horizontal(|ui| {
             ui.label(tr("dialog.replace_with"));
@@ -787,15 +791,16 @@ fn find_replace(app: &mut App, ui: &mut Ui) {
             ))
             .clicked()
         {
-            st.results = if st.kind == 1 {
-                object_names::matches(app, &st)
+            if st.kind == 1 {
+                object_names::find(app, ui.ctx(), &mut st, false);
             } else {
-                crate::export::find_shapes(app, &st.find, st.kind, st.match_case, st.whole_word)
-            };
-            if !st.results.is_empty() {
-                st.cursor = (st.cursor + 1) % st.results.len();
-                let id = st.results[st.cursor];
-                app.select(vec![id]);
+                st.results =
+                    crate::export::find_shapes(app, &st.find, st.kind, st.match_case, st.whole_word);
+                if !st.results.is_empty() {
+                    st.cursor = (st.cursor + 1) % st.results.len();
+                    let id = st.results[st.cursor];
+                    app.select(vec![id]);
+                }
             }
         }
         if ui
@@ -806,12 +811,13 @@ fn find_replace(app: &mut App, ui: &mut Ui) {
             ))
             .clicked()
         {
-            st.results = if st.kind == 1 {
-                object_names::matches(app, &st)
+            if st.kind == 1 {
+                object_names::find(app, ui.ctx(), &mut st, true);
             } else {
-                crate::export::find_shapes(app, &st.find, st.kind, st.match_case, st.whole_word)
-            };
-            app.select(st.results.clone());
+                st.results =
+                    crate::export::find_shapes(app, &st.find, st.kind, st.match_case, st.whole_word);
+                app.select(st.results.clone());
+            }
         }
         if st.kind == 0 {
             if ui
