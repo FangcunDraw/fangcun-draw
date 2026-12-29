@@ -294,7 +294,7 @@ fn draw_view_box(app: &App, painter: &egui::Painter, canvas: ERect, scene: Rect,
     let a = page_to_mini(scene, mini, Point::new(visible.x0, visible.y1));
     let b = page_to_mini(scene, mini, Point::new(visible.x1, visible.y0));
     let r = ERect::from_two_pos(a, b);
-    let accent = Tokens::ACCENT;
+    let accent = Tokens::accent();
     painter.rect_filled(
         r,
         0.0,

@@ -1300,7 +1300,7 @@ pub(crate) fn tab_icon(tab: DockerTab) -> Option<TabIcon> {
                     c + egui::vec2(x, -1.5 - 4.0 * (t * std::f32::consts::TAU).sin())
                 })
                 .collect();
-            p.add(egui::Shape::line(pts, egui::Stroke::new(1.5, Tokens::ACCENT)));
+            p.add(egui::Shape::line(pts, egui::Stroke::new(1.5, Tokens::accent())));
         }),
         DockerTab::Shelf => Some(|p, r| {
             // An open tray holding a sheet.
@@ -3760,7 +3760,7 @@ fn card_header(app: &mut App, ui: &mut Ui, id: &str, title: &str, searching: boo
                 ne: 0,
                 se: 0,
             },
-            Tokens::ACCENT.gamma_multiply(amount),
+            Tokens::accent().gamma_multiply(amount),
         );
     }
     let c = egui::pos2(rect.left() + 10.0, rect.center().y);
@@ -3787,7 +3787,7 @@ fn card_header(app: &mut App, ui: &mut Ui, id: &str, title: &str, searching: boo
                 egui::pos2(rect.right() - 10.0, rect.center().y),
                 egui::vec2(7.0, 7.0),
             );
-            ui.painter().rect_filled(r, 1.0, Tokens::ACCENT);
+            ui.painter().rect_filled(r, 1.0, Tokens::accent());
             ui.interact(r, ui.id().with(("style_mark", id)), egui::Sense::hover())
                 .rich_tip(trf("docker.style_from", &[("name", &name)]));
         }
@@ -4325,7 +4325,7 @@ fn fountain_editor(ui: &mut Ui, f: &mut Fountain) -> bool {
                     ui.allocate_exact_size(egui::vec2(34.0, 20.0), egui::Sense::click());
                 gradient_swatch(ui.painter(), r, &current);
                 let line = if resp.hovered() {
-                    crate::theme::Tokens::ACCENT
+                    crate::theme::Tokens::accent()
                 } else {
                     crate::theme::Tokens::border()
                 };
@@ -4351,7 +4351,7 @@ fn fountain_editor(ui: &mut Ui, f: &mut Fountain) -> bool {
                             gradient_swatch(ui.painter(), r, &stops);
                         }
                         let line = if resp.hovered() {
-                            crate::theme::Tokens::ACCENT
+                            crate::theme::Tokens::accent()
                         } else {
                             crate::theme::Tokens::border()
                         };
@@ -5878,7 +5878,7 @@ fn outline_editor_mixed(
                                     ui.painter().rect_stroke(
                                         r.rect.expand(2.0),
                                         0.0,
-                                        egui::Stroke::new(1.0, Tokens::ACCENT),
+                                        egui::Stroke::new(1.0, Tokens::accent()),
                                         egui::StrokeKind::Outside,
                                     );
                                 }

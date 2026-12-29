@@ -620,7 +620,7 @@ fn sorter_thumb(
             ui.painter().rect_stroke(
                 rect.expand(5.0),
                 3.0,
-                egui::Stroke::new(2.0, Tokens::ACCENT),
+                egui::Stroke::new(2.0, Tokens::accent()),
                 egui::StrokeKind::Outside,
             );
         }
@@ -847,7 +847,7 @@ pub fn page_sorter(app: &mut App, ui: &mut Ui) {
             if let Some(r) = r {
                 let x = if s < rects.len() { r.left() - gap / 2.0 } else { r.right() + gap / 2.0 };
                 let y = if s < rects.len() { r.top() - gap / 2.0 } else { r.bottom() + gap / 2.0 };
-                let stroke = egui::Stroke::new(3.0, Tokens::ACCENT);
+                let stroke = egui::Stroke::new(3.0, Tokens::accent());
                 let painter = ui.ctx().layer_painter(egui::LayerId::new(
                     egui::Order::Foreground,
                     drag_id,
@@ -863,7 +863,7 @@ pub fn page_sorter(app: &mut App, ui: &mut Ui) {
                         egui::Align2::LEFT_TOP,
                         "+",
                         egui::FontId::proportional(18.0),
-                        Tokens::ACCENT,
+                        Tokens::accent(),
                     );
                 }
             }

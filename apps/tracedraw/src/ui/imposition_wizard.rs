@@ -166,7 +166,7 @@ fn sketch(ui: &mut Ui, job: Job, plan: FitPlan, number: u32) {
         p.rect_stroke(
             cell.shrink(pixels(job.bleed)),
             0.0,
-            Stroke::new(1.0, Tokens::ACCENT),
+            Stroke::new(1.0, Tokens::accent()),
             StrokeKind::Inside,
         );
     };

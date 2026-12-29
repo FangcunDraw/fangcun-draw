@@ -131,7 +131,7 @@ pub fn reference_row(
                     ui.painter().rect_stroke(
                         response.rect.shrink(1.0),
                         2.0,
-                        egui::Stroke::new(2.0, Tokens::ACCENT),
+                        egui::Stroke::new(2.0, Tokens::accent()),
                         egui::epaint::StrokeKind::Inside,
                     );
                 }

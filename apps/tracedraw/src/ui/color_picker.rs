@@ -851,7 +851,7 @@ pub fn precise_editor(ui: &mut Ui, id: Id, c: &mut Color, before: Color) -> bool
             for model in ["RGB", "CMYK", "HSB", "Lab"] {
                 let mut vals = channel_values(*c, model);
                 let label = egui::RichText::new(model).strong();
-                ui.label(if model == own { label.color(Tokens::ACCENT) } else { label });
+                ui.label(if model == own { label.color(Tokens::accent()) } else { label });
                 let mut edited = false;
                 for (k, ch) in CHANNELS.iter().filter(|ch| ch.model == model).enumerate() {
                     ui.label(egui::RichText::new(ch.name).color(Tokens::text_dim()));

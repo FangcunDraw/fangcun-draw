@@ -55,7 +55,7 @@ fn pill(
         painter.hline(
             (area.left() + 6.)..=(area.right() - 6.),
             area.bottom() - 1.,
-            egui::Stroke::new(2., Tokens::ACCENT),
+            egui::Stroke::new(2., Tokens::accent()),
         );
     }
     if response.has_focus() {

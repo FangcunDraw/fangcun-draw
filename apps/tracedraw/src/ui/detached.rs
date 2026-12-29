@@ -348,7 +348,7 @@ fn strip(app: &App, ui: &mut Ui, i: usize, active: bool) -> Option<Ask> {
             Pos2::new(row.right(), row.bottom() + 1.0),
         ),
         0.0,
-        Tokens::ACCENT,
+        Tokens::accent(),
     );
     if back_resp.clicked() {
         return Some(Ask::Back);

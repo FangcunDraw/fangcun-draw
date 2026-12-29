@@ -2548,7 +2548,7 @@ fn card(
     let resp = ui.interact(card, id, Sense::click_and_drag());
     let p = ui.painter_at(rect);
     let (fill, line) = if picked {
-        (Tokens::selected_row(), Tokens::ACCENT)
+        (Tokens::selected_row(), Tokens::accent())
     } else if resp.hovered() {
         (Tokens::hovered_row(), Tokens::border())
     } else {

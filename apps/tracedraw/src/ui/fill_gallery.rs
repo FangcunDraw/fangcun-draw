@@ -146,7 +146,7 @@ pub fn fill_gallery(app: &mut App, ui: &mut Ui) {
             let (r, resp) = ui.allocate_exact_size(egui::vec2(SWATCH, SWATCH), Sense::click());
             paint_swatch(ui, r, &doc, &g.fill);
             let stroke = if picked == Some(i) {
-                egui::Stroke::new(2.0, crate::theme::Tokens::ACCENT)
+                egui::Stroke::new(2.0, crate::theme::Tokens::accent())
             } else {
                 egui::Stroke::new(1.0, crate::theme::Tokens::control_border())
             };

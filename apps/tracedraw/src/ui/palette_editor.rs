@@ -886,7 +886,7 @@ fn swatch_grid(ui: &mut egui::Ui, st: &mut PaletteEditorState, read_only: bool) 
                     ui.painter().rect_stroke(
                         rect,
                         2.0,
-                        egui::Stroke::new(2.0, Tokens::ACCENT),
+                        egui::Stroke::new(2.0, Tokens::accent()),
                         egui::StrokeKind::Outside,
                     );
                     ui.painter().rect_stroke(
@@ -937,7 +937,7 @@ fn swatch_grid(ui: &mut egui::Ui, st: &mut PaletteEditorState, read_only: bool) 
                     egui::pos2(x, r.top() - 1.0),
                     egui::pos2(x, r.bottom() + 1.0),
                 ],
-                egui::Stroke::new(2.0, Tokens::ACCENT),
+                egui::Stroke::new(2.0, Tokens::accent()),
             );
         }
     }

@@ -802,7 +802,7 @@ fn paint_own_mark(ui: &Ui, row: &egui::Response, label_x: f32, label: &str) {
         f.layout_no_wrap(
             label.to_string(),
             egui::FontId::proportional(FONT),
-            Tokens::ACCENT,
+            Tokens::accent(),
         )
         .size()
         .x
@@ -811,7 +811,7 @@ fn paint_own_mark(ui: &Ui, row: &egui::Response, label_x: f32, label: &str) {
     let color = if lit {
         crate::theme::on_highlight()
     } else {
-        Tokens::ACCENT
+        Tokens::accent()
     };
     let y = (row.rect.center().y + FONT * 0.5 + 3.5).min(row.rect.bottom() - 1.0);
     let (x0, x1) = (row.rect.left() + label_x, row.rect.left() + label_x + width);
@@ -829,7 +829,7 @@ fn paint_own_mark(ui: &Ui, row: &egui::Response, label_x: f32, label: &str) {
 /// The mark of a new row: a small accent disc at the row's right end.
 fn paint_new_mark(ui: &Ui, row: egui::Rect) {
     let c = egui::pos2(row.right() - 8.0, row.center().y);
-    ui.painter().circle_filled(c, 3.5, Tokens::ACCENT);
+    ui.painter().circle_filled(c, 3.5, Tokens::accent());
 }
 
 pub(crate) fn item_text(
@@ -4000,7 +4000,7 @@ pub fn menu_bar(app: &mut App, ui: &mut Ui) {
                     ui.painter().circle_filled(
                         egui::pos2(r.rect.right() - 3.0, r.rect.top() + 4.0),
                         3.0,
-                        Tokens::ACCENT,
+                        Tokens::accent(),
                     );
                 }
                 r

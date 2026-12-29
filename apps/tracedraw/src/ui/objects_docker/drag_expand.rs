@@ -75,7 +75,7 @@ impl Target {
             ui.painter().rect_stroke(
                 self.rect.shrink(1.),
                 3.,
-                Stroke::new(2., Tokens::ACCENT),
+                Stroke::new(2., Tokens::accent()),
                 egui::StrokeKind::Inside,
             );
         }

@@ -250,7 +250,7 @@ fn anchor_buttons(ui: &mut Ui) -> Option<u8> {
             cell,
             1.0,
             if resp.hovered() {
-                Tokens::ACCENT
+                Tokens::accent()
             } else {
                 Tokens::panel()
             },
@@ -1700,13 +1700,13 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             if arranging {
                 for (n, r) in &pv.shown_cells {
                     if Some(*n) == pv.arrange_from {
-                        p.rect_filled(*r, 0.0, Tokens::ACCENT.gamma_multiply(0.18));
+                        p.rect_filled(*r, 0.0, Tokens::accent().gamma_multiply(0.18));
                     }
                     if Some(*n) == arrange_to && arrange_to != pv.arrange_from {
                         p.rect_stroke(
                             *r,
                             0.0,
-                            egui::Stroke::new(2.5, Tokens::ACCENT),
+                            egui::Stroke::new(2.5, Tokens::accent()),
                             egui::StrokeKind::Inside,
                         );
                     }
@@ -1718,7 +1718,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     p.rect_stroke(
                         *r,
                         0.0,
-                        egui::Stroke::new(1.0, Tokens::ACCENT.gamma_multiply(0.35)),
+                        egui::Stroke::new(1.0, Tokens::accent().gamma_multiply(0.35)),
                         egui::StrokeKind::Middle,
                     );
                 }
@@ -1730,7 +1730,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 p.rect_stroke(
                     r,
                     0.0,
-                    egui::Stroke::new(1.0, Tokens::ACCENT),
+                    egui::Stroke::new(1.0, Tokens::accent()),
                     egui::StrokeKind::Middle,
                 );
                 for (k, h) in &handles {
@@ -1739,7 +1739,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         hr,
                         0.0,
                         if handle == Some(*k) {
-                            Tokens::ACCENT
+                            Tokens::accent()
                         } else {
                             egui::Color32::WHITE
                         },
@@ -1747,7 +1747,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     p.rect_stroke(
                         hr,
                         0.0,
-                        egui::Stroke::new(1.0, Tokens::ACCENT),
+                        egui::Stroke::new(1.0, Tokens::accent()),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -1778,7 +1778,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 let width = if edge == Some(i) { 2.0 } else { 1.0 };
                 p.extend(egui::Shape::dashed_line(
                     &[a, b],
-                    egui::Stroke::new(width, Tokens::ACCENT),
+                    egui::Stroke::new(width, Tokens::accent()),
                     5.0,
                     4.0,
                 ));
@@ -1825,11 +1825,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             // The zoom tool's box.
             if let Some((a, b)) = pv.marquee {
                 let r = egui::Rect::from_two_pos(a, b);
-                p.rect_filled(r, 0.0, Tokens::ACCENT.gamma_multiply(0.12));
+                p.rect_filled(r, 0.0, Tokens::accent().gamma_multiply(0.12));
                 p.rect_stroke(
                     r,
                     0.0,
-                    egui::Stroke::new(1.0, Tokens::ACCENT),
+                    egui::Stroke::new(1.0, Tokens::accent()),
                     egui::StrokeKind::Middle,
                 );
             }
@@ -1964,7 +1964,7 @@ pub fn pages_to_print(sheets: usize, st: &PrintState, inks: &[bool]) -> usize {
 /// sheet's frame (#3242).
 fn thumb_frame(shown: bool) -> (egui::Stroke, egui::StrokeKind) {
     let stroke = if shown {
-        egui::Stroke::new(2.0, Tokens::ACCENT)
+        egui::Stroke::new(2.0, Tokens::accent())
     } else {
         egui::Stroke::new(1.0, Tokens::text_dim())
     };
@@ -2050,7 +2050,7 @@ fn strip_panel(app: &App, ui: &mut Ui, pv: &mut PrintPreview) {
                                 (i + 1).to_string(),
                                 egui::FontId::proportional(11.0),
                                 if shown {
-                                    Tokens::ACCENT
+                                    Tokens::accent()
                                 } else {
                                     Tokens::text_dim()
                                 },
@@ -2203,7 +2203,7 @@ fn paint_rulers(
         }
     }
     if let Some(at) = pointer {
-        let mark = egui::Stroke::new(1.0, Tokens::ACCENT);
+        let mark = egui::Stroke::new(1.0, Tokens::accent());
         p.line_segment(
             [egui::pos2(at.x, top.top()), egui::pos2(at.x, top.bottom())],
             mark,

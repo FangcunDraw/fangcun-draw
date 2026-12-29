@@ -326,7 +326,7 @@ fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
                 let ink = if chars > MAX_PROMPT {
                     Tokens::error()
                 } else {
-                    Tokens::ACCENT
+                    Tokens::accent()
                 };
                 ui.painter()
                     .add(egui::Shape::line(points, egui::Stroke::new(1.5, ink)));
@@ -335,7 +335,7 @@ fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
         },
     );
     card.frame.stroke.color = if edit.has_focus() && edit.enabled() {
-        Tokens::ACCENT
+        Tokens::accent()
     } else if edit.hovered() && edit.enabled() {
         crate::theme::link_color()
     } else {
@@ -2137,9 +2137,9 @@ fn tile(
     let p = ui.painter();
     paint(p, pic);
     let stroke = if on {
-        egui::Stroke::new(2.0, Tokens::ACCENT)
+        egui::Stroke::new(2.0, Tokens::accent())
     } else if resp.hovered() {
-        egui::Stroke::new(1.0, Tokens::ACCENT)
+        egui::Stroke::new(1.0, Tokens::accent())
     } else {
         egui::Stroke::new(1.0, Tokens::border())
     };
@@ -2149,7 +2149,7 @@ fn tile(
         egui::Align2::CENTER_TOP,
         name,
         egui::FontId::proportional(10.0),
-        if on { Tokens::ACCENT } else { Tokens::text() },
+        if on { Tokens::accent() } else { Tokens::text() },
     );
     resp.rich_tip(name)
 }

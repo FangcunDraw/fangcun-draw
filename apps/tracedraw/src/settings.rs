@@ -923,6 +923,8 @@ pub struct Settings {
     /// "medium_dark" or "dark".
     #[serde(default)]
     pub theme: String,
+    /// Index into the append-only interface accent palette.
+    pub accent: u8,
     /// Where the toolbox, palette, toolbars and status bar sit.
     #[serde(default)]
     pub bars: crate::ui::bars::BarLayout,
@@ -4187,6 +4189,7 @@ impl Default for Settings {
             docker_tabs_icons_only: false,
             grid_presets: Vec::new(),
             theme: String::new(),
+            accent: 0,
             bars: crate::ui::bars::BarLayout::default(),
             bar_items: Default::default(),
             context_menus: ContextMenuPreferences::default(),

@@ -62,7 +62,7 @@ fn segment(ui: &mut Ui, rect: Rect, mode: Option<Mode>, selected: bool) -> egui:
             rect,
             5.,
             if selected {
-                Tokens::ACCENT
+                Tokens::accent()
             } else {
                 Tokens::tab_active()
             },

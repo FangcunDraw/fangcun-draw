@@ -58,7 +58,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> egui::Response {
                     if app.engine.step_in_effect(entry.step) {
                         super::timeline_row(
                             ui,
-                            Tokens::ACCENT,
+                            Tokens::accent(),
                             RichText::new(summary).size(12.0).color(Tokens::text()),
                         );
                     } else {
