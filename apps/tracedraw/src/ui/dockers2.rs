@@ -500,6 +500,7 @@ fn color_styles(app: &mut App, ui: &mut Ui) {
 }
 
 mod style_cards;
+mod object_names;
 
 /// Keep creation and the styles accessible above the defaults.
 fn object_styles(app: &mut App, ui: &mut Ui) {
@@ -843,6 +844,9 @@ fn find_replace(app: &mut App, ui: &mut Ui) {
             }
         }
     });
+    if st.kind == 1 {
+        object_names::show(app, ui, &mut st);
+    }
     ui.label(trf(
         "dialog.found_n",
         &[("n", &st.results.len().to_string())],
