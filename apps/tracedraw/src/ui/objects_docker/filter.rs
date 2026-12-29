@@ -30,6 +30,7 @@ fn label(kind: LayerFilterKind) -> &'static str {
 pub(super) fn show(ui: &mut Ui) {
     let id = egui::Id::new(LAYER_FILTER);
     let mut filter = read(ui);
+    let mut tag = super::tags::selected(ui).map(|[r, g, b]| tracedraw_core::Color::rgb8(r, g, b));
     filter.search = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
@@ -44,7 +45,7 @@ pub(super) fn show(ui: &mut Ui) {
         filter.search.retain(|c| !c.is_control());
         let button = ui.add_sized(
             [24.0, 22.0],
-            egui::Button::new("").selected(!filter.kinds.is_empty()),
+            egui::Button::new("").selected(!filter.kinds.is_empty() || tag.is_some()),
         );
         let title = tr("docker.filter_by");
         button.widget_info(|| {
@@ -60,6 +61,9 @@ pub(super) fn show(ui: &mut Ui) {
         egui::Popup::menu(&button)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
+                ui.label(tr("docker.layer_color"));
+                super::tags::palette(ui, &mut tag);
+                ui.separator();
                 for &kind in LayerFilterKind::ALL {
                     if kind == LayerFilterKind::Locked {
                         ui.separator();
@@ -74,11 +78,15 @@ pub(super) fn show(ui: &mut Ui) {
                     }
                 }
             });
-        let names = filter
+        let mut names = filter
             .kinds
             .iter()
             .map(|&k| tr(label(k)))
             .collect::<Vec<_>>();
+        if let Some(color) = tag {
+            let [r, g, b] = color.to_rgb8();
+            names.push(format!("{} #{r:02X}{g:02X}{b:02X}", tr("docker.layer_color")));
+        }
         button.rich_tip(if names.is_empty() {
             title
         } else {
@@ -86,15 +94,17 @@ pub(super) fn show(ui: &mut Ui) {
         });
         if ui
             .add_enabled(
-                !filter.is_default() || !filter.search.is_empty(),
+                tag.is_some() || !filter.is_default() || !filter.search.is_empty(),
                 egui::Button::new("×"),
             )
             .rich_tip(tr("docker.clear"))
             .clicked()
         {
             filter = filter.clear();
+            tag = None;
         }
     });
+    super::tags::store(ui, tag.map(|c| c.to_rgb8()));
     ui.data_mut(|d| {
         d.insert_temp(id, std::mem::take(&mut filter.search));
         d.insert_temp(egui::Id::new(KINDS), filter);
@@ -196,6 +206,40 @@ mod tests {
         SHOWN_ROWS.with(|rows| rows.borrow_mut().clear());
         objects_docker(app, ui);
         SHOWN_ROWS.with(|rows| rows.borrow().iter().map(|r| r.0).collect())
+    }
+
+    #[test]
+    fn layer_colour_intersects_search_and_kind_without_editing() {
+        let mut app = App::headless();
+        let shape = app.new_shape(ShapeKind::Rect {
+            rect: tracedraw_core::Rect::new(0., 0., 12., 8.),
+            radius: 0.,
+            corners: None,
+        }).unwrap();
+        app.run(Command::SetShapeName { shape, name: Some("Logo".into()) });
+        let layer = app.active_layer().unwrap();
+        app.run(Command::SetLayerColor {
+            layer,
+            color: Some(tracedraw_core::Color::rgb8(0, 0, 255)),
+        });
+        app.select(vec![]);
+        let revision = app.engine.revision();
+        let ctx = crate::theme::ui_context();
+        for (tag, query, kind, visible) in [
+            (Some([0, 0, 255]), "logo", Some(LayerFilterKind::Shape), true),
+            (Some([0, 0, 255]), "logo", Some(LayerFilterKind::Image), false),
+            (Some([0, 0, 255]), "absent", None, false),
+            (Some([220, 58, 62]), "logo", None, false),
+            (None, "logo", None, true),
+        ] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(230.);
+                super::super::tags::store(ui, tag);
+                assert_eq!(draw(ui, &mut app, query, kind).contains(&shape), visible);
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(app.engine.revision(), revision);
     }
 
     #[test]
