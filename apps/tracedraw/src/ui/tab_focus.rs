@@ -14,9 +14,9 @@
 //! focused, Tab goes to the first input box of the window on top (Shift+
 //! Tab to its last). The main window counts as one window without its
 //! menu bar: Tab never lands there, and with nothing focused and no
-//! window open it stays with the drawing (Tab steps through the
-//! objects). The next frame puts the focus there before anything is
-//! drawn, as egui's own move (a Shift+Tab, a Tab past the last widget)
+//! window open it enters Get Started or stays with the drawing (Tab
+//! steps through objects). The next frame puts the focus there before
+//! anything is drawn, as egui's own move (Shift+Tab or past the end)
 //! lands only then. A control that keeps Tab for itself (a code editor
 //! typing a tab) keeps the focus; with a menu or a list open nothing
 //! changes. See `docs/behavior/shortcuts.md`, Modal dialogs.
@@ -46,6 +46,20 @@ fn menu_bar_id() -> Id {
     Id::new("tab_focus_menu_bar")
 }
 
+fn welcome_id() -> Id {
+    Id::new("tab_focus_welcome")
+}
+
+/// The Get Started page shares the background layer with the drawing.
+/// Keep its first and last enabled actions for this frame only.
+pub(super) fn set_welcome_actions(ctx: &Context, actions: &[egui::Response]) {
+    let mut enabled = actions.iter().filter(|r| r.enabled());
+    if let Some(first) = enabled.next() {
+        let last = enabled.next_back().unwrap_or(first);
+        ctx.data_mut(|d| d.insert_temp(welcome_id(), (first.id, last.id)));
+    }
+}
+
 /// Takes over a move egui still hands to the next widget drawn.
 fn sink_id() -> Id {
     Id::new("tab_focus_sink")
@@ -63,6 +77,7 @@ pub fn set_menu_bar(ctx: &Context, rect: Rect) {
 /// kept for [`end`].
 pub fn begin(ctx: &Context) {
     let pending = ctx.data_mut(|d| {
+        d.remove::<(Id, Id)>(welcome_id());
         let p = d.get_temp::<Pending>(pending_id());
         d.remove::<Pending>(pending_id());
         p
@@ -90,26 +105,27 @@ pub fn begin(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(start_id(), focused));
 }
 
-/// Tab (false) or Shift+Tab (true) pressed this frame, from the raw
-/// events (a key handler may have taken the Tab already).
+/// Forward (false) or backward (true) navigation. On macOS Ctrl can be
+/// held without Command, so shift_only() would also match Ctrl+Shift+Tab.
+pub(crate) fn navigation_tab(event: &egui::Event) -> Option<bool> {
+    let egui::Event::Key {
+        key: egui::Key::Tab,
+        pressed: true,
+        modifiers,
+        ..
+    } = event else {
+        return None;
+    };
+    match *modifiers {
+        egui::Modifiers::NONE => Some(false),
+        egui::Modifiers::SHIFT => Some(true),
+        _ => None,
+    }
+}
+
+/// Read raw events because a key handler may have taken the Tab already.
 fn tab_pressed(ctx: &Context) -> Option<bool> {
-    ctx.input(|i| {
-        i.raw.events.iter().rev().find_map(|e| match e {
-            egui::Event::Key {
-                key: egui::Key::Tab,
-                pressed: true,
-                modifiers,
-                ..
-            } if !modifiers.any() => Some(false),
-            egui::Event::Key {
-                key: egui::Key::Tab,
-                pressed: true,
-                modifiers,
-                ..
-            } if modifiers.shift_only() => Some(true),
-            _ => None,
-        })
-    })
+    ctx.input(|i| i.raw.events.iter().rev().find_map(navigation_tab))
 }
 
 /// The next widget in a layer's Tab order (`back`: the previous one),
@@ -252,8 +268,10 @@ pub fn end(ctx: &Context) {
         return;
     };
     let to = if start.is_none() && layer == LayerId::background() {
-        // No window: the drawing keeps Tab.
-        None
+        // An open window takes priority. Otherwise the drawing keeps
+        // Tab unless the Get Started page is visible in its place.
+        ctx.data(|d| d.get_temp::<(Id, Id)>(welcome_id()))
+            .map(|(first, last)| if back { last } else { first })
     } else {
         let inputs: Vec<bool> = list
             .iter()
