@@ -6329,6 +6329,7 @@ tpl.my_templates = "Moje szablony" # mt
 tpl.all_categories = "Wszystkie kategorie" # mt
 tpl.none_found = "Żaden szablon nie pasuje." # mt
 tpl.thumbnail_size = "Rozmiar" # mt
+tpl.preview_hint = "Click to preview, double-click to create a document"
 tpl.show_details = "Pokaż szczegóły szablonu" # mt
 tpl.open = "Otwórz" # mt
 tpl.no_selection = "Brak zaznaczenia" # mt
