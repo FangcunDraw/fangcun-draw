@@ -230,6 +230,25 @@ pub(crate) fn is_paste_key(key: egui::Key, mods: Modifiers) -> bool {
     key == Key::Paste || (mods.command && key == Key::V) || (mods.shift && key == Key::Insert)
 }
 
+/// Reserve only the Welcome Screen's navigation presses. Modified shortcuts
+/// and other events in the same frame still go to their usual handlers.
+fn reserve_welcome_tab(events: &mut Vec<egui::Event>) {
+    events.retain(|event| crate::ui::tab_focus::navigation_tab(event).is_none());
+}
+
+/// Only physical Control+Tab (with or without Shift), never macOS Command+Tab.
+fn document_tab(event: &egui::Event) -> bool {
+    matches!(
+        event,
+        egui::Event::Key {
+            key: Key::Tab,
+            pressed: true,
+            modifiers,
+            ..
+        } if modifiers.ctrl && !modifiers.alt && !modifiers.mac_cmd
+    )
+}
+
 /// The presses of the align and distribute keys (L, R, T, B, E, C, P,
 /// plain or with Shift, and Shift+A) that come after a press or release
 /// of a pointer button among `events` (see D#5149), with their releases.
@@ -6314,7 +6333,59 @@ impl App {
         })
     }
 
+    // A cell or text edit can stay active behind the assistant. egui has
+    // already dropped focus on Escape. Hide only the assistant's presses
+    // from the editor, then give them back for the panel's normal IME and
+    // preview handling. Other keys in this frame still reach the editor.
+    fn editor_keys<T>(
+        &mut self,
+        ctx: &egui::Context,
+        edit: fn(&mut Self, &egui::Context) -> T,
+    ) -> T {
+        let mut first = false;
+        let presses: Vec<_> = ctx.input(|i| {
+            i.events
+                .iter()
+                .enumerate()
+                .filter_map(|(index, event)| match event {
+                    egui::Event::Key {
+                        key: Key::Escape,
+                        pressed: true,
+                        modifiers,
+                        repeat,
+                        ..
+                    } if modifiers.is_none() => {
+                        first |= !*repeat;
+                        Some((index, event.clone()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        });
+        // For a held key reserve consumes the repeat itself.
+        if presses.is_empty()
+            || egui::Popup::is_any_open(ctx)
+            || !crate::ui::assistant_docker::escape::reserve(self, ctx, first)
+            || !first
+        {
+            return edit(self, ctx);
+        }
+        ctx.input_mut(|i| {
+            for &(index, _) in presses.iter().rev() {
+                i.events.remove(index);
+            }
+        });
+        let result = edit(self, ctx);
+        ctx.input_mut(|i| {
+            for (index, event) in presses {
+                i.events.insert(index.min(i.events.len()), event);
+            }
+        });
+        result
+    }
+
     pub fn keyboard(&mut self, ctx: &egui::Context) {
+        crate::ui::assistant_docker::escape::release(ctx);
         // The pen's pressure, which the raw input hook read from this
         // frame's touch events, before the tools see the pointer (#850).
         self.pen_pressure = crate::pen::pressure(ctx);
@@ -6358,22 +6429,54 @@ impl App {
             return;
         }
         let dialog_open = !matches!(self.dialog, crate::ui::dialogs::Dialog::None);
+        // Let the usual shortcut dispatcher handle Ctrl+Tab (including
+        // custom bindings), ahead of the hidden drawing and Welcome buttons.
+        let welcome_document_tab = self.show_welcome
+            && !dialog_open
+            && ctx.input(|i| i.events.iter().any(document_tab))
+            && !ctx.text_edit_focused()
+            && ctx.memory(|m| m.top_modal_layer().is_none());
+        if welcome_document_tab {
+            ctx.memory_mut(|m| {
+                // egui may already have queued a backwards move for Ctrl+Shift+Tab.
+                m.move_focus(egui::FocusDirection::None);
+                if self.docs.len() > 1 {
+                    if let Some(id) = m.focused() {
+                        m.surrender_focus(id);
+                    }
+                }
+            });
+        }
+        // Switching to Welcome can leave a text or table edit active behind it.
+        // tab_focus still reads the original key from raw.events.
+        if self.show_welcome
+            && !dialog_open
+            && (self.text_edit.is_some() || self.table_edit.is_some())
+            && !ctx.egui_wants_keyboard_input()
+        {
+            ctx.input_mut(|i| reserve_welcome_tab(&mut i.events));
+        }
         // Table cell typing has priority while a cell is active (not
         // behind a dialog, which owns the keyboard, nor while a field has
         // the keyboard: a font size typed into the property bar went into
         // the cell, in place of its selected text, #2328).
         if !dialog_open
+            && !welcome_document_tab
             && !ctx.egui_wants_keyboard_input()
             && self.table_edit.is_some()
             // The Shape tool picks cells too and shows the caret in
             // the one it picked: what is typed goes there (#5697).
             && matches!(self.tool, Tool::Table | Tool::Text | Tool::Shape)
-            && self.table_keyboard(ctx)
+            && self.editor_keys(ctx, Self::table_keyboard)
         {
             return;
         }
         // A picture edited in place has the keys while no field has them.
-        if !dialog_open && !ctx.egui_wants_keyboard_input() && self.pixel_edit.is_some() {
+        if !dialog_open
+            && !welcome_document_tab
+            && !ctx.egui_wants_keyboard_input()
+            && self.pixel_edit.is_some()
+        {
             self.pixel_edit_keys(ctx);
             return;
         }
@@ -6439,7 +6542,7 @@ impl App {
         }
         // Measures typed while a shape or line is drawn (#6290): before
         // the keys pick tools or nudge.
-        if !dialog_open && self.text_edit.is_none() {
+        if !dialog_open && !welcome_document_tab && self.text_edit.is_none() {
             self.measure_keys(ctx);
         }
         // An align or distribute key pressed right after a click, both
@@ -6449,7 +6552,11 @@ impl App {
         // It waits for the next frame, when the click has selected
         // (D#5149: two objects selected quickly and C pressed at once
         // sent one to the page's centre).
-        if self.text_edit.is_none() && !dialog_open && self.curve.is_none() {
+        if !welcome_document_tab
+            && self.text_edit.is_none()
+            && !dialog_open
+            && self.curve.is_none()
+        {
             let late = ctx.input(|i| align_keys_after_click(&i.events));
             if !late.is_empty() {
                 ctx.input_mut(|i| i.events.retain(|e| !late.contains(e)));
@@ -6472,7 +6579,7 @@ impl App {
             && ctx.input(|i| i.key_down(Key::Q) && i.modifiers.is_none());
         // Text typing has priority; the zoom keys, which type nothing,
         // still zoom (#1699).
-        if self.text_edit.is_some() && !dialog_open {
+        if self.text_edit.is_some() && !dialog_open && !welcome_document_tab {
             // Shift+F3 while typing: Text > Change Case for the text being
             // edited, which the editing ends and selects first (#2059);
             // characters selected in it stay selected and only they change,
@@ -6491,7 +6598,7 @@ impl App {
             if pasted_without_text.is_some() {
                 self.text_paste(None);
             }
-            self.text_keyboard(ctx);
+            self.editor_keys(ctx, Self::text_keyboard);
             return;
         }
         // A modal dialog owns the keyboard: Esc closes it, the rest is
@@ -6522,8 +6629,9 @@ impl App {
                 return;
             }
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                // The dialog owns this press, even if closing reveals a preview.
+                ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
                 if matches!(self.dialog, crate::ui::dialogs::Dialog::ConfirmClose) {
-                    ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
                     self.dialog = crate::ui::dialogs::Dialog::None;
                     self.answer_close_question(crate::unsaved_changes_guard::Choice::Cancel);
                     return;
@@ -6534,7 +6642,6 @@ impl App {
                 // does. The key is taken, or the dialog come back closed
                 // on the same Esc (#4289).
                 if let Some(back) = self.dialog_return.take() {
-                    ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
                     self.dialog = *back;
                 }
                 // Esc is Cancel for the options dialogs.
@@ -6573,7 +6680,12 @@ impl App {
             self.drag_copy = false;
             return;
         }
-        let input = ctx.input(|i| i.clone());
+        let mut input = ctx.input(|i| i.clone());
+        if welcome_document_tab {
+            // Only the switch bypasses the editor. A Delete in the same
+            // frame must not act on the drawing being brought forward.
+            input.events.retain(document_tab);
+        }
         // Each key press with the modifiers held when it happened (a quick
         // Ctrl+E can be released before the frame that sees it). Shortcuts
         // match the modifiers exactly, so Ctrl+Shift+Z is not also Ctrl+Z;
@@ -6615,7 +6727,7 @@ impl App {
                     ..
                 } => {
                     let modifiers = real_mods(*key, *modifiers);
-                    if crate::shortcuts::mac_kept_press(*key, modifiers) {
+                    if !welcome_document_tab && crate::shortcuts::mac_kept_press(*key, modifiers) {
                         return [None, None];
                     }
                     let kept = web_keys
@@ -6898,21 +7010,31 @@ impl App {
         }
         // Ctrl+Tab and Ctrl+Shift+Tab: the next and the previous document
         // tab, round the end (#2068, #2058).
-        if self.docs.len() > 1 {
-            let n = self.docs.len();
-            if pressed(Key::Tab, Modifiers::CTRL) {
-                self.switch_document((self.active_doc + 1) % n);
-            } else if pressed(Key::Tab, Modifiers::CTRL | Modifiers::SHIFT) {
-                self.switch_document((self.active_doc + n - 1) % n);
+        let next_doc = pressed(Key::Tab, Modifiers::CTRL);
+        let prev_doc = pressed(Key::Tab, Modifiers::CTRL | Modifiers::SHIFT);
+        let n = self.docs.len();
+        if (next_doc || prev_doc) && (n > 1 || welcome_document_tab) {
+            if n > 1 {
+                let offset = if next_doc { 1 } else { n - 1 };
+                self.switch_document((self.active_doc + offset) % n);
             }
+            // Neither a deferred alignment nor a paste inferred from a key
+            // release before dispatch belongs to the newly visible drawing
+            // (or the one still hidden behind Welcome with a single tab).
+            self.deferred_keys.clear();
+            return;
         }
         // With the Shape tool, Tab steps through the nodes of the curve.
         let shape_tool = self.tool == Tool::Shape;
-        if pressed(Key::Tab, Modifiers::NONE) && !(shape_tool && self.cycle_node(true)) {
-            self.cycle_selection(true);
-        }
-        if pressed(Key::Tab, Modifiers::SHIFT) && !(shape_tool && self.cycle_node(false)) {
-            self.cycle_selection(false);
+        // The first Tab on the Welcome Screen must not also select an
+        // object or a node in the drawing behind it.
+        if !self.show_welcome {
+            if pressed(Key::Tab, Modifiers::NONE) && !(shape_tool && self.cycle_node(true)) {
+                self.cycle_selection(true);
+            }
+            if pressed(Key::Tab, Modifiers::SHIFT) && !(shape_tool && self.cycle_node(false)) {
+                self.cycle_selection(false);
+            }
         }
         if pressed(Key::K, cmd) {
             self.break_apart();
@@ -7331,6 +7453,11 @@ impl App {
         // Esc with a crop area waiting only clears it.
         if pressed(Key::Escape, Modifiers::NONE)
             && !egui::Popup::is_any_open(ctx)
+            && !crate::ui::assistant_docker::escape::reserve(
+                self,
+                ctx,
+                first_pressed(Key::Escape, Modifiers::NONE),
+            )
             && self.crop_area.take().is_none()
         {
             // A curve being drawn is finished as it stands, the segment
@@ -7921,6 +8048,21 @@ mod paste_shortcut_tests {
         }
     }
 
+    #[test]
+    fn welcome_navigation_keeps_document_shortcuts_and_other_events() {
+        let keep = vec![
+            key_event(Key::Tab, true, Modifiers::CTRL),
+            key_event(Key::Tab, true, Modifiers::CTRL | Modifiers::SHIFT),
+            key_event(Key::ArrowRight, true, Modifiers::NONE),
+            key_event(Key::Tab, false, Modifiers::NONE),
+        ];
+        let mut events = keep.clone();
+        events.insert(0, key_event(Key::Tab, true, Modifiers::NONE));
+        events.insert(2, key_event(Key::Tab, true, Modifiers::SHIFT));
+        reserve_welcome_tab(&mut events);
+        assert_eq!(events, keep);
+    }
+
     fn frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>) {
         let input = egui::RawInput {
             screen_rect: Some(app.canvas_rect),
@@ -7929,6 +8071,82 @@ mod paste_shortcut_tests {
         };
         let mut output = ctx.run_ui(input, |_| app.keyboard(ctx));
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn assistant_escape_keeps_the_active_text_or_cell_edit_and_other_keys() {
+        use crate::app::DockerTab;
+        use crate::assistant::{movement::MoveDirection, panel_input, preview};
+        use crate::ui::assistant_docker;
+
+        for tool in [Tool::Text, Tool::Table] {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            app.settings.assistant_panel = true;
+            app.show_welcome = false;
+            app.open_docker(DockerTab::Assistant);
+            app.set_tool(tool);
+            if tool == Tool::Table {
+                let table = tracedraw_core::Table::new(Rect::new(10., 10., 130., 40.), 3, 4, None);
+                let id = app.new_shape(ShapeKind::Table(table)).unwrap();
+                app.select(vec![id]);
+                app.table_click(id, Point::new(12., 38.), false);
+                app.cell_insert("ab");
+            } else {
+                app.start_text(Point::new(10., 40.), None);
+                app.text_insert("ab");
+            }
+            app.assistant_move.distance_text = "10".into();
+            app.assistant_preview = Some(preview::build(&app, MoveDirection::Up, 10.).unwrap());
+            panel_input::remember_move_preview(&mut app);
+            let selection = app.selection.clone();
+            let revision = app.engine.revision();
+            let draw = |app: &mut App, events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(320., 4000.),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    app.keyboard(ui.ctx());
+                    assistant_docker::assistant(app, ui);
+                });
+                output.textures_delta.clear();
+            };
+            let id = egui::Id::new("assistant_instruction_box");
+            draw(&mut app, vec![]);
+            ctx.memory_mut(|m| m.request_focus(id));
+            draw(&mut app, vec![]);
+            assert!(ctx.memory(|m| m.has_focus(id)));
+            assert!(app.assistant_preview.is_some());
+            let escape = || key_event(Key::Escape, true, Modifiers::NONE);
+            let release = || key_event(Key::Escape, false, Modifiers::NONE);
+            draw(
+                &mut app,
+                vec![
+                    escape(),
+                    key_event(Key::ArrowLeft, true, Modifiers::NONE),
+                    key_event(Key::ArrowLeft, false, Modifiers::NONE),
+                ],
+            );
+            assert!(app.assistant_preview.is_none());
+            assert!(app.assistant_panel.last_batch.is_none());
+            assert_eq!(app.selection, selection);
+            assert_eq!(app.tool, tool);
+            assert_eq!(app.engine.revision(), revision);
+            draw(&mut app, vec![escape()]);
+            draw(&mut app, vec![release()]);
+            if tool == Tool::Table {
+                assert_eq!(app.table_edit.as_ref().expect("cell edit").caret, 1);
+            } else {
+                assert_eq!(app.text_edit.as_ref().expect("text edit").caret, 1);
+            }
+            draw(&mut app, vec![escape(), release()]);
+            assert!(app.text_edit.is_none() && app.table_edit.is_none());
+        }
     }
 
     fn picture() -> crate::clipboard::Handed {

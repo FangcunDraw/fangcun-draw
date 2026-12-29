@@ -10113,14 +10113,12 @@ mod tests {
     /// the text starts in the right-hand column.
     #[test]
     fn uneven_columns_take_their_own_widths_and_order() {
-        if !has_fonts() {
-            return;
-        }
-        let f = fonts();
+        // Keep word and space widths independent of system fallback fonts.
+        let f = system_with(&[SELAWIK]);
         let text = "word ".repeat(400);
         let lay = |para: &ParagraphStyle| {
             f.layout(&TextRequest {
-                spans: &[span(&text)],
+                spans: &[TextSpan::new(&text, "Selawik", 12.0)],
                 frame: Some(Size::new(100.0, 40.0)),
                 align: TextAlign::Left,
                 para,

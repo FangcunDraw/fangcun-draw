@@ -7,12 +7,16 @@ use crate::{
 use egui::Ui;
 use tracedraw_core::{Command, ShapeId};
 
+pub(super) fn matches(app: &App, st: &FindReplaceState) -> Vec<ShapeId> {
+    rows(app, st).into_iter().map(|row| row.0).collect()
+}
+
 fn rows(app: &App, st: &FindReplaceState) -> Vec<(ShapeId, String, String)> {
     if st.find.trim().is_empty() {
         return vec![];
     }
     let hits: std::collections::HashSet<_> =
-        crate::export::find_shapes(app, &st.find, 1, st.match_case, st.whole_word)
+        crate::export::find_shapes(app, &st.find, 1, false, false)
             .into_iter()
             .collect();
     let locked = app.locked_ids();
@@ -145,6 +149,16 @@ mod tests {
             kind: 1,
             ..Default::default()
         };
+        // Text-only switches are hidden in object mode.
+        st.match_case = true;
+        st.whole_word = true;
+        st.find = "post".into();
+        let hits = matches(&app, &st);
+        assert_eq!(hits.len(), 2);
+        assert!(ids.iter().all(|id| hits.contains(id)));
+        st.find = "  ".into();
+        assert!(matches(&app, &st).is_empty());
+        st.find = "Poster".into();
         let found = rows(&app, &st);
         assert_eq!(found.len(), 2);
         st.find = found[0].1.clone();

@@ -139,7 +139,7 @@ test("a damaged update or a worker lost during confirmation keeps the previous p
 // Cache.addAll commits all entries together. A missing file rejects the
 // installation. Any accidental network fetch during a visit fails this test.
 function worker(build, storage = new Map(), missing = "", root = scope) {
-  const absolute = (path) => new URL(path, root).href;
+  const absolute = (path) => new URL(path.url ?? path, root).href;
   const deployed = (id, version = "1.0") => script.replaceAll("@BUILD@", id).replaceAll("@VERSION@", version);
   const cache = {
     async keys() { return [...storage.keys()]; },
@@ -158,7 +158,10 @@ function worker(build, storage = new Map(), missing = "", root = scope) {
             files.set(url, self.online);
           }
         },
-        async put(path, response) { files.set(absolute(path), response); },
+        async put(path, response) {
+          if (self.full) throw new DOMException("Cache quota exceeded", "QuotaExceededError");
+          files.set(absolute(path), response);
+        },
         async delete(path) { return files.delete(absolute(path)); },
         async keys() { return [...files.keys()].map((url) => ({ url })); },
         async match(path) { return files.get(absolute(path)); },
@@ -186,6 +189,7 @@ function worker(build, storage = new Map(), missing = "", root = scope) {
       static error() { return "unavailable"; }
     },
     async fetch(path, options) {
+      if (path.url && self.asset) return self.asset(path);
       self.requests.push(path);
       assert.equal(path, "sw.js");
       assert.equal(options.cache, "no-store");
@@ -202,6 +206,47 @@ function worker(build, storage = new Map(), missing = "", root = scope) {
   const visit = (path) => dispatch("fetch", { request: { method: "GET", url: absolute(path) } });
   return { self, dispatch, visit };
 }
+
+for (const path of ["lang/zh-CN.toml", "fonts/NotoSansSC-VF.ttf", "fonts/fonts.json", "fonts/catalog.json"]) {
+  test(`${path} remains usable online when the cache is full`, async () => {
+    const { self, visit } = worker("A");
+    self.full = true;
+    self.asset = () => new Response("download");
+    assert.equal(await (await visit(path)).text(), "download");
+    self.asset = () => { throw Error("offline"); };
+    await assert.rejects(visit(path), /offline/);
+  });
+}
+
+test("downloaded languages and fonts can still be read from a full cache", async () => {
+  const { self, visit } = worker("A");
+  const paths = ["lang/zh-CN.toml", "fonts/NotoSansSC-VF.ttf"];
+  self.asset = ({ url }) => new Response(url);
+  for (const path of paths) await visit(path);
+  self.full = true;
+  self.asset = () => { throw Error("offline"); };
+  for (const path of paths) assert.equal(await (await visit(path)).text(), scope + path);
+});
+
+test("a failed cache write keeps the previous font list for offline use only", async () => {
+  const { self, visit } = worker("A");
+  const list = async () => (await visit("fonts/fonts.json")).text();
+  self.asset = () => new Response("old");
+  assert.equal(await list(), "old");
+  self.full = true;
+  self.asset = () => new Response("new");
+  assert.equal(await list(), "new");
+  self.asset = () => { throw Error("offline"); };
+  assert.equal(await list(), "old");
+});
+
+test("a full cache still blocks installation without the shell's ready marker", async () => {
+  const storage = new Map();
+  const { self, dispatch } = worker("A", storage);
+  self.full = true;
+  await assert.rejects(dispatch("install"), /Cache quota exceeded/);
+  assert.equal(storage.size, 0);
+});
 
 test("a waiting worker requires the only editor's explicit request, including installed windows", async () => {
   const files = new Map();

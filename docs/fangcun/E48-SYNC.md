@@ -25,7 +25,7 @@ python3 scripts/ci/sync_task_docs.py --write
 # 只读扫描 GitHub，输出“可能可更新状态”的建议（需 GITHUB_TOKEN）
 GITHUB_TOKEN=... python3 scripts/ci/sync_task_docs.py --github
 
-# 可选参数：--tasks / --roadmap / --handoff 指定路径，--repo owner/name（默认 mxl2498/fangcun-draw），
+# 可选参数：--tasks / --roadmap / --handoff 指定路径，--repo owner/name（默认 FangcunDraw/fangcun-draw），
 # --api-url（GitHub Enterprise 或本地测试），--branch（默认 main）
 ```
 

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::assistant::{
     intent::Intent,
+    movement::MoveDirection,
     panel_input::{self, ApplyOutcome, Notice},
     preview::PreviewState,
     preview_diff::{layout, DiffLayout},
@@ -13,6 +14,12 @@ use crate::assistant::{
 use crate::i18n::trf;
 use egui::RichText;
 use tracedraw_core::geometry::Rect;
+
+/// Keep the timeline arrow a fixed size in screen space, including reversed moves.
+fn move_arrow(direction: MoveDirection, distance_mm: f64) -> egui::Vec2 {
+    let (x, y) = direction.unit();
+    egui::vec2(x as f32, -y as f32) * (14.0 * distance_mm.signum() as f32)
+}
 
 fn step_label(index: usize, intent: Intent, count: usize) -> String {
     let i = (index + 1).to_string();
@@ -30,10 +37,18 @@ fn step_label(index: usize, intent: Intent, count: usize) -> String {
                 ("n", &n),
             ],
         ),
-        Intent::ScaleFont { factor } => trf(
-            "assistant.sequence_step_font",
-            &[("i", &i), ("factor", &format!("{factor:.2}")), ("n", &n)],
-        ),
+        Intent::ScaleFont { factor } => {
+            // Two decimal places in the card's percentage need four in the multiplier.
+            let mut shown = egui::emath::format_with_decimals_in_range(factor, 2..=4);
+            // Typed percentages can be finer. Never label a real change as 1.00.
+            if factor != 1.0 && shown.trim_end_matches('0') == "1." {
+                shown = factor.to_string();
+            }
+            trf(
+                "assistant.sequence_step_font",
+                &[("i", &i), ("factor", &shown), ("n", &n)],
+            )
+        }
     }
 }
 
@@ -87,12 +102,13 @@ pub(crate) enum Action {
     None,
 }
 
-fn cancel(ui: &mut Ui) -> Action {
+fn cancel(ui: &mut Ui, owner: Option<&App>) -> Action {
     let key = "assistant.preview_cancel";
-    if secondary_button(ui, true, key, tr(key), 32.)
-        .rich_tip(tr(key))
-        .clicked()
-    {
+    let response = secondary_button(ui, true, key, tr(key), 32.).rich_tip(tr(key));
+    if let Some(app) = owner {
+        super::escape::remember(app, &response, key);
+    }
+    if response.clicked() {
         Action::Cancel
     } else {
         Action::None
@@ -102,6 +118,10 @@ fn cancel(ui: &mut Ui) -> Action {
 /// The asynchronous local parser and the instruction form keep separate
 /// requests. This view cannot consume or update the other form's preview.
 pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
+    draw_card(ui, app, preview, false)
+}
+
+fn draw_card(ui: &mut Ui, app: &App, preview: Preview<'_>, main: bool) -> Action {
     let stale = match &preview {
         Preview::Sequence(plan) => plan.stale_reason(app),
         Preview::Move(plan) => plan.stale_reason(app),
@@ -109,7 +129,7 @@ pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
     if let Some(reason) = stale {
         HintBanner::show(ui, BannerVariant::Warning, Tokens::warning(), tr(reason));
         ui.add_space(6.);
-        return cancel(ui);
+        return cancel(ui, main.then_some(app));
     }
 
     HintBanner::show(
@@ -122,8 +142,7 @@ pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
     ui.strong(tr("assistant.execution_timeline"));
     let mut change = None;
     let mut previous = None;
-    let mut row = |index, mut checked: bool, direction, text: String| {
-        use crate::assistant::movement::MoveDirection;
+    let mut row = |index, mut checked: bool, arrow: Option<egui::Vec2>, text: String| {
         use egui::{vec2, Align2, FontId, Stroke};
         let label = RichText::new(text).size(12.);
         let label = if checked {
@@ -151,13 +170,7 @@ pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
         } else {
             Tokens::border()
         };
-        if let Some(direction) = direction {
-            let delta = match direction {
-                MoveDirection::Up => vec2(0., -14.),
-                MoveDirection::Down => vec2(0., 14.),
-                MoveDirection::Left => vec2(-14., 0.),
-                MoveDirection::Right => vec2(14., 0.),
-            };
+        if let Some(delta) = arrow {
             painter.arrow(center - delta * 0.5, delta, Stroke::new(1.6, color));
         } else {
             painter.text(
@@ -180,7 +193,10 @@ pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
                     item.step,
                     item.checked,
                     match intent {
-                        Intent::Move { direction, .. } => Some(direction),
+                        Intent::Move {
+                            direction,
+                            distance_mm,
+                        } => Some(move_arrow(direction, distance_mm)),
                         Intent::ScaleFont { .. } => None,
                     },
                     step_label(item.step, intent, count),
@@ -209,7 +225,7 @@ pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
             row(
                 0,
                 plan.checked,
-                Some(plan.direction),
+                Some(move_arrow(plan.direction, plan.distance_mm)),
                 trf(
                     "assistant.preview_summary",
                     &[
@@ -253,15 +269,17 @@ pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
     let text = trf(key, &[("n", &count.to_string())]);
     let apply = primary_button(ui, checked > 0 && count > 0, key, text.clone(), 36.)
         .rich_tip(text)
-        .rich_disabled_tip(tr("assistant.diff_include"))
-        .clicked();
+        .rich_disabled_tip(tr("assistant.diff_include"));
+    if main {
+        super::escape::remember(app, &apply, key);
+    }
     ui.add_space(6.);
-    let other = cancel(ui);
+    let other = cancel(ui, main.then_some(app));
     if let Some((index, checked)) = change {
         // Never act on a same-frame Apply click for the old row set.
         ui.ctx().request_repaint();
         Action::Check(index, checked)
-    } else if apply {
+    } else if apply.clicked() {
         Action::Apply
     } else {
         other
@@ -276,7 +294,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     } else {
         return;
     };
-    match draw(ui, app, preview) {
+    match draw_card(ui, app, preview, true) {
         Action::Check(index, checked) => {
             if let Err(error) = panel_input::check_step(app, index, checked) {
                 app.assistant_panel.notice = Some(Notice::Sequence(error));
@@ -320,9 +338,43 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assistant::{batch::BatchError, movement::MoveDirection, preview};
+    use crate::assistant::{batch::BatchError, preview};
     use egui::{accesskit::Role, Event, Pos2};
     use tracedraw_core::{ShapeId, ShapeKind};
+
+    #[test]
+    fn timeline_arrows_follow_the_signed_move_on_screen() {
+        assert_eq!(move_arrow(MoveDirection::Up, 10.), egui::vec2(0., -14.));
+        assert_eq!(move_arrow(MoveDirection::Down, 2.), egui::vec2(0., 14.));
+        assert_eq!(move_arrow(MoveDirection::Up, -10.), egui::vec2(0., 14.));
+        assert_eq!(move_arrow(MoveDirection::Left, -3.), egui::vec2(14., 0.));
+    }
+
+    #[test]
+    fn checklist_preserves_fractional_font_percentages_from_cards() {
+        use crate::assistant::workflow_cards::{WorkflowCard, WorkflowTemplate};
+
+        let mut card = WorkflowCard::for_template(WorkflowTemplate::TitleUpFontScale);
+        for (percent, expected) in [
+            (0.25, "1.0025"),
+            (-0.01, "0.9999"),
+            (0.001, "1.00001"),
+            (-0.001, "0.99999"),
+            (0.0001, "1.000001"),
+            (20.0, "1.20"),
+        ] {
+            card.params.font_percent = percent;
+            let text = card.instruction().expect("valid card");
+            let steps = crate::assistant::intent::parse_all(&text).expect("card steps");
+            assert_eq!(
+                step_label(1, steps[1], 1),
+                trf(
+                    "assistant.sequence_step_font",
+                    &[("i", "2"), ("factor", expected), ("n", "1")],
+                )
+            );
+        }
+    }
 
     fn example() -> (App, ShapeId) {
         let mut app = App::headless();
@@ -425,7 +477,7 @@ mod tests {
         let plan = app.assistant_sequence.as_ref().unwrap();
         assert_eq!(plan.len(), 2);
         assert_eq!(plan.steps[0].before, original);
-        assert_eq!(plan.after, Rect::new(14., 12., 44., 32.));
+        assert_eq!(plan.after, Rect::new(14., 8., 44., 28.));
         for width in [180., 320., 479., 480., 560.] {
             let output = frame(&ctx, &mut app, width, vec![]);
             let text_at = |key: &str| {
@@ -464,7 +516,7 @@ mod tests {
         click(&ctx, &mut app, Role::Button, &apply);
         assert_eq!(
             app.doc().find_shape(id).unwrap().bounds(),
-            Rect::new(14., 12., 44., 32.)
+            Rect::new(14., 8., 44., 28.)
         );
         assert_eq!(app.engine.undo_len(), undo + 1);
         assert_eq!(panel_input::apply_current(&mut app), ApplyOutcome::Nothing);
@@ -510,7 +562,7 @@ mod tests {
         }
         assert_eq!(app.engine.revision(), revision);
         assert!(!app.engine.is_dirty());
-        let expected = Rect::new(10., 9., 40., 29.);
+        let expected = Rect::new(10., 11., 40., 31.);
         assert_eq!(app.assistant_sequence.as_ref().unwrap().after, expected);
         if std::env::var_os("FANGCUN_SHOTS").is_some() {
             crate::batch_shot::render("437", 320., 460., |ui| {
@@ -606,7 +658,7 @@ mod tests {
             }
         ));
         let plan = app.assistant_sequence.as_ref().unwrap();
-        assert_eq!(plan.steps[1].dy, -2.);
+        assert_eq!(plan.steps[1].dy, 2.);
         panel_input::check_step(&mut app, 1, false).unwrap();
         assert_eq!(
             panel_input::apply_current(&mut app),

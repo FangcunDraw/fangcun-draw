@@ -50,11 +50,11 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, canvas: Rect) {
             egui::Frame::group(ui.style())
                 .fill(crate::theme::Tokens::panel())
                 .show(ui, |ui| {
-                    ui.set_width((canvas.width() - 40.).min(if expanded { 540. } else { 320. }));
+                    ui.set_width((canvas.width() - 40.).min(if expanded { 620. } else { 320. }));
                     if expanded {
                         egui::ScrollArea::vertical()
                             .id_salt(team_id)
-                            .max_height((canvas.height() - 180.).min(350.))
+                            .max_height((canvas.height() - 190.).min(420.))
                             .auto_shrink([false, true])
                             .show(ui, |ui| introduction(app, ui));
                         ui.add_space(6.);
@@ -66,8 +66,20 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, canvas: Rect) {
                         } else {
                             "welcome.team_meet"
                         });
-                        if ui.link(label.as_str()).rich_tip(&label).clicked() {
-                            expanded = !expanded;
+                        if expanded {
+                            ui.add_space(6.);
+                            ui.vertical_centered(|ui| {
+                                let button = egui::Button::new(
+                                    egui::RichText::new(label.as_str()).strong().size(17.),
+                                )
+                                .min_size(egui::vec2(ui.available_width().min(200.), 44.));
+                                if ui.add(button).rich_tip(&label).clicked() {
+                                    expanded = false;
+                                }
+                            });
+                            ui.add_space(8.);
+                        } else if ui.link(label.as_str()).rich_tip(&label).clicked() {
+                            expanded = true;
                         }
                     }
                     ui.horizontal_wrapped(|ui| {
@@ -130,16 +142,19 @@ fn introduction(app: &mut App, ui: &mut Ui) {
         ui.add_space(4.);
         ui.add(egui::Label::new(RichText::new(tr("welcome.team_title")).strong().size(23.)).wrap());
     });
-    ui.add_space(10.);
-    ui.add(egui::Label::new(tr("welcome.team_letter")).wrap());
-    ui.add_space(12.);
+    let inset = if ui.available_width() >= 440. { 28 } else { 10 };
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(inset, 22))
+        .show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(tr("welcome.team_letter")).size(15.)).wrap());
+        });
     let columns = ((ui.available_width() / 104.) as usize).clamp(1, TEAM.len());
     for row in TEAM.chunks(columns) {
         ui.columns(row.len(), |cells| {
             for (cell, person) in cells.iter_mut().zip(row) {
                 cell.vertical_centered(|ui| {
                     if let Some(tex) = avatar(ui.ctx(), person) {
-                        ui.add(egui::Image::new((tex.id(), egui::vec2(44., 44.))));
+                        ui.add(egui::Image::new((tex.id(), egui::vec2(64., 64.))));
                     }
                     let url = profile_url(person.login);
                     if ui
@@ -205,6 +220,20 @@ mod tests {
         assert_eq!(ctx.data(|d| d.get_temp::<bool>(id)), Some(false));
         assert_eq!(app.engine.revision(), revision);
         assert!(!crate::settings::Settings::default().canvas_team_pending);
+    }
+
+    #[test]
+    fn team_letter_and_portraits_fit_compact_and_wide_cards() {
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        for width in [200., 340., 620.] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(width);
+                introduction(&mut app, ui);
+                assert!(ui.min_rect().width() <= width + 1.);
+            });
+            out.textures_delta.clear();
+        }
     }
 
     #[test]

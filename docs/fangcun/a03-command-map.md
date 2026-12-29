@@ -28,7 +28,7 @@
        -> engine.end_group(mark, label)
 ```
 
-- 单位：模型坐标为毫米；页面左上为原点，向右、向下为正（与规格第 4 页一致，需在适配层只转换一次）。
+- 引擎的页面坐标以毫米为单位，原点在左下，向右、向上为正。助手的精确移动与方向键一致。转换到屏幕时由 `View::to_screen` 翻转 Y 轴。
 - 一次 `transform_selection` 对应一个撤销步（组内后续命令同属该步）。
 - 其它入口同样落到 `Command::TransformShapes`：`app.rs:8545`、`app.rs:9490`。
 - 精确移动（A07）建议直接构造 `Affine::translate((dx_mm, dy_mm))` 并调用 `transform_selection`，与方向键同一条链路。

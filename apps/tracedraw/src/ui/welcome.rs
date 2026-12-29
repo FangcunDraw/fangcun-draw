@@ -459,6 +459,7 @@ fn quick_actions(app: &mut App, ui: &mut Ui, stacked: bool) {
     } else {
         super::keyboard_actions::row(ui, buttons)
     };
+    super::tab_focus::set_welcome_actions(ui.ctx(), &responses);
     for (i, (response, key)) in responses.into_iter().zip(keys).enumerate() {
         if response.rich_tip(tr(key)).clicked() {
             match i {

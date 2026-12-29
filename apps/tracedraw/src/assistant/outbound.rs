@@ -35,7 +35,14 @@ use tracedraw_core::geometry::Rect;
 
 /// The fixed system text sent with every plan request: the model only
 /// returns a plan in the protocol of B03, using the aliases given.
-pub const SYSTEM_PROMPT: &str = "你是方寸 Draw 的编辑助手。根据用户指令和给定上下文，只返回一个符合 schema 1 的 JSON 计划（字段 schema、plan、session、page、revision、selection、scope、steps），只能使用上下文列出的对象别名（ids），步骤操作只用 move（dx_mm、dy_mm）与 scale_font（factor）。不要输出解释或 Markdown。";
+pub const SYSTEM_PROMPT: &str = concat!(
+    "你是方寸 Draw 的编辑助手。根据用户指令和给定上下文，只返回一个符合 schema 1 的 JSON 计划",
+    "（字段 schema、plan、session、page、revision、selection、scope、steps），",
+    "只能使用上下文列出的对象别名（ids），步骤操作只用 move（dx_mm、dy_mm）与 scale_font（factor）。",
+    "bounds_mm 是以页面左下角为原点的毫米坐标 [左,下,右,上]，Y 向上为正。",
+    "move 的位移单位是毫米，dx_mm 向右为正，dy_mm 向下为正，上移用负数。",
+    "不要输出解释或 Markdown。"
+);
 
 /// What the user has allowed to leave the machine. The default is
 /// offline, with no text and no page objects.
@@ -459,6 +466,15 @@ mod tests {
         assert_eq!(targets[0]["alias"], "t1");
         assert!(targets[0].get("text").is_none());
         assert_eq!(targets[0]["bounds_mm"].as_array().map(|a| a.len()), Some(4));
+        assert_eq!(
+            targets[0]["bounds_mm"],
+            json!([
+                round2(bounds.x0),
+                round2(bounds.y0),
+                round2(bounds.x1),
+                round2(bounds.y1)
+            ])
+        );
         assert_eq!(preview.payload["context"]["scope"], "selection");
         assert_eq!(preview.payload["context"]["selection"][0], "t1");
         assert_eq!(preview.payload["context"]["revision"].as_u64(), Some(2));

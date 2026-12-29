@@ -757,6 +757,11 @@ pub fn startup_language<S: AsRef<str>>(
 /// [`startup_language`] with the installer's choice and the system's
 /// languages read from this machine.
 pub fn startup_language_here(saved: &str) -> &'static str {
+    // Headless tests must not inherit an installer's language or the
+    // developer's desktop locale when applying default preferences.
+    if cfg!(test) && saved.is_empty() {
+        return "en";
+    }
     if supported(saved).is_some() {
         return startup_language::<&str>(saved, None, &[]);
     }
@@ -777,6 +782,13 @@ pub fn system_language() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_defaults_are_independent_of_the_desktop_locale() {
+        assert_eq!(startup_language_here(""), "en");
+        assert_eq!(startup_language_here("zh-CN"), "zh-CN");
+        assert_eq!(startup_language("", None, &["zh-CN"]), "zh-CN");
+    }
 
     #[test]
     fn history_labels_use_the_active_interface_language() {

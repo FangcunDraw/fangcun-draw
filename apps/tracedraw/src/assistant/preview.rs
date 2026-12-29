@@ -292,7 +292,7 @@ mod tests {
         let mut preview = build(&app, MoveDirection::Up, 3.0).expect("preview");
         assert_eq!(preview.len(), 1);
         assert!(same_rect(preview.before, Rect::new(10.0, 10.0, 40.0, 30.0)));
-        assert!(same_rect(preview.after, Rect::new(10.0, 7.0, 40.0, 27.0)));
+        assert!(same_rect(preview.after, Rect::new(10.0, 13.0, 40.0, 33.0)));
         assert!(!preview.show_before, "the preview view comes first");
         assert!(same_rect(preview.shown_bounds(), preview.after));
 
@@ -314,6 +314,36 @@ mod tests {
         ));
     }
 
+    /// Check the direction the user sees, independently of page coordinates.
+    #[test]
+    fn vertical_moves_preview_and_apply_in_the_requested_screen_direction() {
+        use crate::assistant::panel_input::{apply_current, ApplyOutcome};
+
+        for (direction, distance, screen_mm) in [
+            (MoveDirection::Up, 10.0, -10.0),
+            (MoveDirection::Down, 10.0, 10.0),
+            (MoveDirection::Up, -10.0, 10.0),
+        ] {
+            let (mut app, id) = app_with_rect();
+            let original = bounds(&app, id);
+            let before = app.view.rect_to_screen(original);
+            let undo = app.engine.undo_len();
+            let preview = build(&app, direction, distance).expect("preview");
+            let shown = app.view.rect_to_screen(preview.shown_bounds());
+            assert!((shown.top() - before.top() - screen_mm * app.view.zoom).abs() < 0.01);
+            assert_eq!(bounds(&app, id), original);
+            app.assistant_preview = Some(preview);
+            assert_eq!(
+                apply_current(&mut app),
+                ApplyOutcome::Applied { steps: 1, count: 1 }
+            );
+            assert_eq!(app.view.rect_to_screen(bounds(&app, id)), shown);
+            assert_eq!(app.engine.undo_len(), undo + 1);
+            app.undo();
+            assert_eq!(bounds(&app, id), original);
+        }
+    }
+
     /// Applying a valid preview moves once and one undo restores it.
     #[test]
     fn applying_a_preview_moves_once_and_one_undo_restores() {
@@ -325,7 +355,7 @@ mod tests {
         assert!(app.assistant_preview.is_none(), "the preview is consumed");
         assert!(same_rect(
             bounds(&app, id),
-            Rect::new(10.0, 7.0, 40.0, 27.0)
+            Rect::new(10.0, 13.0, 40.0, 33.0)
         ));
         assert!(
             apply(&mut app).is_none(),
@@ -333,7 +363,7 @@ mod tests {
         );
         assert!(same_rect(
             bounds(&app, id),
-            Rect::new(10.0, 7.0, 40.0, 27.0)
+            Rect::new(10.0, 13.0, 40.0, 33.0)
         ));
 
         app.undo();

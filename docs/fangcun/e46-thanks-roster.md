@@ -57,7 +57,7 @@ python3 scripts/ci/test_check_thanks.py           # 脚本自测（36 个用例�
 | `--thanks-rs FILE` | `apps/tracedraw/src/ui/thanks.rs` | 名单源文件，脚本按自身位置定位仓库，不依赖当前目录 |
 | `--assets-dir DIR` | 源文件旁的 `../../assets/thanks` | 头像目录 |
 | `--github` | 关 | 对比 GitHub contributors，见第 5 节 |
-| `--repo OWNER/NAME` | `mxl2498/fangcun-draw` | `--github` 查询的仓库 |
+| `--repo OWNER/NAME` | `FangcunDraw/fangcun-draw` | `--github` 查询的仓库 |
 | `--quiet` | 关 | 不打印，只留退出码 |
 
 退出码：`0` 通过（可能有 `WARN`）；`1` 校验失败；`2` 无法运行（源文件或头像目录不存在）。

@@ -38,6 +38,52 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+/// Three steps shared by the radius and icon spacing preferences.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlLevel {
+    Small,
+    Large,
+    #[default]
+    #[serde(other)]
+    Medium,
+}
+
+/// Stored separately from the effective values so contrast mode is reversible.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ControlGeometry {
+    pub corners: ControlLevel,
+    pub spacing: ControlLevel,
+}
+
+impl ControlGeometry {
+    pub fn effective(self, high_contrast: bool) -> Self {
+        if high_contrast {
+            Self::default()
+        } else {
+            self
+        }
+    }
+
+    pub fn radius(self) -> f32 {
+        RadiusTable::canonical().get(match self.corners {
+            ControlLevel::Small => RadiusRole::Sm,
+            ControlLevel::Medium => RadiusRole::Md,
+            ControlLevel::Large => RadiusRole::Lg,
+        })
+    }
+
+    /// Keep the icon on whole pixels and leave at least two points per side.
+    pub fn button(self, side: f32) -> f32 {
+        match self.spacing {
+            ControlLevel::Small => side - 2.0,
+            ControlLevel::Medium => side,
+            ControlLevel::Large => side + 4.0,
+        }
+    }
+}
+
 /// The smallest spacing value a panel may use, in interface points. Kept above
 /// zero so a spacing token always separates two things.
 pub const SPACING_MIN: f32 = 1.0;
@@ -973,6 +1019,26 @@ mod tests {
         let mut tokens = DesignTokens::canonical();
         tokens.colour_table.accent = 0x01FF_FFFF;
         assert_eq!(tokens.validate(), Err(TokenError::OutOfRange));
+    }
+
+    #[test]
+    fn control_levels_use_canonical_radii_and_even_button_steps() {
+        use ControlLevel::{Large, Medium, Small};
+        let tokens = DesignTokens::canonical();
+        for (level, role, side) in [
+            (Small, RadiusRole::Sm, 30.0),
+            (Medium, RadiusRole::Md, 32.0),
+            (Large, RadiusRole::Lg, 36.0),
+        ] {
+            let saved = ControlGeometry {
+                corners: level,
+                spacing: level,
+            };
+            assert_eq!(saved.radius(), tokens.radius(role));
+            assert_eq!(saved.button(32.0), side);
+            assert_eq!(saved.effective(true), ControlGeometry::default());
+            assert_eq!(saved.effective(false), saved);
+        }
     }
 
     #[test]

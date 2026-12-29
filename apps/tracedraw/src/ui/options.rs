@@ -4622,6 +4622,9 @@ fn panel_widths_reset_by_keyboard_and_cancel() {
 /// The interface sizes the Appearance slider offers, in percent.
 const UI_SIZE_RANGE: std::ops::RangeInclusive<f32> = 75.0..=250.0;
 
+#[path = "size_steps.rs"]
+mod size_steps;
+
 fn panel_motion_choice(ui: &mut Ui, reduce: &mut bool) {
     ui.checkbox(reduce, tr("options.reduce_panel_motion"))
         .rich_tip(crate::ui::tips::keyed("options.reduce_panel_motion"));
@@ -4772,6 +4775,9 @@ fn theme_cards_render_and_select_at_narrow_widths() {
 /// Customization > Appearance: where dialogs open, the interface size
 /// and the desktop colour.
 fn appearance_page(app: &mut App, ui: &mut Ui) {
+    let id = crate::settings::effective_theme(&app.settings);
+    let contrast = crate::theme::Theme::from_id(&id) == crate::theme::Theme::HighContrast;
+    control_geometry(ui, &mut app.settings.control_geometry, contrast);
     let adv = advanced(app);
     if adv {
         ui.checkbox(
@@ -4822,6 +4828,9 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
     // The size takes effect when the slider is let go or the field is
     // left, so the page does not grow under the pointer.
     let pending = ui.id().with("ui_size_pending");
+    if size_steps::show(ui, &mut app.settings.ui_size, &mut app.settings.sharp_ui) {
+        ui.data_mut(|d| d.remove::<f32>(pending));
+    }
     // With the sharp interface on, the size shown is the one the window
     // is drawn at: whole screen pixels per point give only some sizes
     // (100 % and 200 % on a monitor the system does not scale), and the
@@ -4832,14 +4841,15 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
     let mut pct: f32 = ui.data(|d| d.get_temp(pending)).unwrap_or(current);
     let mut reset = false;
     let busy = ui
-        .horizontal(|ui| {
+        .horizontal_wrapped(|ui| {
+            let width = ui.available_width().min(220.0);
             let slider = ui
                 .add(
                     crate::ui::Slider::new(&mut pct, UI_SIZE_RANGE)
                         .step_by(5.0)
                         .show_value(false)
                         .trailing_fill(true)
-                        .width(220.0),
+                        .width(width),
                 )
                 .rich_tip(crate::ui::tips::pair(
                     "options.interface_size",
@@ -7956,6 +7966,93 @@ fn global_general_page(app: &mut App, ui: &mut Ui) {
             snapshot.restore(app);
         }
         app.dialog = crate::ui::dialogs::Dialog::ConfirmResetSettings;
+    }
+}
+
+fn control_geometry(
+    ui: &mut Ui,
+    saved: &mut crate::design_tokens::ControlGeometry,
+    contrast: bool,
+) {
+    use crate::design_tokens::ControlLevel::{Large, Medium, Small};
+    let mut value = saved.effective(contrast);
+    ui.add_enabled_ui(!contrast, |ui| {
+        ui.label(tr("options.control_corners"));
+        ui.horizontal_wrapped(|ui| {
+            for (level, key) in [
+                (Small, "bars.size_small"),
+                (Medium, "bars.size_medium"),
+                (Large, "bars.size_large"),
+            ] {
+                ui.radio_value(&mut value.corners, level, tr(key))
+                    .rich_tip(tr("options.control_corners"));
+            }
+        });
+        ui.label(tr("options.icon_density"));
+        ui.horizontal_wrapped(|ui| {
+            for (level, key) in [
+                (Small, "options.icons_compact"),
+                (Medium, "options.icons_normal"),
+                (Large, "options.icons_roomy"),
+            ] {
+                ui.radio_value(&mut value.spacing, level, tr(key))
+                    .rich_tip(tr("options.icon_density"));
+            }
+        });
+    });
+    if contrast {
+        ui.label(tr("options.geometry_contrast"));
+    } else if *saved != value {
+        *saved = value;
+        ui.ctx().request_repaint();
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("options.geometry_sample"));
+        for symbol in ["+", "−", "="] {
+            let (rect, _) =
+                ui.allocate_exact_size(egui::Vec2::splat(value.button(32.0)), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(rect, value.radius(), Tokens::selected_row());
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                symbol,
+                egui::FontId::proportional(18.0),
+                ui.visuals().text_color(),
+            );
+        }
+    });
+}
+
+#[test]
+fn control_geometry_fits_and_preserves_preferences_in_contrast() {
+    use crate::design_tokens::{ControlGeometry, ControlLevel};
+    let mut settings = crate::settings::Settings::default();
+    let saved = ControlGeometry {
+        corners: ControlLevel::Large,
+        spacing: ControlLevel::Small,
+    };
+    settings.control_geometry = saved;
+    let json = serde_json::to_string(&settings).unwrap();
+    let mut restored: crate::settings::Settings = serde_json::from_str(&json).unwrap();
+    for width in [180., 340.] {
+        for contrast in [false, true] {
+            let ctx = crate::theme::ui_context();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 600.),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                control_geometry(ui, &mut restored.control_geometry, contrast);
+                assert!(ui.min_rect().width() <= width + 1.);
+            });
+            output.textures_delta.clear();
+            assert!(!output.shapes.is_empty());
+            assert_eq!(restored.control_geometry, saved);
+        }
     }
 }
 

@@ -7,3 +7,4 @@
 /apps/tracedraw/src/updates.rs text eol=lf
 /apps/tracedraw/src/app.rs text eol=lf
 /apps/tracedraw/src/ui/update_card.rs text eol=lf
+/apps/tracedraw/src/gpu.rs text eol=lf

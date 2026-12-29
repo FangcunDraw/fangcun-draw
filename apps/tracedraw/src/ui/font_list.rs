@@ -2105,15 +2105,19 @@ mod tests {
     #[test]
     fn names_are_drawn_in_their_own_font() {
         let fonts = tracedraw_text::fonts();
-        let Some(family) = fonts
-            .families()
+        // A hairline face can have no opaque pixels at 24 px. Use a
+        // regular text face with known Latin coverage for the mask.
+        let family = ["Arial", "DejaVu Sans", "Liberation Sans", "Selawik"]
             .into_iter()
-            .find(|f| fonts.family_info(f).is_some_and(|i| !i.symbol))
-        else {
-            return;
-        };
+            .find(|name| fonts.has_family(name))
+            .unwrap_or_else(|| {
+                let _ = fonts.add_fonts(vec![
+                    include_bytes!("../../assets/fonts/Selawik-Regular.ttf").to_vec(),
+                ]);
+                "Selawik"
+            });
         let (image, baseline) =
-            render_text(&family, "Hamburgefonts", (false, false), 24.0).expect("drawn");
+            render_text(family, "Hamburgefonts", (false, false), 24.0).expect("drawn");
         assert!(
             image.size[0] > 40 && image.size[1] >= 20,
             "{:?}",
@@ -2128,7 +2132,7 @@ mod tests {
         // A family that is not installed draws nothing (its stand-in would
         // be a lie), and so does no text.
         assert!(render_text("No Such Family 12345", "Abc", (false, false), 24.0).is_none());
-        assert!(render_text(&family, "", (false, false), 24.0).is_none());
+        assert!(render_text(family, "", (false, false), 24.0).is_none());
     }
 
     /// A glyph drawn left of its origin (a mark with no advance, as legacy

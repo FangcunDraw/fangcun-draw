@@ -619,9 +619,9 @@ pub fn merge_intents(previous: &[Intent], next: &[Intent]) -> Vec<Intent> {
         }
         if still_x || still_y {
             let (direction, distance) = if dy < -1e-9 {
-                (MoveDirection::Up, -dy)
+                (MoveDirection::Down, -dy)
             } else if dy > 1e-9 {
-                (MoveDirection::Down, dy)
+                (MoveDirection::Up, dy)
             } else if dx < -1e-9 {
                 (MoveDirection::Left, -dx)
             } else {
@@ -1344,7 +1344,7 @@ mod tests {
             apply_current(&mut app),
             ApplyOutcome::Applied { steps: 2, count: 1 }
         );
-        assert!((bounds(&app, id).y0 - 7.5).abs() < 0.01);
+        assert!((bounds(&app, id).y0 - 12.5).abs() < 0.01);
         assert!((bounds(&app, id).x0 - 14.0).abs() < 0.01);
         app.undo();
         assert!((bounds(&app, id).y0 - 10.0).abs() < 0.01);
@@ -1422,14 +1422,14 @@ mod tests {
                 distance_mm: 5.0
             }
         );
-        assert!((preview.steps[0].dy + 5.0).abs() < 0.01);
+        assert!((preview.steps[0].dy - 5.0).abs() < 0.01);
         assert!((bounds(&app, id).y0 - 10.0).abs() < 0.01, "still untouched");
 
         assert_eq!(
             apply_current(&mut app),
             ApplyOutcome::Applied { steps: 1, count: 1 }
         );
-        assert!((bounds(&app, id).y0 - 5.0).abs() < 0.01);
+        assert!((bounds(&app, id).y0 - 15.0).abs() < 0.01);
 
         app.assistant_panel.input = "再往上 2 毫米".to_string();
         assert_eq!(
@@ -1448,16 +1448,16 @@ mod tests {
             }
         );
         assert!(
-            (bounds(&app, id).y0 - 5.0).abs() < 0.01,
+            (bounds(&app, id).y0 - 15.0).abs() < 0.01,
             "current state kept"
         );
         assert_eq!(
             apply_current(&mut app),
             ApplyOutcome::Applied { steps: 1, count: 1 }
         );
-        assert!((bounds(&app, id).y0 - 3.0).abs() < 0.01);
+        assert!((bounds(&app, id).y0 - 17.0).abs() < 0.01);
         app.undo();
-        assert!((bounds(&app, id).y0 - 5.0).abs() < 0.01);
+        assert!((bounds(&app, id).y0 - 15.0).abs() < 0.01);
         app.assistant_panel.input = "再往上 2 毫米".to_string();
         assert_eq!(submit(&mut app), SubmitOutcome::FollowUpInvalid);
     }

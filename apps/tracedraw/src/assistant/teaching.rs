@@ -64,8 +64,9 @@ fn diagram(ui: &mut egui::Ui, plan: &PreviewState) {
         .min(50. / bounds.height().max(0.01) as f32);
     let project = |b: tracedraw_core::geometry::Rect| {
         let offset = b.center() - bounds.center();
+        // Page Y increases upwards and screen Y downwards.
         egui::Rect::from_center_size(
-            area.center() + egui::vec2(offset.x as f32, offset.y as f32) * scale,
+            area.center() + egui::vec2(offset.x as f32, -offset.y as f32) * scale,
             egui::vec2(
                 (b.width() as f32 * scale).max(2.),
                 (b.height() as f32 * scale).max(2.),
@@ -201,6 +202,38 @@ mod tests {
         assert_eq!(preview::apply(&mut app), None);
         app.move_lesson = None;
         assert_eq!(state(&app), before);
+    }
+
+    #[test]
+    fn demo_arrow_follows_the_canvas_move() {
+        use MoveDirection::{Down, Left, Right, Up};
+
+        let ctx = crate::theme::ui_context();
+        for direction in [Up, Down, Left, Right] {
+            let mut app = sample();
+            app.assistant_move.direction = direction;
+            start(&mut app, true);
+            let Some(Lesson::Demo(plan)) = &app.move_lesson else {
+                panic!("demo")
+            };
+            let canvas = app.view.to_screen(plan.after.center())
+                - app.view.to_screen(plan.before.center());
+            let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| diagram(ui, plan));
+            frame.textures_delta.clear();
+            // Painter::arrow draws the shaft before the two arrowhead segments.
+            let arrow = frame
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::LineSegment { points, .. } => Some(points[1] - points[0]),
+                    _ => None,
+                })
+                .expect("demo arrow");
+            assert!(
+                arrow.normalized().dot(canvas.normalized()) > 0.99,
+                "{direction:?}"
+            );
+        }
     }
 
     #[test]

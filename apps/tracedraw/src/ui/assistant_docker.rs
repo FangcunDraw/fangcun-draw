@@ -18,6 +18,7 @@ use egui::Ui;
 
 pub(crate) mod comparison;
 pub(super) mod diagnosis;
+pub(crate) mod escape;
 mod history;
 mod sessions;
 mod shortcuts;
@@ -50,6 +51,9 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
     ui.add_space(10.0);
     crate::assistant::reminder::show(app, ui);
     panel_card(app, ui);
+    if app.assistant_panel.is_folded(SectionId::Instruction) && escape::reserved(app, ui.ctx()) {
+        escape::folded(app, ui);
+    }
     ui.add_space(10.0);
     section(
         app,
@@ -690,11 +694,15 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
 
     let box_id = egui::Id::new("assistant_instruction_box");
     let has_focus_now = ui.memory(|memory| memory.has_focus(box_id));
+    let owns_escape = escape::reserved(app, ui.ctx());
     let composing = if has_focus_now {
         ui.input(|input| app.assistant_panel.ime.observe(&input.events))
     } else {
+        let was_composing = owns_escape
+            && app.assistant_panel.was_focused
+            && app.assistant_panel.ime.is_composing();
         app.assistant_panel.ime.reset();
-        false
+        was_composing
     };
     let overlay_open = app
         .assistant_panel
@@ -715,7 +723,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
     };
     // Esc makes egui surrender the focus before the widgets run, so the
     // box remembers that it had the keyboard in the previous frame.
-    let action = if has_focus_now || app.assistant_panel.was_focused {
+    let action = if has_focus_now || app.assistant_panel.was_focused || owns_escape {
         panel_input::take_box_action(ui, context, has_focus_now)
     } else {
         BoxAction::None
@@ -747,6 +755,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
             .hint_text(tr("assistant.input_hint"));
         let output = edit.show(ui);
         let response = output.response;
+        escape::remember(app, &response, "assistant_instruction_box");
         suggestions.show(app, ui, &response, output.cursor_range);
         let has_focus = response.has_focus();
         if app.assistant_panel.was_focused && !has_focus {
@@ -854,28 +863,14 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
             }
         }
 
-        if stop_clicked || action == BoxAction::CancelRequest {
-            if current_request.is_some_and(|id| app.assistant_requests.cancel(id)) {
-                app.assistant_panel.notice = Some(panel_input::Notice::Cancelled);
-                panel_input::restore_canvas_focus(ui.ctx(), box_id);
-            }
+        let action = if stop_clicked {
+            BoxAction::CancelRequest
+        } else {
+            action
+        };
+        escape::handle(app, ui.ctx(), current_request, action);
+        if action == BoxAction::CancelRequest {
             return;
-        }
-        match action {
-            BoxAction::CloseOverlay => {
-                if let Some(clarification) = app.assistant_panel.clarification.as_mut() {
-                    clarification.overlay_open = false;
-                }
-                // egui surrendered the focus on Esc; keep typing in the box so
-                // the next Esc can cancel the pending request.
-                ui.memory_mut(|memory| memory.request_focus(box_id));
-                app.assistant_panel.was_focused = true;
-            }
-            BoxAction::CancelPreview => {
-                panel_input::cancel_pending(app);
-                panel_input::restore_canvas_focus(ui.ctx(), box_id);
-            }
-            _ => {}
         }
         if cancel_clicked {
             app.assistant_panel.clarification = None;
@@ -933,6 +928,13 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         .add(Ib::with_text(save_key, tr(save_key)))
         .on_hover_text(tr("preset.save_hint"))
         .clicked();
+    if app.assistant_panel.preset_renaming.is_some()
+        && ui.add(Ib::with_text("dialog.cancel", tr("dialog.cancel"))).clicked()
+    {
+        app.assistant_panel.preset_renaming = None;
+        app.assistant_panel.preset_name.clear();
+        app.assistant_panel.preset_notice = None;
+    }
 
     // The category chips: All, the built-in categories, then the saved
     // ones. A chosen category that no longer exists goes back to All.
@@ -954,10 +956,12 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     let mut pending_rename: Option<String> = None;
     let mut pending_pin: Option<String> = None;
     let filter = app.assistant_panel.preset_filter.clone();
+    let mut has_builtin = false;
     for builtin in BUILTINS {
         if !presets::builtin_matches(&builtin, filter.as_deref()) {
             continue;
         }
+        has_builtin = true;
         ui.horizontal_wrapped(|ui| {
             let name = tr(builtin.name_key);
             if ui
@@ -987,8 +991,11 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         .cloned()
         .collect();
     shown.sort_by_key(|p| !p.pinned);
-    let mut import_clicked = shown.is_empty()
+    let mut import_clicked = saved.is_empty()
         && super::empty_state::EmptyState::Presets.show(ui, true);
+    if !saved.is_empty() && shown.is_empty() && !has_builtin {
+        hint(ui, &tr("sprayer.no_matches"));
+    }
     for preset in &shown {
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -1028,7 +1035,7 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     let export_key = "preset.export";
     let mut export_clicked = false;
     ui.horizontal_wrapped(|ui| {
-        if !shown.is_empty() && ui
+        if !saved.is_empty() && ui
             .add(Ib::with_text(import_key, tr(import_key)))
             .on_hover_text(tr("preset.import_hint"))
             .clicked()
@@ -1058,6 +1065,10 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     }
     if let Some(name) = pending_delete {
         if let Some(removed) = presets::remove_custom(&mut app.settings.assistant_presets, &name) {
+            if app.assistant_panel.preset_renaming.as_deref() == Some(removed.as_str()) {
+                app.assistant_panel.preset_renaming = None;
+                app.assistant_panel.preset_name.clear();
+            }
             app.assistant_panel.preset_notice = Some(PresetNotice::Deleted { name: removed });
             app.save_settings();
         }
@@ -1086,9 +1097,9 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
                     &from,
                     &name,
                 );
-                app.assistant_panel.preset_renaming = None;
                 match renamed {
                     Ok(notice) => {
+                        app.assistant_panel.preset_renaming = None;
                         app.assistant_panel.preset_notice = Some(notice);
                         app.assistant_panel.preset_name.clear();
                         app.assistant_panel.preset_category.clear();
@@ -1119,6 +1130,19 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
                     app.assistant_panel.preset_notice = Some(PresetNotice::Error(error))
                 }
             },
+        }
+        // Never hide a newly saved row behind an unrelated category or pin filter.
+        if matches!(
+            app.assistant_panel.preset_notice.as_ref(),
+            Some(PresetNotice::Saved { .. } | PresetNotice::Renamed { .. })
+        ) {
+            if app.settings.assistant_presets.iter().any(|p| {
+                p.name == name.trim()
+                    && !presets::matches_filter(p, app.assistant_panel.preset_filter.as_deref())
+            }) {
+                app.assistant_panel.preset_filter = None;
+            }
+            ui.ctx().request_repaint();
         }
     }
     if import_clicked {
@@ -1526,16 +1550,15 @@ fn move_form(app: &mut App, ui: &mut Ui) {
                 .stroke(egui::Stroke::new(1.0, Tokens::control_border()))
                 .corner_radius(8.0)
                 .inner_margin(egui::Margin::symmetric(9, 6));
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut app.assistant_move.distance_text)
-                        .desired_width(76.0)
-                        .font(egui::FontId::proportional(14.0))
-                        .frame(field)
-                        .hint_text("3.00"),
-                )
-                .changed()
-            {
+            let distance = ui.add(
+                egui::TextEdit::singleline(&mut app.assistant_move.distance_text)
+                    .desired_width(76.0)
+                    .font(egui::FontId::proportional(14.0))
+                    .frame(field)
+                    .hint_text("3.00"),
+            );
+            escape::remember(app, &distance, "assistant.move_distance");
+            if distance.changed() {
                 input_changed = true;
             }
             ui.label(
@@ -1610,11 +1633,17 @@ fn move_form(app: &mut App, ui: &mut Ui) {
             }
         }
         ui.add_space(6.0);
-        if secondary_button(ui, ready, preview_key, tr(preview_key), 32.0).clicked() {
+        let preview = secondary_button(ui, ready, preview_key, tr(preview_key), 32.0);
+        escape::remember(app, &preview, preview_key);
+        if preview.clicked() {
             if let Ok(distance) = parsed {
                 let built = crate::assistant::preview::build(app, direction, distance);
                 app.assistant_preview = built.ok();
                 crate::assistant::panel_input::remember_move_preview(app);
+                if app.assistant_preview.is_some() {
+                    // Pointer activation need not give the button keyboard focus.
+                    preview.request_focus();
+                }
             }
         }
     });
@@ -2199,7 +2228,7 @@ mod render_tests {
                 "missing {direction:?} in {drawn:?}"
             );
         }
-        assert!(drawn.iter().any(|t| t.contains("-3.00")), "{drawn:?}");
+        assert!(drawn.iter().any(|t| t.contains("+3.00")), "{drawn:?}");
         assert!(
             drawn.iter().any(|t| *t == tr("assistant.move_apply")),
             "{drawn:?}"
@@ -2289,11 +2318,11 @@ mod render_tests {
             drawn.iter().any(|t| *t == apply_text),
             "missing {apply_text} in {drawn:?}"
         );
-        // After view: the moved box (y 7.00, height 20.00) is named.
+        // After view: the moved box (y 13.00, height 20.00) is named.
         assert!(
             drawn
                 .iter()
-                .any(|t| t.contains("7.00") && t.contains("20.00")),
+                .any(|t| t.contains("13.00") && t.contains("20.00")),
             "{drawn:?}"
         );
         // Switching to the before view shows the original box (y 10.00).
@@ -2868,6 +2897,9 @@ mod render_tests {
         let drawn = texts(&mut app, 320.0);
         assert!(!drawn.iter().any(|t| *t == "Shift"), "{drawn:?}");
         assert!(!drawn.contains(&instruction), "{drawn:?}");
+        assert!(!drawn.contains(&tr("preset.empty")));
+        assert!(!drawn.contains(&tr("sprayer.no_matches")));
+        assert!(drawn.contains(&tr("preset.import")));
         assert!(
             !drawn
                 .iter()
@@ -3196,7 +3228,9 @@ mod render_tests {
         let ctx = crate::theme::ui_context();
         let found = buttons(&ctx, app, width, Vec::new())
             .into_iter()
-            .find(|(text, _)| text == label);
+            // Accessibility nodes need not arrive in visual row order.
+            .filter(|(text, _)| text == label)
+            .min_by(|a, b| a.1.top().total_cmp(&b.1.top()));
         let Some((_, rect)) = found else {
             return false;
         };
@@ -3251,6 +3285,36 @@ mod render_tests {
         let step = crate::assistant::history::target(&app).expect("card in history");
         assert!(crate::assistant::history::undo(&mut app, step));
         assert_eq!(app.engine.undo_len(), undo);
+    }
+
+    #[test]
+    fn saving_a_preset_reveals_the_row_and_preserves_a_matching_pin_filter() {
+        use crate::assistant::presets::{toggle_pinned, PINNED};
+
+        let mut app = App::headless();
+        app.assistant_panel.preset_filter = Some(PINNED.into());
+        app.assistant_panel.input = "右移 5 毫米".into();
+        app.assistant_panel.preset_name = "  Poster shift  ".into();
+        assert!(press_button(&mut app, 320., &tr("preset.save")));
+        assert!(app.assistant_panel.preset_filter.is_none());
+        let drawn = texts(&mut app, 320.);
+        assert!(drawn.contains(&"Poster shift".to_owned()));
+        assert!(drawn.contains(&tr("preset.notice_saved")));
+        assert!(!drawn.contains(&tr("preset.empty")));
+
+        app.assistant_panel.preset_filter = Some(PINNED.into());
+        let drawn = texts(&mut app, 320.);
+        assert!(drawn.contains(&tr("sprayer.no_matches")));
+        assert!(!drawn.contains(&tr("preset.empty")));
+        assert!(drawn.contains(&tr("preset.import")));
+        assert!(drawn.contains(&tr("preset.export")));
+
+        let _ = toggle_pinned(&mut app.settings.assistant_presets, "Poster shift");
+        app.assistant_panel.preset_name = "Poster shift".into();
+        app.assistant_panel.input = "右移 6 毫米".into();
+        assert!(press_button(&mut app, 320., &tr("preset.save")));
+        assert_eq!(app.assistant_panel.preset_filter.as_deref(), Some(PINNED));
+        assert!(texts(&mut app, 320.).contains(&tr("preset.notice_replaced")));
     }
 
     /// E11: the fields of the name and the category are of the preset
@@ -3380,6 +3444,7 @@ mod render_tests {
             press_button(&mut app, 320.0, &tr("preset.rename")),
             "the rename button is in the panel"
         );
+        app.assistant_panel.input = "右移 9 毫米".into();
         app.assistant_panel.preset_name = "Two".into();
         assert!(
             press_button(&mut app, 320.0, &tr("preset.save")),
@@ -3392,6 +3457,29 @@ mod render_tests {
             app.assistant_panel.preset_notice.is_some(),
             "the panel says why"
         );
+        // Retrying a rejected rename must not save the instruction over Two.
+        assert!(press_button(&mut app, 320., &tr("preset.save")));
+        assert_eq!(app.settings.assistant_presets[1].instruction, "下移 3 毫米");
+        assert_eq!(app.assistant_panel.preset_renaming.as_deref(), Some("One"));
+        app.assistant_panel.preset_name = "Three".into();
+        assert!(press_button(&mut app, 320., &tr("preset.save")));
+        assert_eq!(app.settings.assistant_presets[0].name, "Three");
+        assert_eq!(app.settings.assistant_presets[0].instruction, "上移 3 毫米");
+        assert!(app.assistant_panel.preset_renaming.is_none());
+
+        assert!(press_button(&mut app, 320., &tr("preset.rename")));
+        assert!(press_button(&mut app, 320., &tr("dialog.cancel")));
+        assert!(app.assistant_panel.preset_renaming.is_none());
+        assert!(app.assistant_panel.preset_name.is_empty());
+        assert_eq!(app.settings.assistant_presets.len(), 2);
+        assert_eq!(app.assistant_panel.input, "右移 9 毫米");
+
+        assert!(press_button(&mut app, 320., &tr("preset.rename")));
+        assert!(press_button(&mut app, 320., &tr("preset.delete")));
+        assert!(app.assistant_panel.preset_renaming.is_none());
+        assert!(app.assistant_panel.preset_name.is_empty());
+        assert_eq!(app.settings.assistant_presets.len(), 1);
+        assert_eq!(app.settings.assistant_presets[0].name, "Two");
     }
 }
 

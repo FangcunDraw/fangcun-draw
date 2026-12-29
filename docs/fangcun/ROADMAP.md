@@ -2,7 +2,7 @@
 
 ## E49 第 10 轮报告进展
 
-已整理[第 10 轮离线报告](reports/progress-10.html)。基于主分支 `b0d449f` 核对任务表，并附网页版实测截图。报告待提交和验收，详见 [#215](https://github.com/mxl2498/fangcun-draw/issues/215)。本次未调整任务表状态。
+已整理[第 10 轮离线报告](reports/progress-10.html)。基于主分支 `b0d449f` 核对任务表，并附网页版实测截图。报告待提交和验收，详见 [#215](https://github.com/FangcunDraw/fangcun-draw/issues/215)。本次未调整任务表状态。
 
 依据：`docs/fangcun/DesignSuite-v1.1.md`（规格 v1.1）与 `docs/fangcun/DesignTasks-v1.1.csv`（130 项）。
 
@@ -17,28 +17,28 @@
 
 ## 二、阶段进度快照
 
-2026-12-26 按[主分支 `93344c0` 的任务表](https://github.com/mxl2498/fangcun-draw/blob/93344c0fa5deb5d8513b0b4de74623ef8a048df3/docs/fangcun/DesignTasks-v1.1.csv)核对。仅 `DONE` 计入已完成，剩余包括 2 项 `REVIEW` 和 81 项 `TODO`。安装包内容以[版本说明](https://github.com/mxl2498/fangcun-draw/releases)为准。
+按 2026-12-27 更新的[任务表 `2800c8f`](https://github.com/FangcunDraw/fangcun-draw/blob/2800c8f664c3bbd17f05813ea3679f6b4e5c4441/docs/fangcun/DesignTasks-v1.1.csv)统计。仅 `DONE` 计入已完成，剩余包括 3 项 `REVIEW` 和 78 项 `TODO`。安装包内容以[版本说明](https://github.com/FangcunDraw/fangcun-draw/releases)为准。
 
 | 阶段 | 里程碑 | 名称 | 任务数 | 已完成 | 剩余 | 状态 |
 |---|---|---|---|---|---|---|
 | A | 0.1 | 原生接入与可回退编辑 | 10 | 10 | 0 | 已完成（A01–A10 DONE） |
 | B | 0.1 | 从指令到可交付校样 | 10 | 10 | 0 | B01–B10 DONE |
-| Q | 0.1 | 快速开始、AI 控制与生图 | 10 | 6 | 4 | Q01–Q04、Q07、Q09 DONE |
-| U | 0.1 | 新手与专业共用画布 | 10 | 9 | 1 | U01–U09 DONE，U10 REVIEW |
+| Q | 0.1 | 快速开始、AI 控制与生图 | 10 | 7 | 3 | Q01–Q04、Q06、Q07、Q09 DONE，[Q10](reports/q10-candidate-placement.md) REVIEW，待云端测试和画布交互验证 |
+| U | 0.1 | 新手与专业共用画布 | 10 | 9 | 1 | U01–U09 DONE，[U10](reports/u10-trial.md) REVIEW，真人初测 0/3、复测 0/3 |
 | R | 0.1 | 高清放大与开放服务中心 | 10 | 2 | 8 | R01、R02 DONE |
-| P | 0.1 | 位图联动与生产出稿 | 10 | 7 | 3 | P01–P07 DONE，P08 REVIEW |
+| P | 0.1 | 位图联动与生产出稿 | 10 | 7 | 3 | P01–P07 DONE，P08 REVIEW，待云端测试和人工验收 |
 | C | 0.2 | 精确排版与对象操作 | 10 | 0 | 10 | 未开始 |
 | D | 0.2 | 中文文字与品牌样式 | 10 | 0 | 10 | 未开始 |
 | V | 0.2 | 文件可靠性与交付体验 | 10 | 0 | 10 | 未开始 |
 | E | 0.3 | 印前检查与副本输出 | 10 | 0 | 10 | 未开始 |
 | F | 0.3 | 批量制作与节省材料 | 10 | 0 | 10 | 未开始 |
 | G | 0.4 | 多方案与自动复查 | 10 | 0 | 10 | 未开始 |
-| H | 0.5 | 双端深度集成 | 10 | 3 | 7 | H01–H03 DONE |
-| **合计** | | | **130** | **47** | **83** | U10、P08 的验收要求见[交接记录](../../HANDOFF.md) |
+| H | 0.5 | 双端深度集成 | 10 | 4 | 6 | H01–H04 DONE |
+| **合计** | | | **130** | **49** | **81** | Q10、U10、P08 均为 REVIEW。U10、P08 的验收要求见[交接记录](../../HANDOFF.md) |
 
 ### 组件合入记录
 
-以下任务在该版本的任务表中仍为 `TODO`，主分支已有相关实现或测试。接手时可复用这些改动，按完成标准核实集成和验收结果后再更新状态。
+以下组件在[2026-12-26 的任务表 `93344c0`](https://github.com/mxl2498/fangcun-draw/blob/93344c0fa5deb5d8513b0b4de74623ef8a048df3/docs/fangcun/DesignTasks-v1.1.csv)中均为 `TODO`。12 月 27 日的任务表已将 Q06 和 H04 列为 `DONE`，其余七项仍为 `TODO`。接手时可复用这些改动，按完成标准核实集成和验收结果后再更新状态。
 
 | 任务 | 已合入的内容 | PR 与合并提交 | 复核重点 |
 |---|---|---|---|

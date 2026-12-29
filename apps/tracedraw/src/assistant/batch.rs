@@ -76,8 +76,8 @@ pub enum RenameRule {
     Replace { from: String, to: String },
 }
 
-/// One step of a plan. Moves are in page millimetres (right and down
-/// positive), acting on the explicit target ids bound by the host.
+/// One step of a bound plan. Moves use engine millimetres (right and up
+/// positive). The protocol adapter has already converted schema 1 offsets.
 /// Font scales multiply the size of each target text's spans by `factor`
 /// (+20% is 1.2), the same rule as `style::scale_fonts` (B02).
 /// Align, Distribute and Rename act on the targets' boxes and names

@@ -719,7 +719,10 @@ mod tests {
         assert_eq!(again.iter().filter(|a| *a == "/x.tdraw").count(), 1);
         assert_eq!(
             file_args(&again),
-            [PathBuf::from("/x.tdraw"), PathBuf::from("/Users/a/b c.cdr")]
+            [
+                std::path::absolute("/x.tdraw").expect("absolute document path"),
+                std::path::absolute("/Users/a/b c.cdr").expect("absolute drawing path"),
+            ]
         );
     }
 

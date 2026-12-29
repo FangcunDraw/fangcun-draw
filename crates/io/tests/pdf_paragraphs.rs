@@ -11,8 +11,11 @@ use tracedraw_core::{
 use tracedraw_io::pdf_import::{parse_with_options, ImportOptions};
 use tracedraw_io::pdf_paragraphs::FLOW_KEY;
 
-const FONT: &str = "DejaVu Sans";
-const TEXT: &str = "TraceDraw reads the lines of a PDF back into paragraph text, so that \
+// The line that crosses the page boundary depends on the face metrics.
+// Use a bundled face, so a missing system font cannot move that break.
+const FONT: &str = "Selawik";
+const REGULAR: &[u8] = include_bytes!("../../../apps/tracedraw/assets/fonts/Selawik-Regular.ttf");
+const TEXT: &str = "TraceDraw reads the lines of a PDF file back into paragraph text, so that \
 a word typed in the middle of a page pushes the words after it along the lines and on \
 into the next frame, as it does in the drawing the file was published from. The lines \
 of body text stand one under the other in the same font, size and spacing, lined up on \
@@ -21,7 +24,11 @@ it replaces its lines, and only when its lines break where the file broke them."
 
 fn fonts() -> &'static tracedraw_text::FontSystem {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(tracedraw_text::install);
+    ONCE.call_once(|| {
+        assert!(tracedraw_text::add_font_data(REGULAR.to_vec()));
+        tracedraw_text::install();
+        assert!(tracedraw_text::fonts().has_family(FONT));
+    });
     tracedraw_text::fonts()
 }
 
@@ -59,12 +66,20 @@ fn flow_of(s: &Shape) -> Option<String> {
 
 #[test]
 fn text_flowing_over_a_page_comes_back_as_linked_frames() {
+    // The last line must be full for the PDF reader to detect a
+    // continuation. Exercise distinct page breaks with these metrics.
+    for width in [95.0, 100.0, 105.0] {
+        check_linked_frames(width);
+    }
+}
+
+fn check_linked_frames(width: f64) {
     let fonts = fonts();
     let page = Size::new(150.0, 120.0);
     let mut doc = Document::new("t", page);
     // The first frame holds what fits in its four or so lines; the rest
     // is in the frame at the top of the second page.
-    let size_a = Size::new(100.0, 22.0);
+    let size_a = Size::new(width, 22.0);
     let spans = [TextSpan::new(TEXT, FONT, 11.0)];
     let para = ParagraphStyle::default();
     let layout = fonts.layout(&TextRequest {
@@ -83,7 +98,7 @@ fn text_flowing_over_a_page_comes_back_as_linked_frames() {
         &mut doc,
         &tail,
         Point::new(20.0, 40.0),
-        Size::new(100.0, 70.0),
+        Size::new(width, 70.0),
     );
     let layer = doc.pages[0].layers[0].id;
     doc.layer_mut(layer).expect("layer").shapes.push(a);

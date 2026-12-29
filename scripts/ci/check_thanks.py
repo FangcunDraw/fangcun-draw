@@ -55,7 +55,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 THANKS_RS = os.path.join(ROOT, "apps", "tracedraw", "src", "ui", "thanks.rs")
 
 # The repository the roster thanks, for --github.
-REPO = "mxl2498/fangcun-draw"
+REPO = "FangcunDraw/fangcun-draw"
 
 AVATAR_SIZE = 64
 GROUPS = ("ORIGINAL", "TEAM")
