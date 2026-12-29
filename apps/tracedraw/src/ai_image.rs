@@ -1129,7 +1129,7 @@ pub(crate) fn has_transparency(img: &image::RgbaImage) -> bool {
 }
 
 /// A picture the service made.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct GenImage {
     pub png: Vec<u8>,
     pub width: u32,
@@ -1408,7 +1408,6 @@ pub struct ImageSession {
     pub status: ImageStatus,
     /// Newest first.
     pub results: Vec<GenImage>,
-    pub(crate) enlargement: Option<std::sync::mpsc::Receiver<(GenImage, Option<GenImage>)>>,
     /// The candidate previewed in Results. Previewing never changes the drawing.
     pub result_index: usize,
     /// Which results the gallery shows (E105): every attempt, only the
@@ -1416,6 +1415,7 @@ pub struct ImageSession {
     pub result_filter: ResultFilter,
     /// The order the gallery draws the results in (E105). View only.
     pub result_sort: ResultSort,
+    pub(crate) enlargement: Option<(u64, std::sync::mpsc::Receiver<(GenImage, Option<GenImage>)>)>,
     /// The last replacement and its persistent identity, so switching candidates
     /// can reuse it without hiding another original or touching another drawing.
     replacement: Option<(ShapeId, tracedraw_core::document::Uid)>,
@@ -1508,10 +1508,10 @@ impl Default for ImageSession {
             info: false,
             status: ImageStatus::default(),
             results: Vec::new(),
-            enlargement: None,
             result_index: 0,
             result_filter: ResultFilter::default(),
             result_sort: ResultSort::default(),
+            enlargement: None,
             replacement: None,
             models: Vec::new(),
             models_scope: None,

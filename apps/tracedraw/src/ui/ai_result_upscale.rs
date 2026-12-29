@@ -51,6 +51,7 @@ fn render(src: &GenImage, req: UpscaleRequest) -> Option<GenImage> {
         width: out.width(),
         height: out.height(),
         png: crate::bitmap_fx::encode(&out)?,
+        ..Default::default()
     })
 }
 
@@ -60,9 +61,13 @@ fn failed(app: &mut App) {
 }
 
 pub(super) fn poll(app: &mut App, ctx: &egui::Context) {
-    let Some(rx) = &app.ai_image.enlargement else {
+    let Some((drawing, rx)) = &app.ai_image.enlargement else {
         return;
     };
+    if *drawing != app.engine.instance() {
+        app.ai_image.enlargement = None;
+        return;
+    }
     let result = rx.try_recv();
     if matches!(result, Err(std::sync::mpsc::TryRecvError::Empty)) {
         ctx.request_repaint_after(std::time::Duration::from_millis(150));
@@ -110,7 +115,7 @@ pub(super) fn buttons(app: &mut App, ui: &mut Ui) {
         if response.rich_tip(tr(tip)).clicked() {
             let src = src.clone();
             let (tx, rx) = std::sync::mpsc::channel();
-            app.ai_image.enlargement = Some(rx);
+            app.ai_image.enlargement = Some((app.engine.instance(), rx));
             let run = move || {
                 let out = render(&src, req);
                 let _ = tx.send((src, out));
@@ -135,6 +140,7 @@ mod tests {
             width: 3,
             height: 2,
             png: crate::bitmap_fx::encode(&image::RgbaImage::new(3, 2)).unwrap(),
+            ..Default::default()
         }
     }
     #[test]
@@ -164,7 +170,7 @@ mod tests {
         let req = request(&src, false, false, false, 1).unwrap();
         assert_eq!(req.scale, 2);
         let (tx, rx) = std::sync::mpsc::channel();
-        app.ai_image.enlargement = Some(rx);
+        app.ai_image.enlargement = Some((app.engine.instance(), rx));
         tx.send((src.clone(), render(&src, req))).unwrap();
         poll(&mut app, &egui::Context::default());
         assert_eq!(app.ai_image.results[0], src);
@@ -178,11 +184,25 @@ mod tests {
         assert!(app.ai_image.sent.is_empty());
     }
     #[test]
+    fn switching_drawings_rejects_even_a_matching_source() {
+        let mut app = App::headless();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let original = app.engine.instance();
+        app.new_document();
+        app.ai_image.results = vec![sample()];
+        app.ai_image.enlargement = Some((original, rx));
+        tx.send((sample(), Some(sample()))).unwrap();
+        poll(&mut app, &egui::Context::default());
+        assert_eq!(app.ai_image.results.len(), 1);
+        assert!(app.ai_image.enlargement.is_none());
+    }
+
+    #[test]
     fn corrupt_input_and_discarded_sources_do_not_append() {
         let mut app = App::headless();
         let mut src = sample();
         let (tx, rx) = std::sync::mpsc::channel();
-        app.ai_image.enlargement = Some(rx);
+        app.ai_image.enlargement = Some((app.engine.instance(), rx));
         tx.send((src.clone(), Some(sample()))).unwrap();
         poll(&mut app, &egui::Context::default());
         assert!(app.ai_image.results.is_empty());
