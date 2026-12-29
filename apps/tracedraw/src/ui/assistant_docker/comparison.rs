@@ -87,12 +87,13 @@ pub(crate) enum Action {
     None,
 }
 
-fn cancel(ui: &mut Ui) -> Action {
+fn cancel(ui: &mut Ui, owner: Option<&App>) -> Action {
     let key = "assistant.preview_cancel";
-    if secondary_button(ui, true, key, tr(key), 32.)
-        .rich_tip(tr(key))
-        .clicked()
-    {
+    let response = secondary_button(ui, true, key, tr(key), 32.).rich_tip(tr(key));
+    if let Some(app) = owner {
+        super::escape::remember(app, &response, key);
+    }
+    if response.clicked() {
         Action::Cancel
     } else {
         Action::None
@@ -102,6 +103,10 @@ fn cancel(ui: &mut Ui) -> Action {
 /// The asynchronous local parser and the instruction form keep separate
 /// requests. This view cannot consume or update the other form's preview.
 pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
+    draw_card(ui, app, preview, false)
+}
+
+fn draw_card(ui: &mut Ui, app: &App, preview: Preview<'_>, main: bool) -> Action {
     let stale = match &preview {
         Preview::Sequence(plan) => plan.stale_reason(app),
         Preview::Move(plan) => plan.stale_reason(app),
@@ -109,7 +114,7 @@ pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
     if let Some(reason) = stale {
         HintBanner::show(ui, BannerVariant::Warning, Tokens::warning(), tr(reason));
         ui.add_space(6.);
-        return cancel(ui);
+        return cancel(ui, main.then_some(app));
     }
 
     HintBanner::show(
@@ -253,15 +258,17 @@ pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
     let text = trf(key, &[("n", &count.to_string())]);
     let apply = primary_button(ui, checked > 0 && count > 0, key, text.clone(), 36.)
         .rich_tip(text)
-        .rich_disabled_tip(tr("assistant.diff_include"))
-        .clicked();
+        .rich_disabled_tip(tr("assistant.diff_include"));
+    if main {
+        super::escape::remember(app, &apply, key);
+    }
     ui.add_space(6.);
-    let other = cancel(ui);
+    let other = cancel(ui, main.then_some(app));
     if let Some((index, checked)) = change {
         // Never act on a same-frame Apply click for the old row set.
         ui.ctx().request_repaint();
         Action::Check(index, checked)
-    } else if apply {
+    } else if apply.clicked() {
         Action::Apply
     } else {
         other
@@ -276,7 +283,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     } else {
         return;
     };
-    match draw(ui, app, preview) {
+    match draw_card(ui, app, preview, true) {
         Action::Check(index, checked) => {
             if let Err(error) = panel_input::check_step(app, index, checked) {
                 app.assistant_panel.notice = Some(Notice::Sequence(error));
