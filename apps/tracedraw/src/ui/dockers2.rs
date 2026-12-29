@@ -787,8 +787,11 @@ fn find_replace(app: &mut App, ui: &mut Ui) {
             ))
             .clicked()
         {
-            st.results =
-                crate::export::find_shapes(app, &st.find, st.kind, st.match_case, st.whole_word);
+            st.results = if st.kind == 1 {
+                object_names::matches(app, &st)
+            } else {
+                crate::export::find_shapes(app, &st.find, st.kind, st.match_case, st.whole_word)
+            };
             if !st.results.is_empty() {
                 st.cursor = (st.cursor + 1) % st.results.len();
                 let id = st.results[st.cursor];
@@ -803,8 +806,11 @@ fn find_replace(app: &mut App, ui: &mut Ui) {
             ))
             .clicked()
         {
-            st.results =
-                crate::export::find_shapes(app, &st.find, st.kind, st.match_case, st.whole_word);
+            st.results = if st.kind == 1 {
+                object_names::matches(app, &st)
+            } else {
+                crate::export::find_shapes(app, &st.find, st.kind, st.match_case, st.whole_word)
+            };
             app.select(st.results.clone());
         }
         if st.kind == 0 {
