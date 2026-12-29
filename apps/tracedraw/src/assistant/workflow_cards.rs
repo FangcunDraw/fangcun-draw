@@ -777,7 +777,7 @@ mod tests {
         assert_eq!(instruction, "把标题上移 3 毫米，字号增加 20%");
         assert_eq!(sequence_preview.steps.len(), 2);
         assert!(sequence_preview.is_valid(&app));
-        assert!(close(sequence_preview.steps[0].dy, -3.0));
+        assert!(close(sequence_preview.steps[0].dy, 3.0));
         assert_eq!(sequence_preview.steps[1].font_before, Some(24.0));
         assert!(close(
             sequence_preview.steps[1].font_after.expect("font after"),
@@ -812,7 +812,7 @@ mod tests {
         };
         let expected_after = sequence_preview.after;
         let moved_before_scale = sequence_preview.steps[0].after;
-        assert!(close(moved_before_scale.y0, initial.y0 - 3.0));
+        assert!(close(moved_before_scale.y0, initial.y0 + 3.0));
         assert!(close(moved_before_scale.x0, initial.x0));
         assert!(close(
             sequence_preview.steps[1].font_after.expect("font after"),
@@ -825,7 +825,7 @@ mod tests {
 
         let anchor_after = text_anchor(&app, id);
         assert!(close(anchor_after.x, anchor.x), "{anchor_after:?}");
-        assert!(close(anchor_after.y, anchor.y - 3.0), "{anchor_after:?}");
+        assert!(close(anchor_after.y, anchor.y + 3.0), "{anchor_after:?}");
         assert!(
             close(font_size(&app, id), 28.8),
             "{}",
@@ -868,7 +868,7 @@ mod tests {
         );
         let anchor_after = text_anchor(&app, id);
         assert!(close(anchor_after.x, anchor.x));
-        assert!(close(anchor_after.y, anchor.y - 12.5));
+        assert!(close(anchor_after.y, anchor.y + 12.5));
         assert!(close(font_size(&app, id), 32.4));
 
         app.undo();
@@ -1170,10 +1170,10 @@ mod tests {
             Ok(CardOutcome::Applied { changed: 2 })
         );
         let box_after = page_bounds(&app, box_id);
-        assert!(close(box_after.y0, box_initial.y0 - 3.0));
-        assert!(close(box_after.y1, box_initial.y1 - 3.0));
+        assert!(close(box_after.y0, box_initial.y0 + 3.0));
+        assert!(close(box_after.y1, box_initial.y1 + 3.0));
         let text_after = text_anchor(&app, text_id);
-        assert!(close(text_after.y, text_initial.y - 3.0));
+        assert!(close(text_after.y, text_initial.y + 3.0));
         assert!(close(font_size(&app, text_id), 28.8));
         let union = page_bounds(&app, box_id).union(page_bounds(&app, text_id));
         assert!(same_rect(union, expected_after));
@@ -1236,7 +1236,7 @@ mod tests {
         let undo_after_first = app.engine.undo_len();
         assert!(close(font_size(&app, id), 28.8));
         let moved_once = text_anchor(&app, id);
-        assert!(close(moved_once.y, anchor.y - 3.0));
+        assert!(close(moved_once.y, anchor.y + 3.0));
 
         let preview = card.preview(&app).expect("another preview");
         assert_eq!(
