@@ -6314,6 +6314,57 @@ impl App {
         })
     }
 
+    // A cell or text edit can stay active behind the assistant. egui has
+    // already dropped focus on Escape. Hide only the assistant's presses
+    // from the editor, then give them back for the panel's normal IME and
+    // preview handling. Other keys in this frame still reach the editor.
+    fn editor_keys<T>(
+        &mut self,
+        ctx: &egui::Context,
+        edit: fn(&mut Self, &egui::Context) -> T,
+    ) -> T {
+        let mut first = false;
+        let presses: Vec<_> = ctx.input(|i| {
+            i.events
+                .iter()
+                .enumerate()
+                .filter_map(|(index, event)| match event {
+                    egui::Event::Key {
+                        key: Key::Escape,
+                        pressed: true,
+                        modifiers,
+                        repeat,
+                        ..
+                    } if modifiers.is_none() => {
+                        first |= !*repeat;
+                        Some((index, event.clone()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        });
+        // For a held key reserve consumes the repeat itself.
+        if presses.is_empty()
+            || egui::Popup::is_any_open(ctx)
+            || !crate::ui::assistant_docker::escape::reserve(self, ctx, first)
+            || !first
+        {
+            return edit(self, ctx);
+        }
+        ctx.input_mut(|i| {
+            for &(index, _) in presses.iter().rev() {
+                i.events.remove(index);
+            }
+        });
+        let result = edit(self, ctx);
+        ctx.input_mut(|i| {
+            for (index, event) in presses {
+                i.events.insert(index.min(i.events.len()), event);
+            }
+        });
+        result
+    }
+
     pub fn keyboard(&mut self, ctx: &egui::Context) {
         crate::ui::assistant_docker::escape::release(ctx);
         // The pen's pressure, which the raw input hook read from this
@@ -6369,7 +6420,7 @@ impl App {
             // The Shape tool picks cells too and shows the caret in
             // the one it picked: what is typed goes there (#5697).
             && matches!(self.tool, Tool::Table | Tool::Text | Tool::Shape)
-            && self.table_keyboard(ctx)
+            && self.editor_keys(ctx, Self::table_keyboard)
         {
             return;
         }
@@ -6492,7 +6543,7 @@ impl App {
             if pasted_without_text.is_some() {
                 self.text_paste(None);
             }
-            self.text_keyboard(ctx);
+            self.editor_keys(ctx, Self::text_keyboard);
             return;
         }
         // A modal dialog owns the keyboard: Esc closes it, the rest is
@@ -7935,6 +7986,82 @@ mod paste_shortcut_tests {
         };
         let mut output = ctx.run_ui(input, |_| app.keyboard(ctx));
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn assistant_escape_keeps_the_active_text_or_cell_edit_and_other_keys() {
+        use crate::app::DockerTab;
+        use crate::assistant::{movement::MoveDirection, panel_input, preview};
+        use crate::ui::assistant_docker;
+
+        for tool in [Tool::Text, Tool::Table] {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            app.settings.assistant_panel = true;
+            app.show_welcome = false;
+            app.open_docker(DockerTab::Assistant);
+            app.set_tool(tool);
+            if tool == Tool::Table {
+                let table = tracedraw_core::Table::new(Rect::new(10., 10., 130., 40.), 3, 4, None);
+                let id = app.new_shape(ShapeKind::Table(table)).unwrap();
+                app.select(vec![id]);
+                app.table_click(id, Point::new(12., 38.), false);
+                app.cell_insert("ab");
+            } else {
+                app.start_text(Point::new(10., 40.), None);
+                app.text_insert("ab");
+            }
+            app.assistant_move.distance_text = "10".into();
+            app.assistant_preview = Some(preview::build(&app, MoveDirection::Up, 10.).unwrap());
+            panel_input::remember_move_preview(&mut app);
+            let selection = app.selection.clone();
+            let revision = app.engine.revision();
+            let draw = |app: &mut App, events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(320., 4000.),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    app.keyboard(ui.ctx());
+                    assistant_docker::assistant(app, ui);
+                });
+                output.textures_delta.clear();
+            };
+            let id = egui::Id::new("assistant_instruction_box");
+            draw(&mut app, vec![]);
+            ctx.memory_mut(|m| m.request_focus(id));
+            draw(&mut app, vec![]);
+            assert!(ctx.memory(|m| m.has_focus(id)));
+            assert!(app.assistant_preview.is_some());
+            let escape = || key_event(Key::Escape, true, Modifiers::NONE);
+            let release = || key_event(Key::Escape, false, Modifiers::NONE);
+            draw(
+                &mut app,
+                vec![
+                    escape(),
+                    key_event(Key::ArrowLeft, true, Modifiers::NONE),
+                    key_event(Key::ArrowLeft, false, Modifiers::NONE),
+                ],
+            );
+            assert!(app.assistant_preview.is_none());
+            assert!(app.assistant_panel.last_batch.is_none());
+            assert_eq!(app.selection, selection);
+            assert_eq!(app.tool, tool);
+            assert_eq!(app.engine.revision(), revision);
+            draw(&mut app, vec![escape()]);
+            draw(&mut app, vec![release()]);
+            if tool == Tool::Table {
+                assert_eq!(app.table_edit.as_ref().expect("cell edit").caret, 1);
+            } else {
+                assert_eq!(app.text_edit.as_ref().expect("text edit").caret, 1);
+            }
+            draw(&mut app, vec![escape(), release()]);
+            assert!(app.text_edit.is_none() && app.table_edit.is_none());
+        }
     }
 
     fn picture() -> crate::clipboard::Handed {
