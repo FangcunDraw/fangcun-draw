@@ -1951,12 +1951,22 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
             .size(11.0),
         );
         if !svg {
-            // The local estimate of the rounds this run makes; the
-            // service's own pricing is never queried (E112, #428).
-            let (key, rounds) = if app.ai_image.comparing() {
-                ("ai.compare.rounds", app.ai_image.create_plan().map_or(0, |plan| usize::from(plan.rounds)))
+            // Use the running order or the effective batch size. Concurrent
+            // Create keeps the user's sequential batch size for later.
+            let rounds = if let Some((_, total, _)) = app.ai_image.current_round() {
+                usize::from(total)
+            } else if mode == Mode::Create {
+                app.ai_image
+                    .create_plan()
+                    .map_or(0, |plan| estimate_rounds(plan.count, plan.per_round))
             } else {
-                ("aigen.estimate_note", estimate_rounds(app.ai_image.count, app.ai_image.per_round))
+                // Remix and traced vectors always use a single batch.
+                1
+            };
+            let key = if app.ai_image.comparing() {
+                "ai.compare.rounds"
+            } else {
+                "aigen.estimate_note"
             };
             ui.label(
                 RichText::new(trf(key, &[("n", &rounds.to_string())]))
@@ -2346,6 +2356,42 @@ mod tests {
     // Exercise the real panel and its buttons with local, synthetic inputs.
     use crate::ai_empty_state::EmptyReason;
     use crate::ui::dialogs::{Dialog, OptionsPage};
+
+    #[test]
+    fn footer_rounds_follow_the_generation_mode_without_changing_the_saved_batch_size() {
+        crate::i18n::with_thread_language("en", || {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            app.settings.ai_enabled = true;
+            app.settings.ai.mock = false;
+            app.ai_image.vector_engine = VectorEngine::Trace;
+            app.ai_image.per_round = 1;
+            for (mode, generation, count, expected) in [
+                (Mode::Create, ImageGenMode::Sequential, 4, "4"),
+                (Mode::Create, ImageGenMode::Concurrent, 4, "1"),
+                (Mode::Create, ImageGenMode::Sequential, 3, "3"),
+                (Mode::Remix, ImageGenMode::Sequential, 3, "1"),
+                (Mode::Vector, ImageGenMode::Sequential, 3, "1"),
+            ] {
+                app.ai_image.mode = mode;
+                app.ai_image.gen_mode = generation;
+                app.ai_image.count = count;
+                let note = trf("aigen.estimate_note", &[("n", expected)]);
+                let texts = drawn_texts(&ctx, &mut app, 480., 1000.);
+                assert!(texts.iter().any(|(text, _)| text == &note), "{note}");
+                assert_eq!((app.ai_image.count, app.ai_image.per_round), (count, 1));
+                assert!(app.ai_image.sent.is_empty() && !app.ai_image.busy());
+            }
+            // Three images in batches of two still take two rounds per model.
+            app.ai_image.mode = Mode::Create;
+            app.ai_image.per_round = 2;
+            app.ai_image.toggle_comparison();
+            let note = trf("ai.compare.rounds", &[("n", "2")]);
+            let texts = drawn_texts(&ctx, &mut app, 480., 1000.);
+            assert!(texts.iter().any(|(text, _)| text == &note), "{note}");
+            assert!(app.ai_image.sent.is_empty() && !app.ai_image.busy());
+        });
+    }
 
     #[test]
     fn failed_attempts_render_without_discarding_the_message() {
