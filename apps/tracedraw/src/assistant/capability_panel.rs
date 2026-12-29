@@ -188,7 +188,7 @@ impl CapabilityPanel {
             &conn.model,
             &conn.key_ref,
             conn.timeout_secs,
-            conn.max_concurrency,
+            (conn.max_concurrency, conn.slot_retries),
             conn.cost_limit.map(f64::to_bits),
             conn.text,
             conn.tools,
@@ -265,8 +265,13 @@ impl CapabilityPanel {
         let (limits_tx, limits_rx) = mpsc::channel();
         let (tx, answer) = mpsc::channel();
         let secret = Secret::new(key);
+        let channel = match capability {
+            Capability::Text | Capability::Vision => Channel::Text,
+            Capability::Image | Capability::Upscale => Channel::Image,
+        };
+        let transport = NetTransport::new(channel, conn);
         let probe = move || {
-            let client = ProviderClient::new(NetTransport);
+            let client = ProviderClient::new(transport);
             let started = web_time::Instant::now();
             let (outcome, limits) =
                 crate::net::quota::capture(|| check(&client, capability, true, &config, &secret));

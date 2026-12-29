@@ -840,6 +840,10 @@ fn group(
             });
         });
         ui.add_space(6.0);
+        egui::CollapsingHeader::new(tr("conn.advanced"))
+            .id_salt(("connection_advanced", channel))
+            .show(ui, |ui| advanced_tile(ui, conn));
+        ui.add_space(6.0);
         if !supported {
             return;
         }
@@ -990,6 +994,25 @@ fn field(ui: &mut Ui, label_key: &str, add: impl FnOnce(&mut Ui)) {
     ui.add_space(5.0);
 }
 
+fn advanced_tile(ui: &mut Ui, conn: &mut Connection) {
+    use crate::assistant::provider::{MAX_CONCURRENCY, MAX_TIMEOUT_SECS};
+    tile().show(ui, |ui| {
+        field(ui, "conn.timeout_secs", |ui| {
+            ui.add(egui::DragValue::new(&mut conn.timeout_secs).range(1..=MAX_TIMEOUT_SECS));
+        });
+        field(ui, "conn.max_concurrency", |ui| {
+            ui.add(egui::DragValue::new(&mut conn.max_concurrency).range(1..=MAX_CONCURRENCY));
+        });
+        field(ui, "conn.slot_retries", |ui| {
+            ui.add(
+                egui::DragValue::new(&mut conn.slot_retries)
+                    .range(0..=crate::connections::MAX_SLOT_RETRIES),
+            );
+        });
+        ui.add(egui::Label::new(tr("conn.slot_hint")).wrap());
+    });
+}
+
 fn key_status(ui: &mut Ui, conn: &Connection, key_input: &str) {
     if !key_input.trim().is_empty() {
         notice(ui, &tr("conn.key_session_set"), BannerVariant::Info);
@@ -1055,6 +1078,30 @@ fn session_key_for<'a>(capability: CheckCapability, keys: &'a (String, String)) 
 mod render_tests {
     use super::*;
     use crate::assistant::capability_check::{CapabilityChecks, Failure};
+
+    #[test]
+    fn advanced_controls_fit_narrow_panels() {
+        for width in [180.0, 240.0, 340.0] {
+            let ctx = crate::theme::ui_context();
+            let mut conn = Connection::default();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let right = ui.max_rect().right();
+                    advanced_tile(ui, &mut conn);
+                    assert!(ui.min_rect().right() <= right + 1.0);
+                },
+            );
+            output.textures_delta.clear();
+            assert_eq!(conn, Connection::default());
+        }
+    }
 
     #[test]
     fn bookmark_rename_keeps_the_draft_until_enter_then_closes() {
@@ -1164,6 +1211,16 @@ mod render_tests {
 
     fn texts(app: &mut App, width: f32) -> Vec<String> {
         draw_texts(app, width, &crate::theme::ui_context(), body)
+    }
+
+    fn capability_texts(app: &mut App, width: f32) -> Vec<String> {
+        // The connection forms can push the results below the viewport.
+        // Follow the manager's jump on the first frame and read the next one.
+        draw_texts(app, width, &crate::theme::ui_context(), |app, ui| {
+            egui::ScrollArea::vertical().animated(false).show(ui, |ui| {
+                body_at(app, ui, Some(Jump::Checks));
+            });
+        })
     }
 
     #[test]
@@ -1444,7 +1501,8 @@ mod render_tests {
         app.settings.connections.image.key_ref = format!("env:{name}");
         app.settings.connections.image.model = "painter-2".into();
 
-        let drawn = texts(&mut app, 320.0);
+        assert!(!texts(&mut app, 320.0).join("\n").contains(secret));
+        let drawn = capability_texts(&mut app, 320.0);
         let all = drawn.join("\n");
         for capability in CheckCapability::ALL {
             assert!(all.contains(&tr(capability.key())), "{capability:?}: {drawn:?}");
@@ -1493,7 +1551,7 @@ mod render_tests {
         );
         app.assistant_capabilities = crate::assistant::capability_panel::CapabilityPanel::with_checks(checks);
 
-        let drawn = texts(&mut app, 320.0);
+        let drawn = capability_texts(&mut app, 320.0);
         let all = drawn.join("\n");
         assert!(all.contains(&tr("conn.cap_state_failed")), "{drawn:?}");
         assert!(all.contains(&tr("conn.cap_state_passed")), "{drawn:?}");

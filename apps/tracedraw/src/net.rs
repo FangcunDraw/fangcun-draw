@@ -145,8 +145,13 @@ fn system_store(
 /// variables.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn send(req: &HttpRequest, limit: u64) -> HttpResult {
+    send_with_timeout(req, limit, 300)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn send_with_timeout(req: &HttpRequest, limit: u64, seconds: u64) -> HttpResult {
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(300)))
+        .timeout_global(Some(std::time::Duration::from_secs(seconds)))
         .http_status_as_error(false)
         .tls_config(tls_config())
         .build()
