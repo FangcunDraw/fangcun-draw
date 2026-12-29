@@ -924,10 +924,10 @@ fn style_section(app: &mut App, ui: &mut Ui) {
                 app.ai_image.vector_style = None;
             }
             let (cols, tile_w) = tile_columns(ui.available_width(), 3);
-            egui::Grid::new("aigen_styles_create")
-                .num_columns(cols)
-                .spacing([panel_style::row_gap(); 2])
-                .show(ui, |ui| {
+            // Wrap at this frame's widths, including the first pass after zoom.
+            ui.push_id("aigen_styles_create", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(panel_style::row_gap());
                     for (i, (key, _)) in STYLES.iter().enumerate() {
                         let on = app.ai_image.style == Some(i);
                         if tile(ui, tile_w, &tr(key), on, |p, r| style_swatch(p, r, i)).clicked() {
@@ -938,14 +938,14 @@ fn style_section(app: &mut App, ui: &mut Ui) {
                         }
                     }
                 });
+            });
             if heading(ui, "aigen.palette", true) {
                 app.ai_image.palette = None;
             }
             let (cols, tile_w) = tile_columns(ui.available_width(), 4);
-            egui::Grid::new("aigen_palettes_create")
-                .num_columns(cols)
-                .spacing([panel_style::row_gap(); 2])
-                .show(ui, |ui| {
+            ui.push_id("aigen_palettes_create", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(panel_style::row_gap());
                     for (i, (key, _, colours)) in PALETTES.iter().enumerate() {
                         let on = app.ai_image.palette == Some(i);
                         if tile(ui, tile_w, &tr(key), on, |p, r| gradient(p, r, colours)).clicked() {
@@ -956,6 +956,7 @@ fn style_section(app: &mut App, ui: &mut Ui) {
                         }
                     }
                 });
+            });
         });
 }
 
@@ -1060,10 +1061,9 @@ fn body(app: &mut App, ui: &mut Ui, mode: Mode, svg: bool) {
     }
     // As many tiles in a row as the panel has room for.
     let (cols, tile_w) = tile_columns(ui.available_width(), 3);
-    egui::Grid::new(("aigen_styles", cols))
-        .num_columns(cols)
-        .spacing([panel_style::row_gap(); 2])
-        .show(ui, |ui| {
+    ui.push_id(("aigen_styles", cols), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(panel_style::row_gap());
             let list: &[(&str, &str)] = if vector { &VECTOR_STYLES } else { &STYLES };
             for (i, (key, _)) in list.iter().enumerate() {
                 let current = if vector {
@@ -1086,14 +1086,14 @@ fn body(app: &mut App, ui: &mut Ui, mode: Mode, svg: bool) {
                 }
             }
         });
+    });
     if heading(ui, "aigen.palette", true) {
         app.ai_image.palette = None;
     }
     let (cols, tile_w) = tile_columns(ui.available_width(), 4);
-    egui::Grid::new(("aigen_palettes", cols))
-        .num_columns(cols)
-        .spacing([panel_style::row_gap(); 2])
-        .show(ui, |ui| {
+    ui.push_id(("aigen_palettes", cols), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(panel_style::row_gap());
             for (i, (key, _, colours)) in PALETTES.iter().enumerate() {
                 let on = app.ai_image.palette == Some(i);
                 if tile(ui, tile_w, &tr(key), on, |p, r| gradient(p, r, colours)).clicked() {
@@ -1104,6 +1104,7 @@ fn body(app: &mut App, ui: &mut Ui, mode: Mode, svg: bool) {
                 }
             }
         });
+    });
 }
 
 /// The reference picture with Use Selection and Import File under it.
@@ -2407,6 +2408,71 @@ mod tests {
         let threshold = 3. * 72. + 2. * gap;
         assert_eq!(tile_columns(threshold - 1., 3).0, 2);
         assert_eq!(tile_columns(threshold, 3), (3, 72.));
+    }
+
+    #[test]
+    fn expanded_style_tiles_fit_and_respond_on_the_first_frame_after_zoom() {
+        crate::i18n::with_thread_language("en", || {
+            let ctx = crate::theme::ui_context();
+            App::setup_context(&ctx);
+            let mut app = App::headless();
+            let pixels = Vec2::new(312., 720.);
+            let frame = |app: &mut App, zoom: f32, click: Option<(egui::Pos2, bool)>| {
+                crate::ui::apply_ui_scale(&ctx, zoom, false);
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        pixels / ctx.zoom_factor(),
+                    )),
+                    ..Default::default()
+                };
+                if let Some((pos, pressed)) = click {
+                    input.events.push(egui::Event::PointerMoved(pos));
+                    input.events.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                let mut out = ctx.run_ui(input, |ui| style_section(app, ui));
+                out.textures_delta.clear();
+                let screen = ctx.content_rect();
+                assert!((out.pixels_per_point - zoom).abs() < 0.001);
+                assert!((screen.width() * zoom - pixels.x).abs() <= 1.);
+                ctx.viewport(|v| {
+                    v.prev_pass.widgets.layers()
+                        .flat_map(|(_, widgets)| widgets)
+                        .filter(|w| w.enabled && w.sense.senses_click() && !w.sense.senses_drag())
+                        .map(|w| {
+                            let hit = w.interact_rect.intersect(screen);
+                            assert!(hit.expand(1.).contains_rect(w.rect), "{zoom}: {:?}", w.rect);
+                            w.rect
+                        })
+                        .collect::<Vec<_>>()
+                })
+            };
+            frame(&mut app, 1., None);
+            let header = frame(&mut app, 0.8, None)[0].center();
+            for pressed in [true, false] {
+                frame(&mut app, 0.8, Some((header, pressed)));
+            }
+            // Only the tiles are taller than the header and reset buttons.
+            let tiles = |buttons: Vec<egui::Rect>| {
+                let tiles: Vec<_> = buttons.into_iter().filter(|r| r.height() > 40.).collect();
+                assert_eq!(tiles.len(), STYLES.len() + PALETTES.len());
+                tiles
+            };
+            let wide = tiles(frame(&mut app, 0.8, None));
+            let narrow = tiles(frame(&mut app, 1.2, None));
+            let p = STYLES.len();
+            assert!(wide[p].y_range().contains(wide[p + 3].center().y));
+            assert!(narrow[p].bottom() < narrow[p + 3].top());
+            for pressed in [true, false] {
+                frame(&mut app, 1.2, Some((narrow[2].center(), pressed)));
+            }
+            assert_eq!(app.ai_image.style, Some(2));
+        });
     }
 
     #[test]
