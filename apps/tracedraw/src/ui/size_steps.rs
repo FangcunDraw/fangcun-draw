@@ -74,6 +74,19 @@ fn quick_sizes_keep_desktop_text_scaling_when_snapping_would_erase_it() {
 }
 
 #[test]
+fn quick_sizes_stay_reachable_after_zoom() {
+    // The same 192 px window offers 240 points at 80% and 160 at 120%.
+    crate::ui::panel_regression::check_interface_sizes(
+        &mut crate::app::App::headless(),
+        egui::vec2(192., 384.),
+        &["80%", "90%", "100%", "110%", "120%"],
+        |app, ui| {
+            show(ui, &mut app.settings);
+        },
+    );
+}
+
+#[test]
 fn narrow_scale_presets_apply_and_roundtrip() {
     use egui::{Event, PointerButton, RawInput, Rect};
     let ctx = crate::theme::ui_context();
