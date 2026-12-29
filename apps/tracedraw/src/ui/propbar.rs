@@ -2460,7 +2460,7 @@ fn live_bounds(app: &App, b: GeoRect, t: Affine) -> GeoRect {
 
 /// The rotation of the single selected object (degrees), from its
 /// transform (and the turn being dragged, #4468).
-fn selection_angle(app: &App) -> f64 {
+pub(super) fn selection_angle(app: &App) -> f64 {
     let shapes = app.selected_rc();
     let live = live_drag(app);
     let angle_of = |t: Affine| {

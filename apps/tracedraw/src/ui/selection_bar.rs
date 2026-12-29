@@ -43,6 +43,10 @@ pub fn show(app: &mut App, ui: &mut Ui, canvas: egui::Rect) {
         return;
     }
     let ctx = ui.ctx().clone();
+    let state = area_id().with((app.engine.instance(), "details"));
+    let mut hidden = ctx
+        .data(|data| data.get_temp::<bool>(state))
+        .unwrap_or(false);
     let count = trf("ui.selection_objects", &[("n", &n.to_string())]);
     egui::Area::new(area_id())
         .order(Order::Middle)
@@ -60,13 +64,58 @@ pub fn show(app: &mut App, ui: &mut Ui, canvas: egui::Rect) {
                 .inner_margin(egui::Margin::symmetric(6, 3))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let bar = |ui: &mut Ui, app: &mut App, canvas: egui::Rect| {
+                    if !hidden && canvas.height() >= 200.0 && canvas.width() >= 180.0 {
+                        ui.vertical(|ui| {
+                            ui.set_width((canvas.width() - 36.).min(280.));
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add(Ib::new("dialog.close").small())
+                                    .rich_tip(tr("dialog.close"))
+                                    .clicked()
+                                {
+                                    hidden = true;
+                                }
+                                egui::CollapsingHeader::new(tr("status.object_information"))
+                                    .id_salt(state.with("expanded"))
+                                    .default_open(canvas.width() >= BUTTONS_FROM_WIDTH)
+                                    .show(ui, |ui| {
+                                        let info = super::status::object_info(app);
+                                        ui.add(egui::Label::new(info.as_str()).truncate())
+                                            .on_hover_text(info);
+                                        ui.add(
+                                            egui::Label::new(super::status::object_details(app))
+                                                .wrap(),
+                                        );
+                                        if n == 1 {
+                                            ui.add(
+                                                egui::Label::new(format!(
+                                                    "{} {:.2}°",
+                                                    tr("toolbar.rotation_angle"),
+                                                    super::propbar::selection_angle(app)
+                                                ))
+                                                .wrap(),
+                                            );
+                                        }
+                                    });
+                            });
+                        });
+                    }
+                    let mut bar = |ui: &mut Ui, app: &mut App, canvas: egui::Rect| {
                         ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(&count)
-                                    .size(12.0)
-                                    .color(crate::theme::Tokens::text()),
-                            );
+                            if ui
+                                .add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&count)
+                                            .size(12.0)
+                                            .color(crate::theme::Tokens::text()),
+                                    )
+                                    .sense(egui::Sense::click()),
+                                )
+                                .rich_tip(tr("status.object_information"))
+                                .clicked()
+                            {
+                                hidden = !hidden;
+                            }
                             if canvas.width() >= BUTTONS_FROM_WIDTH {
                                 ui.separator();
                                 actions(app, ui);
@@ -74,6 +123,7 @@ pub fn show(app: &mut App, ui: &mut Ui, canvas: egui::Rect) {
                         });
                     };
                     bar(ui, app, canvas);
+                    ui.data_mut(|data| data.insert_temp(state, hidden));
                 });
         });
 }
@@ -194,6 +244,29 @@ mod tests {
 
     /// The bar shows the count and the actions with a selection, and
     /// draws nothing at all without one.
+    #[test]
+    fn selection_details_follow_objects_and_can_be_hidden() {
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 600.));
+        let a = rect(&mut app, 0.);
+        let b = rect(&mut app, 60.);
+        app.select(vec![a]);
+        let _ = frame(&mut app, &ctx, canvas);
+        let single = frame(&mut app, &ctx, canvas);
+        assert!(single
+            .iter()
+            .any(|(s, _)| s.contains(&tr("toolbar.rotation_angle"))));
+        app.select(vec![a, b]);
+        let details = crate::ui::status::object_details(&app);
+        let multi = frame(&mut app, &ctx, canvas);
+        assert!(multi.iter().any(|(s, _)| s == &details));
+        ctx.data_mut(|d| d.insert_temp(area_id().with((app.engine.instance(), "details")), true));
+        assert!(!frame(&mut app, &ctx, canvas)
+            .iter()
+            .any(|(s, _)| s == &details));
+    }
+
     #[test]
     fn the_bar_shows_with_a_selection_and_hides_without_one() {
         crate::i18n::set_language("en");
