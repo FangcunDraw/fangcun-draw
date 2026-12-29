@@ -74,6 +74,13 @@ impl App {
 
     pub(super) fn begin_picture_rounds(&mut self, requests: usize, rounds: u8, per_round: u8) {
         self.ai_image_begin(requests);
+        self.ai_image.generation_started = Some(web_time::Instant::now());
+        let prompt = if self.ai_image.mode == Mode::Remix {
+            &self.ai_image.remix_prompt
+        } else {
+            &self.ai_image.prompt
+        };
+        self.ai_image.queue_summary = prompt.trim().chars().take(48).collect();
         if self.settings.ai.mock && self.ai_image.samples.is_none() {
             return;
         }
@@ -126,6 +133,19 @@ impl App {
 mod tests {
     use super::super::{ImageStatus, LinkJob, PendingLink};
     use super::*;
+
+    #[test]
+    fn only_picture_requests_capture_queue_prompts() {
+        let mut app = App::headless();
+        app.ai_image.mode = Mode::Remix;
+        app.ai_image.remix_prompt = "  paper boats  ".into();
+        app.begin_pictures(1, 1);
+        assert!(app.ai_image.generation_started.is_some());
+        assert_eq!(app.ai_image.queue_summary, "paper boats");
+        app.ai_image_begin(1);
+        assert!(app.ai_image.generation_started.is_none());
+        assert!(app.ai_image.queue_summary.is_empty());
+    }
 
     #[test]
     fn cancel_during_link_download_returns_idle_and_drops_late_result() {

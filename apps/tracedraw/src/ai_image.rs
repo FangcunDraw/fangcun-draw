@@ -1129,7 +1129,7 @@ pub(crate) fn has_transparency(img: &image::RgbaImage) -> bool {
 }
 
 /// A picture the service made.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct GenImage {
     pub png: Vec<u8>,
     pub width: u32,
@@ -1408,6 +1408,8 @@ pub struct ImageSession {
     pub status: ImageStatus,
     /// Newest first.
     pub results: Vec<GenImage>,
+    pub(crate) generation_started: Option<web_time::Instant>,
+    pub(crate) queue_summary: String,
     /// The candidate previewed in Results. Previewing never changes the drawing.
     pub result_index: usize,
     /// Which results the gallery shows (E105): every attempt, only the
@@ -1507,6 +1509,8 @@ impl Default for ImageSession {
             info: false,
             status: ImageStatus::default(),
             results: Vec::new(),
+            generation_started: None,
+            queue_summary: String::new(),
             result_index: 0,
             result_filter: ResultFilter::default(),
             result_sort: ResultSort::default(),
@@ -1972,6 +1976,8 @@ impl App {
     }
 
     pub(crate) fn ai_image_begin(&mut self, total: usize) {
+        self.ai_image.generation_started = None;
+        self.ai_image.queue_summary.clear();
         self.ai_image.progress = None;
         self.ai_image.outcome = None;
         self.ai_image.result_index = 0;
