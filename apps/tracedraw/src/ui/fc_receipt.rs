@@ -1,6 +1,7 @@
 use super::fc_account::{money, parse_money, Account};
 use crate::i18n::tr;
 use crate::ui::btn_icons::Ib;
+use crate::ui::time_text::DisplayFormat;
 
 #[derive(Clone, Default)]
 struct Draft {
@@ -16,6 +17,11 @@ struct Draft {
 fn field(ui: &mut egui::Ui, key: &str, value: &mut String) {
     ui.label(tr(key));
     ui.add(egui::TextEdit::singleline(value).char_limit(64));
+}
+
+// The draft and exported amounts retain the plain decimal syntax.
+fn amount_label(format: DisplayFormat, cents: u64) -> String {
+    format.number(&money(cents))
 }
 
 pub(super) fn show(ui: &mut egui::Ui, account: &mut Account) -> bool {
@@ -62,18 +68,19 @@ pub(super) fn show(ui: &mut egui::Ui, account: &mut Account) -> bool {
             }
         }
         ui.separator();
+        let format = DisplayFormat::current();
         ui.label(format!(
             "{} {} {}",
             tr("fc_pay.paid"),
             account.currency,
-            money(account.paid())
+            amount_label(format, account.paid())
         ));
         if let Some(due) = account.due() {
             ui.label(format!(
                 "{} {} {}",
                 tr("fc_pay.due"),
                 account.currency,
-                money(due)
+                amount_label(format, due)
             ));
         }
         field(ui, "fc_pay.amount", &mut draft.amount);
@@ -107,7 +114,7 @@ pub(super) fn show(ui: &mut egui::Ui, account: &mut Account) -> bool {
                 "{}. {} {}  {}",
                 i + 1,
                 account.currency,
-                money(payment.amount),
+                amount_label(format, payment.amount),
                 payment.note
             ));
         }
@@ -128,4 +135,16 @@ pub(super) fn show(ui: &mut egui::Ui, account: &mut Account) -> bool {
     });
     ui.data_mut(|d| d.insert_temp(key, draft));
     changed
+}
+
+#[test]
+fn receipt_labels_keep_exact_cents_and_leave_the_draft_parseable() {
+    crate::i18n::with_thread_language("de", || {
+        let format = DisplayFormat::current();
+        let draft = money(123_405);
+        assert_eq!(amount_label(format, 123_405), "1.234,05");
+        assert_eq!(draft, "1234.05");
+        assert_eq!(parse_money(&draft), Some(123_405));
+        assert_eq!(amount_label(format, u64::MAX), "184.467.440.737.095.516,15");
+    });
 }
