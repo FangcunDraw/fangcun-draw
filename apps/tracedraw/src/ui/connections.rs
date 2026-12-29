@@ -7,6 +7,7 @@
 
 use crate::app::App;
 use crate::assistant::capability_check::{Capability as CheckCapability, Outcome};
+use crate::assistant::capability_panel::CapabilityPanel;
 use crate::assistant::provider::{ConfigError, ProviderProtocol};
 use crate::assistant::scale_recommendation::{recommend, Reason};
 use crate::connections::{key_ref_supported, Channel, Connection, LocalRate};
@@ -474,12 +475,13 @@ fn body_at(app: &mut App, ui: &mut Ui, jump: Option<Jump>) {
         ui.add_space(panel_style::section_gap());
         let input = if index == 0 { &mut keys.0 } else { &mut keys.1 };
         let key_changed = group(app, ui, channel, input, jump);
-        if key_changed || previous.channel(channel) != app.settings.connections.channel(channel) {
-            app.assistant_capabilities.sync_configuration(
-                channel,
-                app.settings.connections.channel(channel),
-                true,
-            );
+        if sync_connection_edit(
+            &mut app.assistant_capabilities,
+            channel,
+            previous.channel(channel),
+            app.settings.connections.channel(channel),
+            key_changed,
+        ) {
             ui.ctx().request_repaint();
         }
     }
@@ -505,6 +507,23 @@ fn body_at(app: &mut App, ui: &mut Ui, jump: Option<Jump>) {
     if previous != app.settings.connections {
         app.autosave_settings(Some(ui.ctx()));
     }
+}
+
+fn sync_connection_edit(
+    panel: &mut CapabilityPanel,
+    channel: Channel,
+    before: &Connection,
+    after: &Connection,
+    key_changed: bool,
+) -> bool {
+    if !key_changed && before == after {
+        return false;
+    }
+    // The overview normally records the old marker. Seed it for a standalone
+    // editor too. Bookmarks do not affect it. Only a session key edit forces a reset.
+    panel.sync_configuration(channel, before, false);
+    panel.sync_configuration(channel, after, key_changed);
+    true
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
@@ -1158,6 +1177,73 @@ mod render_tests {
         assert!(matches!(action, Some(BookmarkAction::Rename(0, name)) if name == "Studio East"));
         let (action, pencil) = frame(vec![]);
         assert!(action.is_none() && pencil.is_some(), "editing ended without a second rename");
+    }
+
+    fn bookmarked_connection() -> Connection {
+        let mut conn = Connection {
+            name: "Studio".into(),
+            base_url: "https://archive.example.com/v1".into(),
+            model: "model-1".into(),
+            ..Default::default()
+        };
+        assert!(conn.save_bookmark());
+        conn.base_url = "https://studio.example.com/v1".into();
+        conn
+    }
+
+    fn panel_with_queued_check() -> CapabilityPanel {
+        let mut checks = CapabilityChecks::new();
+        checks.record(
+            CheckCapability::Text,
+            Outcome::Passed { text: true, tools: false, model: None },
+        );
+        checks.record(CheckCapability::Image, Outcome::Failed(Failure::Timeout));
+        let mut panel = CapabilityPanel::with_checks(checks);
+        panel.queue_overview([CheckCapability::Image]);
+        panel
+    }
+
+    #[test]
+    fn bookmark_only_edits_preserve_checks_and_the_queued_channel() {
+        let mut conn = bookmarked_connection();
+        let mut panel = panel_with_queued_check();
+        panel.sync_configuration(Channel::Text, &conn, false);
+        let checked = panel.checks().clone();
+        let mut edit = |change: fn(&mut Connection) -> bool| {
+            let before = conn.clone();
+            assert!(change(&mut conn));
+            assert!(sync_connection_edit(&mut panel, Channel::Text, &before, &conn, false));
+            assert_eq!(panel.checks(), &checked);
+            assert_eq!(panel.next_overview(), Some(CheckCapability::Image));
+        };
+        edit(Connection::save_bookmark);
+        edit(|conn| conn.rename_bookmark(1, "Studio East"));
+        edit(|conn| conn.delete_bookmark(0));
+    }
+
+    #[test]
+    fn address_model_and_session_key_edits_reset_only_their_channel() {
+        let before = bookmarked_connection();
+        let mut address = before.clone();
+        assert!(address.apply_bookmark(0));
+        let mut model = before.clone();
+        model.model = "model-2".into();
+        for (channel, after, key_changed) in [
+            (Channel::Text, address, false),
+            (Channel::Image, model, false),
+            (Channel::Text, before.clone(), true),
+        ] {
+            let mut panel = panel_with_queued_check();
+            let mut expected = panel.checks().clone();
+            let changed = match channel {
+                Channel::Text => CheckCapability::Text,
+                Channel::Image => CheckCapability::Image,
+            };
+            expected.record(changed, Outcome::Unchecked);
+            assert!(sync_connection_edit(&mut panel, channel, &before, &after, key_changed));
+            assert_eq!(panel.checks(), &expected);
+            assert_eq!(panel.next_overview(), None);
+        }
     }
 
     #[test]
