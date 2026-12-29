@@ -119,13 +119,56 @@ pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
         RichText::new(tr("assistant.diff_unchanged")).strong(),
     );
     ui.add_space(6.);
+    ui.strong(tr("assistant.execution_timeline"));
     let mut change = None;
-    let mut row = |index, mut checked: bool, text: String| {
-        if ui
-            .checkbox(&mut checked, RichText::new(text).size(12.))
-            .rich_tip(tr("assistant.diff_include"))
-            .changed()
-        {
+    let mut previous = None;
+    let mut row = |index, mut checked: bool, direction, text: String| {
+        use crate::assistant::movement::MoveDirection;
+        use egui::{vec2, Align2, FontId, Stroke};
+        let label = RichText::new(text).size(12.);
+        let label = if checked {
+            label
+        } else {
+            label.strikethrough()
+        };
+        let response = egui::Frame::NONE
+            .inner_margin(egui::Margin {
+                left: 24,
+                ..Default::default()
+            })
+            .show(ui, |ui| ui.checkbox(&mut checked, label))
+            .inner
+            .rich_tip(tr("assistant.diff_include"));
+        let center = response.rect.left_center() - vec2(14., 0.);
+        let gap = vec2(0., 9.);
+        let painter = ui.painter();
+        if let Some(start) = previous {
+            painter.line_segment([start, center - gap], Stroke::new(1., Tokens::border()));
+        }
+        previous = Some(center + gap);
+        let color = if checked {
+            Tokens::info()
+        } else {
+            Tokens::border()
+        };
+        if let Some(direction) = direction {
+            let delta = match direction {
+                MoveDirection::Up => vec2(0., -14.),
+                MoveDirection::Down => vec2(0., 14.),
+                MoveDirection::Left => vec2(-14., 0.),
+                MoveDirection::Right => vec2(14., 0.),
+            };
+            painter.arrow(center - delta * 0.5, delta, Stroke::new(1.6, color));
+        } else {
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                "Aa",
+                FontId::proportional(12.),
+                color,
+            );
+        }
+        if response.changed() {
             change = Some((index, checked));
         }
     };
@@ -136,6 +179,10 @@ pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
                 row(
                     item.step,
                     item.checked,
+                    match intent {
+                        Intent::Move { direction, .. } => Some(direction),
+                        Intent::ScaleFont { .. } => None,
+                    },
                     step_label(item.step, intent, count),
                 );
             }
@@ -162,6 +209,7 @@ pub(crate) fn draw(ui: &mut Ui, app: &App, preview: Preview<'_>) -> Action {
             row(
                 0,
                 plan.checked,
+                Some(plan.direction),
                 trf(
                     "assistant.preview_summary",
                     &[
@@ -423,6 +471,53 @@ mod tests {
         app.undo();
         assert_eq!(app.doc().find_shape(id).unwrap().bounds(), original);
         assert!(!app.engine.is_dirty());
+    }
+
+    #[test]
+    fn execution_timeline_skips_middle_step_without_renumbering() {
+        let (mut app, id) = example();
+        let ctx = crate::theme::ui_context();
+        let labels: Vec<_> = app
+            .assistant_sequence
+            .as_ref()
+            .unwrap()
+            .choices
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(i, &(intent, count))| step_label(i, intent, count))
+            .collect();
+        let revision = app.engine.revision();
+        frame(&ctx, &mut app, 320., vec![]);
+        click(&ctx, &mut app, Role::CheckBox, &labels[1]);
+        for width in [180., 340.] {
+            let output = frame(&ctx, &mut app, width, vec![]);
+            let update = output.platform_output.accesskit_update.unwrap();
+            let visible: Vec<_> = update
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == Role::CheckBox)
+                .map(|(_, node)| node.label().unwrap_or_default().to_owned())
+                .collect();
+            assert_eq!(visible, labels);
+        }
+        assert_eq!(app.engine.revision(), revision);
+        assert!(!app.engine.is_dirty());
+        let expected = Rect::new(10., 9., 40., 29.);
+        assert_eq!(app.assistant_sequence.as_ref().unwrap().after, expected);
+        if std::env::var_os("FANGCUN_SHOTS").is_some() {
+            crate::batch_shot::render("437", 320., 460., |ui| {
+                super::super::card(ui, |ui| show(&mut app, ui));
+            });
+        }
+        frame(&ctx, &mut app, 320., vec![]);
+        click(
+            &ctx,
+            &mut app,
+            Role::Button,
+            &trf("assistant.preview_apply", &[("n", "1")]),
+        );
+        assert_eq!(app.doc().find_shape(id).unwrap().bounds(), expected);
     }
 
     #[test]
