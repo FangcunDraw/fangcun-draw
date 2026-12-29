@@ -133,6 +133,15 @@ fn paint_details(app: &App, ui: &Ui, canvas: egui::Rect, bar_top: f32) {
     let painter = ui.painter_at(canvas);
     let font = egui::TextStyle::Body.resolve(ui.style());
     let color = Tokens::text();
+    // The property bar also previews newly drawn shapes. Follow only
+    // transforms of the selection whose details we are painting.
+    let details = if app.transforming() {
+        super::propbar::shown_selection_bounds(app)
+            .map(|bounds| super::status::object_details_at(app, bounds))
+            .unwrap_or_default()
+    } else {
+        super::status::object_details(app)
+    };
     let mut lines = vec![
         painter.layout(
             tr("status.object_information"),
@@ -146,7 +155,7 @@ fn paint_details(app: &App, ui: &Ui, canvas: egui::Rect, bar_top: f32) {
             width,
             font.clone(),
         ),
-        painter.layout(super::status::object_details(app), font.clone(), color, width),
+        painter.layout(details, font.clone(), color, width),
     ];
     if app.selection.len() == 1 {
         lines.push(painter.layout(
@@ -320,6 +329,70 @@ mod tests {
         assert!(!frame(&mut app, &ctx, canvas)
             .iter()
             .any(|(s, _)| s == &details));
+    }
+
+    #[test]
+    fn the_details_follow_a_move_until_release_and_a_resize_until_escape() {
+        use crate::app::{Drag, Handle};
+        use tracedraw_core::geometry::{Point, Vec2 as Delta};
+
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 600.));
+        let a = rect(&mut app, 10.);
+        let b = rect(&mut app, 60.);
+        app.select(vec![a, b]);
+        let shown = |app: &mut App, bounds| {
+            let expected = crate::ui::status::object_details_at(app, bounds);
+            assert!(frame(app, &ctx, canvas).iter().any(|(t, _)| t == &expected));
+        };
+        let _ = frame(&mut app, &ctx, canvas);
+        let before = app.selection_bounds().unwrap();
+        let delta = Delta::new(12., 7.);
+        app.start_move(before.center());
+        let Drag::Move { total, .. } = &mut app.drag else {
+            panic!("expected a selection move");
+        };
+        *total = delta;
+        shown(&mut app, before + delta);
+        assert_eq!(app.selection_bounds(), Some(before));
+        app.end_drag();
+        assert!(!app.transforming());
+        shown(&mut app, before + delta);
+
+        app.select(vec![a]);
+        let bounds = app.selection_bounds().unwrap();
+        let anchor = Point::new(bounds.x0, bounds.y0);
+        let corner = anchor + Delta::new(2. * bounds.width(), 2. * bounds.height());
+        app.drag = Drag::Scale {
+            handle: Handle::NE,
+            anchor,
+            start_bounds: bounds,
+            current: corner,
+            grab: Delta::ZERO,
+            mods: Default::default(),
+            snapped: (false, false),
+            flat: (false, false),
+            start_geometry: None,
+            frame: None,
+        };
+        shown(&mut app, PRect::from_points(anchor, corner));
+        assert_eq!(app.selection_bounds(), Some(bounds));
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.keyboard(ui.ctx()));
+        out.textures_delta.clear();
+        assert!(!app.transforming());
+        shown(&mut app, bounds);
+        assert_eq!(app.selection, vec![a]);
     }
 
     #[test]
