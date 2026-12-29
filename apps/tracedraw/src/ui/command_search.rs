@@ -365,7 +365,17 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 /// with a typing slip ("trasparency mode"); `None` when it does not
 /// match. The English name counts as the name.
 fn score(f: &Found, q: &str) -> Option<u8> {
-    if f.key == LOCAL_CUTOUT && matches!(q, "抠图" | "去背景" | "摳圖" | "去背") {
+    // Exact Chinese search terms find the existing menu rows in any language.
+    // Position opens the controls for a move without moving the selection.
+    if matches!(
+        (f.key.as_str(), q),
+        (LOCAL_CUTOUT, "抠图" | "去背景" | "摳圖" | "去背")
+            | ("menu.object.tf_position", "上移" | "下移" | "左移" | "右移")
+            | (
+                "menu.text.font_size_box",
+                "字号" | "字號" | "字号框" | "字號框" | "字体大小" | "字體大小" | "字型大小"
+            )
+    ) {
         return Some(0);
     }
     let names = [f.name_lc.as_str(), f.en_lc.as_str()];
@@ -1222,6 +1232,35 @@ mod tests {
             .into_iter()
             .map(|i| entries[i].key.clone())
             .collect()
+    }
+
+    #[test]
+    fn chinese_move_and_font_size_terms_find_the_english_menu_commands() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.command_search.open();
+        crate::i18n::with_thread_language("en", || {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| show(&mut app, ui.ctx()));
+            out.textures_delta.clear();
+            let entries = &app.command_search.entries;
+            let check = |query: &str, key: &str, name: &str| {
+                let hits = ranked(entries, query);
+                let first = hits.first().and_then(|&i| entries.get(i)).expect("menu row");
+                assert_eq!(first.key, key, "{query}");
+                assert_eq!(first.name, name);
+                assert_eq!(first.target, Target::Command);
+                assert_eq!(hits.iter().filter(|&&i| entries[i].key == key).count(), 1);
+            };
+            for term in ["上移", "下移", "左移", "右移", "　上移 "] {
+                check(term, "menu.object.tf_position", "Position");
+            }
+            for term in ["字号", "字號", "字号框", "字號框", "字体大小", "字體大小", "字型大小"] {
+                check(term, "menu.text.font_size_box", "Font Size Box");
+            }
+            assert!(!keys(entries, "上移页面").iter().any(|k| k == "menu.object.tf_position"));
+            assert!(app.pending_command.is_none());
+        });
     }
 
     /// Names that begin with the text come first, then names holding
