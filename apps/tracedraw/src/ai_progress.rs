@@ -249,6 +249,21 @@ impl Progress {
         }
     }
 
+    /// Discard unsent rounds without losing results already received. A plan
+    /// with a short last round may have started as a single row of slots.
+    pub(crate) fn keep_rounds(&mut self, rounds: u32, per_round: u32) {
+        let Ok(next) = ProgressConfig::new(rounds, per_round) else {
+            return;
+        };
+        if !self.is_busy() || next.total() >= self.total() || next.total() < self.completed {
+            return;
+        }
+        self.config = next;
+        if self.completed == self.total() {
+            self.state = ProgressState::Done;
+        }
+    }
+
     /// How many results are done so far.
     pub fn completed(&self) -> u32 {
         self.completed
@@ -464,6 +479,23 @@ mod tests {
         // No further record after the run is terminal.
         assert!(!progress.record_success());
         assert_eq!(progress.completed(), 6);
+    }
+
+    #[test]
+    fn shortening_a_plan_preserves_completed_slots_and_terminal_states() {
+        let mut run = Progress::new(valid_config(1, 5));
+        assert!(run.start());
+        assert!(run.record_success());
+        assert!(run.record_success());
+        run.keep_rounds(2, 2);
+        assert_eq!((run.current_round(), run.completed(), run.remaining()), (2, 2, 2));
+        run.keep_rounds(1, 1);
+        run.keep_rounds(3, 2);
+        assert_eq!(run.total(), 4);
+        assert!(run.cancel());
+        run.keep_rounds(1, 2);
+        assert_eq!(run.state(), ProgressState::Cancelled);
+        assert_eq!(run.total(), 4);
     }
 
     #[test]

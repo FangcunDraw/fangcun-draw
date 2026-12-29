@@ -1293,7 +1293,7 @@ impl eframe::App for Shell {
         // While a large drawing is written off the interface's thread
         // nothing typed, clicked or dropped reaches it (#4011).
         if let Some(job) = self.app.as_mut().and_then(|app| app.exporting.as_mut()) {
-            job.cancel_on_escape(raw_input);
+            job.handle_cancel_input(ctx, raw_input);
         }
         if self
             .app

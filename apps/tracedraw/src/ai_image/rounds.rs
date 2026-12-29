@@ -117,10 +117,20 @@ impl ImageSession {
 
     // Keep the in-flight batch intact. finish_round will no longer enqueue another.
     pub(crate) fn stop_after_current_round(&mut self) {
-        if let Some(order) = &mut self.order {
-            if !order.queued {
-                order.plan.rounds = order.round;
-            }
+        let Some(order) = &mut self.order else { return };
+        if order.queued || order.round >= order.plan.rounds {
+            return;
+        }
+        // Each submitted round is full here. Count pictures across both models
+        // separately from the requests already sent, including completed ones.
+        order.plan.rounds = order.round;
+        order.plan.count = order.round * order.plan.per_round;
+        if let Some(progress) = &mut self.progress {
+            progress.keep_rounds(u32::from(order.round), u32::from(order.plan.per_round));
+        }
+        self.total = order.submitted;
+        if let super::ImageStatus::Waiting { total, .. } = &mut self.status {
+            *total = self.total;
         }
     }
 
@@ -417,10 +427,37 @@ mod tests {
         app.generate_from_panel();
         assert!(app.poll_ai_image());
         assert_eq!(app.ai_image.current_round(), Some((1, 2, false)));
+        assert_eq!(app.ai_image.active_create_requests(), Some((ImageProvider::OpenAi, 2)));
         app.ai_image.stop_after_current_round();
         assert_eq!(app.ai_image.current_round(), Some((1, 1, false)));
+        assert_eq!(app.ai_image.active_create_requests(), Some((ImageProvider::OpenAi, 1)));
+        assert_eq!(app.ai_image.progress.as_ref().unwrap().total(), 2);
         assert!(app.ai_image.retry_note().is_some());
         assert_eq!(app.ai_image.sent.len(), 1);
+        app.ai_image_cancel();
+        assert!(!app.poll_ai_image());
+        assert_eq!(app.ai_image.sent.len(), 1);
+    }
+
+    #[test]
+    fn stopping_after_one_sample_finishes_only_the_submitted_round() {
+        let mut app = ready(ImageProvider::OpenAi);
+        app.settings.ai.mock = true;
+        app.generate_from_panel();
+        assert!(app.poll_ai_image());
+        assert!(app.poll_ai_image());
+        assert_eq!(app.ai_image.progress.as_ref().unwrap().total(), 3);
+        app.ai_image.stop_after_current_round();
+        let run = app.ai_image.progress.as_ref().unwrap();
+        assert_eq!((run.completed(), run.remaining()), (1, 1));
+        assert_eq!(app.ai_image.status, ImageStatus::Waiting { done: 1, total: 2 });
+        assert!(!app.poll_ai_image());
+        let outcome = app.ai_image.outcome.unwrap();
+        assert_eq!((outcome.done, outcome.total), (2, 2));
+        assert!(!outcome.cancelled && !outcome.timed_out);
+        assert_eq!(app.ai_image.results.len(), 2);
+        assert_eq!((app.ai_image.count, app.ai_image.per_round), (3, 2));
+        assert!(app.ai_image.sent.is_empty());
     }
 
     #[test]
