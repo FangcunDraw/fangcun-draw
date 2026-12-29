@@ -1,6 +1,6 @@
 # U10 · 首次建稿与导出观察记录
 
-[任务 #102](https://github.com/mxl2498/fangcun-draw/issues/102) · REVIEW · 初测 0/3，复测 0/3。尚无真人证据。
+[任务 #102](https://github.com/FangcunDraw/fangcun-draw/issues/102) · REVIEW · 初测 0/3，复测 0/3。尚无真人证据。
 
 ## 开始前
 

@@ -6,11 +6,11 @@
 
 ## 接手入口
 
-先读[任务表](docs/fangcun/DesignTasks-v1.1.csv)中的状态、完成标准和证据，再查[组件合入记录](docs/fangcun/ROADMAP.md#组件合入记录)、[开放 PR](https://github.com/mxl2498/fangcun-draw/pulls)和 [Issue 负责人](https://github.com/mxl2498/fangcun-draw/issues)。认领与合并遵循[贡献指南](CONTRIBUTING.md)。
+先读[任务表](docs/fangcun/DesignTasks-v1.1.csv)中的状态、完成标准和证据，再查[组件合入记录](docs/fangcun/ROADMAP.md#组件合入记录)、[开放 PR](https://github.com/FangcunDraw/fangcun-draw/pulls)和 [Issue 负责人](https://github.com/FangcunDraw/fangcun-draw/issues)。认领与合并遵循[贡献指南](CONTRIBUTING.md)。
 
 主分支 `93344c0` 已包含 B10 [编辑链路验证](docs/fangcun/reports/b10-edit-chain.md)和 Q01 [快速开始首页](https://github.com/mxl2498/fangcun-draw/pull/53)。以下两项在本次核对时仍为 `REVIEW`，补齐验收证据后再更新任务表。
 
-- **U10 新手试用**。按[试用记录](docs/fangcun/reports/u10-trial.md)跟进 [#102](https://github.com/mxl2498/fangcun-draw/issues/102)，记录三位首次使用者独立建稿、导出和复测的结果。
+- **U10 新手试用**。按[试用记录](docs/fangcun/reports/u10-trial.md)跟进 [#102](https://github.com/FangcunDraw/fangcun-draw/issues/102)，记录三位首次使用者独立建稿、导出和复测的结果。
 - **P08 中断恢复**。核对 [#129](https://github.com/mxl2498/fangcun-draw/pull/129) 的云端检查和人工验收，确认恢复时跳过已验证的输出，配方变化时要求重新确认。
 
 ## 历史交接
@@ -30,7 +30,7 @@
 - 上游：https://github.com/tracedraw/tracedraw
 - 基线提交：`9795a6812705190a909c7eddc38ef402b6cb8165`（v0.62.0）
 - 开发分支：`fangcun-dev`（本地提交，未推送）
-- 公开仓库：https://github.com/mxl2498/fangcun-draw （公开分支 `main`，协作者 `liaoyouyue` 已受邀）
+- 公开仓库：https://github.com/FangcunDraw/fangcun-draw （公开分支 `main`，协作者 `liaoyouyue` 已受邀）
 - 工具链：rustc 1.99.1 / cargo 1.99.1 / Windows 10.0.26300 x64
 - 已完成：A01–A10、B01–B09（DONE；B04–B07 云端 CI 全绿，合并提交 `be4e28b` / `0d39a39` / `86167d5` / `8a8d5d6`；B08 由 PR #46/#48 合并 `2373985` / `a33fa3d`；B09 由 PR #50 合并 `8a64250`）；品牌替换完成；**UI 设计系统层完成**；**上游 0.63 同步、发版品牌方寸化、云端 Windows 预览构建**
 - 当前任务：**B10 编辑链路验证**（REVIEW）：新增 `assistant::tests` 两项（T01 两页样稿锚点/字号、T10 关闭面板与 MCP 后旧稿编辑保存撤销），`cargo test -p tracedraw --lib -- assistant::` 115 passed；实机核对 125%/150% 面板截图（`docs/fangcun/reports/img/b10-panel-125.png`、`docs/fangcun/reports/img/b10-panel-150.png`）；报告 `docs/fangcun/reports/b10-edit-chain.md`，待云端 CI 全绿后合并。**H01 宿主调研**（仅依赖 A01）已完成（`docs/fangcun/h01-host-investigation.md`），**H02 统一界面规范**（依赖 H01 + G10）已完成草案（`docs/fangcun/h02-ui-spec.md`），**H03 能力协商**协议草案已提交（`docs/fangcun/h03-capability-negotiation.md`）

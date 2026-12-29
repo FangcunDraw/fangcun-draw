@@ -365,7 +365,7 @@ class GitHub(unittest.TestCase):
         self.requests.append((repo, token))
         return self.answer
 
-    def run_github(self, token=None, answer=None, fetch=None):
+    def run_github(self, token=None, answer=None, fetch=None, repo=None):
         if answer is not None:
             self.answer = answer
         argv = [
@@ -375,6 +375,8 @@ class GitHub(unittest.TestCase):
             self.folder.assets,
             "--github",
         ]
+        if repo is not None:
+            argv.extend(["--repo", repo])
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ, {}, clear=False):
             for key in ("GITHUB_TOKEN", "GH_TOKEN"):
@@ -406,11 +408,16 @@ class GitHub(unittest.TestCase):
         self.assertEqual(code, 0, out.getvalue())
         self.assertEqual(self.requests, [(ct.REPO, "t")])
 
+    def test_explicit_repo_overrides_the_default(self):
+        code, out = self.run_github(token="stub", repo="owner/other")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.requests, [("owner/other", "stub")])
+
     def test_the_comparison_suggests_and_never_fails(self):
         self.answer = [("mxl2498", 12), ("newcomer", 3), ("Other-Person", 1)]
         code, out = self.run_github(token="secret-token-value")
         self.assertEqual(code, 0, out)
-        self.assertIn("GitHub contributors of mxl2498/fangcun-draw: 3 login(s) listed", out)
+        self.assertIn("GitHub contributors of FangcunDraw/fangcun-draw: 3 login(s) listed", out)
         self.assertIn("not in ORIGINAL or TEAM: newcomer (3 commits), Other-Person (1 commit)", out)
         self.assertIn(
             "in TEAM, no commit credited to the login: arjunbattula17, huazi8023007-ui,"
@@ -469,9 +476,9 @@ class GitHub(unittest.TestCase):
             return Answer(b'[{"login": "mxl2498", "contributions": 7}, {"login": "x", "contributions": 1}]')
 
         with mock.patch.object(ct.urlrequest, "urlopen", fake_urlopen):
-            got = ct.fetch_contributors("mxl2498/fangcun-draw", "secret-token-value")
+            got = ct.fetch_contributors(ct.REPO, "secret-token-value")
         self.assertEqual(got, [("mxl2498", 7), ("x", 1)])
-        self.assertIn("/repos/mxl2498/fangcun-draw/contributors", request.full_url)
+        self.assertIn("/repos/FangcunDraw/fangcun-draw/contributors", request.full_url)
         self.assertEqual(request.get_header("Authorization"), "Bearer secret-token-value")
         self.assertNotIn("secret-token-value", request.full_url)
 
