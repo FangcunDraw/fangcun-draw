@@ -9,8 +9,9 @@ use crate::{
     ui::{btn_icons::Ib, dialogs::PrintState, tips::RichTip},
 };
 use render::Mode;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
 use tracedraw_core::Document;
 
 #[derive(Clone)]
@@ -29,18 +30,121 @@ struct ChangedRecipe {
     input: String,
 }
 
-fn start(app: &mut App, p: Proof, dir: PathBuf, new_recipe: Option<String>) {
+#[derive(Default)]
+struct Progress {
+    label: String,
+    total: usize,
+    done: AtomicUsize,
+    closed: AtomicBool,
+}
+
+impl Progress {
+    fn cancel(&self) {
+        self.closed.store(true, Ordering::Relaxed);
+    }
+
+    fn stopped(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
+    }
+
+    // Only one of cancellation and final publication can win. A late click
+    // cannot turn a committed manifest into a cancelled job.
+    fn begin_manifest(&self) -> bool {
+        !self.closed.swap(true, Ordering::Relaxed)
+    }
+}
+
+fn folder_name(dir: &Path) -> String {
+    dir.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+fn track(ctx: &egui::Context, dir: &Path, mode: Mode, records: usize) -> Arc<Progress> {
+    let kind = match mode {
+        Mode::Png => "p07.png",
+        Mode::Pdf => "p07.pdf",
+        Mode::Sheets => "p07.sheets",
+    };
+    let run = Arc::new(Progress {
+        label: format!("{} · {}", tr(kind), folder_name(dir)),
+        total: if mode == Mode::Sheets { 1 } else { records },
+        ..Default::default()
+    });
+    // A failed spawn or a finished print drops the only long-lived owner.
+    ctx.data_mut(|d| {
+        let runs = d.get_temp_mut_or_default::<Vec<Weak<Progress>>>(egui::Id::new("batch-runs"));
+        runs.retain(|job| job.strong_count() > 0);
+        runs.push(Arc::downgrade(&run));
+    });
+    run
+}
+
+pub(crate) fn progress_window(app: &App, ctx: &egui::Context) {
+    if !matches!(app.dialog, crate::ui::dialogs::Dialog::None)
+        || app.saving.is_some()
+        || app.exporting.is_some()
+        || app.opening.is_some()
+        || app.open_notice.is_some()
+        || app.page_pictures.is_some()
+        || app.duplex_backs.is_some()
+    {
+        return;
+    }
+    let Some(jobs) = ctx.data(|d| d.get_temp::<Vec<Weak<Progress>>>(egui::Id::new("batch-runs"))) else {
+        return;
+    };
+    let jobs: Vec<_> = jobs.iter().filter_map(Weak::upgrade).collect();
+    if jobs.is_empty() {
+        return;
+    }
+    let screen = ctx.content_rect();
+    let width = (screen.width() - 40.0).clamp(100.0, 300.0);
+    egui::Window::new(tr("p07.title"))
+        .id(egui::Id::new("batch-progress"))
+        .pivot(egui::Align2::RIGHT_BOTTOM)
+        .default_pos(screen.right_bottom() - egui::vec2(16.0, 56.0))
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            egui::ScrollArea::vertical().max_height(screen.height() * 0.35).show(ui, |ui| {
+                for job in jobs {
+                    ui.push_id(Arc::as_ptr(&job) as usize, |ui| {
+                        ui.add(egui::Label::new(&job.label).truncate());
+                        ui.horizontal_wrapped(|ui| {
+                            let done = job.done.load(Ordering::Relaxed);
+                            ui.add(
+                                egui::ProgressBar::new(done as f32 / job.total.max(1) as f32)
+                                    .desired_width(width * 0.5)
+                                    .text(format!("{done} / {}", job.total)),
+                            );
+                            let cancel = egui::Button::new(tr("dialog.cancel"));
+                            if ui.add_enabled(!job.stopped(), cancel).clicked() {
+                                job.cancel();
+                                ui.ctx().request_repaint();
+                            }
+                        });
+                    });
+                }
+            });
+        });
+}
+
+fn start(app: &mut App, ctx: &egui::Context, p: Proof, dir: PathBuf, new_recipe: Option<String>) {
     let done = tr("p07.done");
     let failed = tr("p07.failed");
     let conflict = tr("p07.conflict");
+    let cancelled = tr("status.cancelled");
+    let run = track(ctx, &dir, p.mode, p.records);
     app.start_print_job(move || {
+        if run.stopped() {
+            return Ok(cancelled);
+        }
         let dir = if let Some(input) = new_recipe {
             resume::separate_folder(&dir, &input, p.records, render::kind(p.mode))
                 .map_err(|e| format!("{failed}: {e}"))?
         } else {
             dir
         };
-        render::write(&p.doc, p.records, p.mode, &dir).map_err(|e| {
+        let result = render::write_cancellable(&p.doc, p.records, p.mode, &dir, &run).map_err(|e| {
             let reason = if e.kind() == std::io::ErrorKind::AlreadyExists {
                 conflict
             } else {
@@ -48,7 +152,10 @@ fn start(app: &mut App, p: Proof, dir: PathBuf, new_recipe: Option<String>) {
             };
             format!("{reason}: {e}")
         })?;
-        Ok(format!("{done} · {}", dir.display()))
+        Ok(match result {
+            resume::Outcome::Complete => format!("{done} · {}", folder_name(&dir)),
+            resume::Outcome::Cancelled => cancelled,
+        })
     });
 }
 
@@ -206,7 +313,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, st: &PrintState, close: &mu
                 .rich_tip(crate::ui::tips::pair("p08.confirm", "p08.changed"))
                 .clicked()
             {
-                start(app, pending.proof, pending.dir, Some(pending.input));
+                start(app, ui.ctx(), pending.proof, pending.dir, Some(pending.input));
                 ui.data_mut(|d| d.remove::<ChangedRecipe>(key));
                 *close = true;
             }
@@ -242,7 +349,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, st: &PrintState, close: &mu
                             ctx.data_mut(|d| d.insert_temp(key, ChangedRecipe { proof: p, dir, input }));
                         }
                         Ok((_, false)) => {
-                            start(app, p, dir, None);
+                            start(app, &ctx, p, dir, None);
                             ctx.data_mut(|d| d.insert_temp(key, true));
                         }
                         Err(e) => app.status = format!("{}: {e}", tr("p07.failed")),
@@ -263,6 +370,76 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, st: &PrintState, close: &mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_clicked_batch_stops_after_the_print_dialog_closes() {
+        use egui::{accesskit::Role, Event, Pos2};
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let mut app = App::headless();
+        let (_tx, rx) = std::sync::mpsc::channel();
+        // A later print can finish while an earlier batch is still running.
+        app.print_jobs_before.push(rx);
+        let first = track(&ctx, Path::new("private/first"), Mode::Png, 4);
+        let second = track(&ctx, Path::new("private/second"), Mode::Sheets, 4);
+        assert_eq!((first.total, second.total), (4, 1));
+        assert!(first.label.ends_with("first") && !first.label.contains("private"));
+        clear(&ctx);
+        let mut frame = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(720., 640.))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| crate::ui::dialogs::show(&mut app, ui.ctx()));
+            out.textures_delta.clear();
+            let label = tr("dialog.cancel");
+            let tree = out.platform_output.accesskit_update.unwrap();
+            let mut buttons: Vec<_> = tree.nodes.iter().filter_map(|(_, node)| {
+                if node.role() != Role::Button || node.label() != Some(label.as_str()) {
+                    return None;
+                }
+                let b = node.bounds()?;
+                let pos = egui::pos2(((b.x0 + b.x1) * 0.5) as f32, ((b.y0 + b.y1) * 0.5) as f32);
+                Some((pos, !node.is_disabled()))
+            }).collect();
+            buttons.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+            buttons
+        };
+        frame(vec![]);
+        let buttons = frame(vec![Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert_eq!(buttons.len(), 2);
+        assert!(!first.stopped() && !second.stopped());
+        let pos = buttons[1].0;
+        for pressed in [true, false] {
+            frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        assert!(!first.stopped() && second.stopped());
+        assert!(!second.begin_manifest());
+        let buttons = frame(vec![]);
+        assert!(buttons[0].1 && !buttons[1].1);
+        drop(second);
+        assert_eq!(frame(vec![]).len(), 1);
+        assert!(first.begin_manifest());
+        assert!(!frame(vec![])[0].1);
+        drop(first);
+        assert!(frame(vec![]).is_empty());
+    }
+
     #[test]
     fn batch_uses_all_records_once_and_keeps_the_original_settings() {
         let mut app = App::headless();
