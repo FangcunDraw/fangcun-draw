@@ -650,7 +650,7 @@ fn capability_preview(app: &App, ui: &mut Ui) {
                 StatusPill::show(ui, PillStatus::Ok, &version, accent_ink(), false);
                 StatusPill::show(ui, PillStatus::Ok, &scale, ok_ink(), false);
             });
-            ui.add_space(4.0);
+            ui.add_space(panel_style::row_gap());
             for line in [
                 format!("{}: {}", tr("flow.step_input"), entry.input),
                 format!("{}: {}", tr("docker.output"), entry.output),
@@ -664,7 +664,7 @@ fn capability_preview(app: &App, ui: &mut Ui) {
                 );
             }
             if let Ok((ppi, pixels)) = resolution {
-                ui.add_space(4.0);
+                ui.add_space(panel_style::row_gap());
                 notice(
                     ui,
                     &recommendation_text(entry, ppi, target, pixels),
@@ -920,7 +920,7 @@ fn bookmark_tile(
             let Some(bookmark) = conn.bookmarks.get(index) else {
                 continue;
             };
-            ui.add_space(4.0);
+            ui.add_space(panel_style::row_gap());
             let editing = edit.as_ref().is_some_and(|(row, _, _)| *row == index);
             if editing {
                 let (_, buffer, request_focus) = edit.as_mut().unwrap();

@@ -763,7 +763,7 @@ fn reference_materials(app: &mut App, ui: &mut Ui) {
     let mut remove = None;
     if !refs.is_empty() {
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, panel_style::row_gap());
             for (i, r) in refs.iter().enumerate() {
                 if let Some(tex) = texture(ui.ctx(), &r.png) {
                     let sz = tex.size_vec2();
@@ -1196,7 +1196,7 @@ mod result_marks;
 /// acts on its own picture whichever way it is sorted.
 fn results_filter_bar(app: &mut App, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().item_spacing.x = panel_style::row_gap();
         for filter in ResultFilter::ALL {
             let selected = !app.ai_result_marks.only_favorites && app.ai_image.result_filter == filter;
             let chip = result_chip(ui, filter.key(), selected);
@@ -2016,7 +2016,7 @@ fn footer(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) -> f32 {
 /// stands, the models, what is sent and who bills it.
 fn info_page(app: &mut App, ui: &mut Ui) {
     ui.label(RichText::new(tr("aigen.info_title")).strong().size(14.0));
-    ui.add_space(4.0);
+    ui.add_space(panel_style::row_gap());
     for key in [
         "aigen.info_about",
         "aigen.info_create",
@@ -2027,7 +2027,7 @@ fn info_page(app: &mut App, ui: &mut Ui) {
         ui.label(tr(key));
         ui.add_space(3.0);
     }
-    ui.add_space(4.0);
+    ui.add_space(panel_style::row_gap());
     ui.label(RichText::new(tr("aiui.services")).strong());
     let pictures = app.ai_image_prefs();
     let offered = app.settings.ai.can_make_pictures();
@@ -2064,10 +2064,10 @@ fn info_page(app: &mut App, ui: &mut Ui) {
         };
         ui.add(egui::Label::new(line).wrap());
     }
-    ui.add_space(4.0);
+    ui.add_space(panel_style::row_gap());
     ui.label(RichText::new(tr("aigen.info_costs_title")).strong());
     ui.label(tr("aigen.info_costs"));
-    ui.add_space(4.0);
+    ui.add_space(panel_style::row_gap());
     ui.label(RichText::new(tr("aiui.privacy_title")).strong());
     ui.label(RichText::new(tr("aiui.privacy")).color(Tokens::text_dim()));
     ui.add_space(6.0);
@@ -2357,6 +2357,42 @@ mod tests {
     // Exercise the real panel and its buttons with local, synthetic inputs.
     use crate::ai_empty_state::EmptyReason;
     use crate::ui::dialogs::{Dialog, OptionsPage};
+
+    #[test]
+    fn result_filters_keep_the_panel_gap_when_the_bar_wraps() {
+        crate::i18n::with_thread_language("en", || {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            for width in [180., 340.] {
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 180.));
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    // The filter row must supply its own spacing inside a wider group.
+                    ui.spacing_mut().item_spacing.x = panel_style::section_gap();
+                    results_filter_bar(&mut app, ui);
+                });
+                out.textures_delta.clear();
+                let buttons: Vec<_> = ctx.viewport(|v| {
+                    v.prev_pass.widgets.layers()
+                        .flat_map(|(_, widgets)| widgets)
+                        .filter(|w| w.enabled && w.sense.senses_click() && !w.sense.senses_drag())
+                        .map(|w| w.rect)
+                        .collect()
+                });
+                assert!(buttons.len() >= ResultFilter::ALL.len() + ResultSort::ALL.len());
+                assert!(buttons.iter().all(|rect| screen.expand(1.).contains_rect(*rect)));
+                let [all, ok] = [buttons[0], buttons[1]];
+                assert!(all.y_range().contains(ok.center().y));
+                assert!((ok.left() - all.right() - panel_style::row_gap()).abs() <= 0.5);
+                if width == 180. {
+                    assert!(buttons.last().unwrap().top() >= all.bottom());
+                }
+            }
+        });
+    }
 
     #[test]
     fn tile_rows_use_the_rendered_gap_without_overflow_at_column_breaks() {
