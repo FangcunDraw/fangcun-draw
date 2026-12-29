@@ -20,6 +20,7 @@ use crate::i18n::{tr, trf};
 use crate::theme::Tokens;
 use crate::ui::panel_style;
 use crate::ui::panel_components::{BannerVariant, HintBanner, PillStatus, SectionCard, StatusPill};
+use crate::ui::time_text::DisplayFormat;
 use egui::{Color32, Id, Ui};
 
 const SESSION_KEYS: &str = "connections_session_keys";
@@ -367,9 +368,12 @@ fn usage_meter(app: &mut App, ui: &mut Ui) {
     ui.add_space(2.0);
     let session = app.ai_image.usage;
     let usage = session.counts;
+    let display = DisplayFormat::current();
+    let number = |n: u32| display.number(&n.to_string());
+    let amount = |fen| display.number(&yuan(fen));
     let estimate = trf(
         "conn.usage_session",
-        &[("amount", &yuan(session.estimated_fen))],
+        &[("amount", &amount(session.estimated_fen))],
     );
     ui.add(egui::Label::new(egui::RichText::new(estimate).size(11.5)).wrap());
     let reset_id = Id::new("conn_usage_reset_at");
@@ -385,7 +389,7 @@ fn usage_meter(app: &mut App, ui: &mut Ui) {
             ("conn.usage_ok", usage.ok, ok_ink()),
             ("conn.usage_failed", usage.failed, error_ink()),
         ] {
-            let text = format!("{} {}", tr(key), count);
+            let text = format!("{} {}", tr(key), number(count));
             ui.label(egui::RichText::new(text).size(11.5).color(ink));
         }
         // One click clears the counters; no question in between. The green
@@ -403,16 +407,16 @@ fn usage_meter(app: &mut App, ui: &mut Ui) {
     let saved = trf(
         "conn.usage_saved",
         &[
-            ("all", &totals.requests.to_string()),
-            ("ok", &totals.ok.to_string()),
-            ("failed", &totals.failed.to_string()),
+            ("all", &number(totals.requests)),
+            ("ok", &number(totals.ok)),
+            ("failed", &number(totals.failed)),
         ],
     );
     let prices = trf(
         "conn.usage_prices",
         &[
-            ("picture", &yuan(LocalRate::Picture.fen())),
-            ("svg", &yuan(LocalRate::Svg.fen())),
+            ("picture", &amount(LocalRate::Picture.fen())),
+            ("svg", &amount(LocalRate::Svg.fen())),
         ],
     );
     for text in [saved, prices] {
@@ -1343,6 +1347,59 @@ mod render_tests {
         }
         assert_eq!(yuan(1), "0.01");
         assert_eq!(yuan(105), "1.05");
+    }
+
+    #[test]
+    fn usage_labels_follow_language_changes_without_changing_counts_or_fen() {
+        use crate::connections::Usage;
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        app.ai_image.usage.counts = Usage {
+            requests: 13_579,
+            ok: 12_345,
+            failed: 1_234,
+        };
+        app.ai_image.usage.estimated_fen = 123_450;
+        app.settings.connections.usage = Usage {
+            requests: 17_899,
+            ok: 15_554,
+            failed: 2_345,
+        };
+        let session = app.ai_image.usage;
+        let saved = app.settings.connections.usage;
+        for (lang, group, decimal) in [("zh-CN", ",", "."), ("de", ".", ","), ("en", ",", ".")] {
+            crate::i18n::with_thread_language(lang, || {
+                let shown = draw_texts(&mut app, 320.0, &ctx, usage_meter);
+                assert!(shown.contains(&trf(
+                    "conn.usage_session",
+                    &[("amount", &format!("1{group}234{decimal}50"))],
+                )));
+                for (key, count) in [
+                    ("conn.usage_requests", format!("13{group}579")),
+                    ("conn.usage_ok", format!("12{group}345")),
+                    ("conn.usage_failed", format!("1{group}234")),
+                ] {
+                    assert!(shown.contains(&format!("{} {count}", tr(key))));
+                }
+                assert!(shown.contains(&trf(
+                    "conn.usage_saved",
+                    &[
+                        ("all", &format!("17{group}899")),
+                        ("ok", &format!("15{group}554")),
+                        ("failed", &format!("2{group}345")),
+                    ],
+                )));
+                assert!(shown.contains(&trf(
+                    "conn.usage_prices",
+                    &[
+                        ("picture", &format!("0{decimal}10")),
+                        ("svg", &format!("0{decimal}01")),
+                    ],
+                )));
+                assert_eq!(app.ai_image.usage, session);
+                assert_eq!(app.settings.connections.usage, saved);
+            });
+        }
     }
 
     #[test]
