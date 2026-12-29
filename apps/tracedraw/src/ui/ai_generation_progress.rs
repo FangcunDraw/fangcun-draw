@@ -61,10 +61,15 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
         }
         let cancel = Ib::with_text("docker.stop", RichText::new(tr("dialog.cancel")).strong())
             .min_size(vec2(ui.available_width(), 32.0));
-        if ui
-            .add(cancel)
-            .rich_tip(tr("aigen.progress_cancel_tip"))
-            .clicked()
+        let response = ui.add(cancel).rich_tip(tr("aigen.progress_cancel_tip"));
+        if response.has_focus() {
+            ui.memory_mut(|m| m.set_focus_lock_filter(response.id, egui::EventFilter {
+                escape: true,
+                ..Default::default()
+            }));
+        }
+        if response.clicked()
+            || (response.has_focus() && super::panel_keys::plain(app, ui, egui::Key::Escape, "Esc"))
         {
             app.ai_image_cancel();
             ui.ctx().request_repaint();

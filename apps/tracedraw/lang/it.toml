@@ -6349,6 +6349,7 @@ aigen.source = "Immagine di origine" # mt
 aigen.select_bitmap = "Seleziona una bitmap nella pagina." # mt
 aigen.progress_preparing = "Preparing images"
 aigen.progress_receiving = "Receiving images"
+aigen.panel_keys = "Review with Ctrl+Enter in the prompt or Enter on Generate. Press Esc on Cancel to stop. Use ← → on result cards."
 aigen.progress_cancel_tip = "Stop waiting and keep completed images. A service may still bill requests already sent."
 aigen.progress_count = "{done} / {total} complete"
 aigen.prompt = "Prompt"

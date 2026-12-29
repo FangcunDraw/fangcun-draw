@@ -6349,6 +6349,7 @@ aigen.source = "來源影像" # mt
 aigen.select_bitmap = "請在頁面上選取一個點陣圖。" # mt
 aigen.progress_preparing = "正在準備影像"
 aigen.progress_receiving = "正在接收影像"
+aigen.panel_keys = "提示詞框 Ctrl+Enter 或產生按鈕 Enter 開啟確認。取消按鈕 Esc 停止，結果卡片 ← → 切換。"
 aigen.progress_cancel_tip = "停止等待並保留已完成的影像。已送出的請求仍可能計費。"
 aigen.progress_count = "已完成 {done} / {total}"
 aigen.prompt = "提示" # mt
