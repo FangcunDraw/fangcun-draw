@@ -136,6 +136,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let params = crate::ai_candidates::current_params(&app);
         app.ai_image.pending_links.push(PendingLink {
+            request: None,
             params,
             job: LinkJob::Other,
             rx,

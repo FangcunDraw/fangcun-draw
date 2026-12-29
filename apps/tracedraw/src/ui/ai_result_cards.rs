@@ -152,7 +152,15 @@ fn card(
     } else {
         (Sense::click(), "aigen.candidate_note")
     };
-    let response = ui.interact(rect, id, sense).rich_tip_with(|| tr(tip));
+    let picture = &source.0.ai_image.results[source.1];
+    let badge = crate::ui::e117_result_badge::Badge::new(ui, rect, picture);
+    let response = ui.interact(rect, id, sense).rich_tip_with(|| {
+        if ui.rect_contains_pointer(badge.rect) {
+            badge.tip.clone()
+        } else {
+            tr(tip)
+        }
+    });
     response.widget_info(|| {
         WidgetInfo::selected(
             WidgetType::SelectableLabel,
@@ -177,6 +185,7 @@ fn card(
     egui::Image::new((tex.id(), image.size()))
         .corner_radius(6)
         .paint_at(ui, image);
+    badge.paint(ui);
     let mut hit = response.clicked().then_some(Action::Select);
     if reveal {
         let top = rect.bottom() - PAD - bar_h;
@@ -344,6 +353,7 @@ mod tests {
                 image::Rgba([r, g, b, 255])
             });
             app.ai_image.results.push(GenImage {
+                meta: Default::default(),
                 png: crate::bitmap_fx::encode(&image).expect("encode sample"),
                 width: 120,
                 height: 120,
@@ -836,6 +846,24 @@ mod tests {
         assert!(card.sense.senses_click() && !card.sense.senses_drag());
         assert_eq!(app.engine.undo_len(), before + 1);
         assert_eq!(app.ai_image.result_index, 1);
+        crate::ai_gallery::reset();
+    }
+
+    #[test]
+    fn ui_pr433_shots() {
+        let mut app = sample();
+        app.ai_image.results[0].meta = crate::ai_image::ResultMeta {
+            model: Some("studio/ink".into()),
+            seed: Some(42),
+            elapsed_ms: Some(731),
+        };
+        if std::env::var_os("FANGCUN_SHOTS").is_some() {
+            crate::batch_shot::render("433", 280., 480., |ui| {
+                grid(&app, ui, &[0], 0, None);
+                ui.set_max_width(180.);
+                ui.push_id("narrow", |ui| grid(&app, ui, &[0, 1], 0, None));
+            });
+        }
         crate::ai_gallery::reset();
     }
 

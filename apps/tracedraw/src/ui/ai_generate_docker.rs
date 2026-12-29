@@ -2488,6 +2488,7 @@ mod tests {
         ))
         .expect("png");
         app.ai_image.results.push(crate::ai_image::GenImage {
+            meta: Default::default(),
             png,
             width: 4,
             height: 3,
@@ -2861,6 +2862,7 @@ mod tests {
         );
         let png = crate::bitmap_fx::encode(&img).expect("the picture encodes");
         crate::ai_image::GenImage {
+            meta: Default::default(),
             png,
             width: 8,
             height: 8,

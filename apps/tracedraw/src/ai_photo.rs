@@ -1326,7 +1326,7 @@ mod tests {
                 area,
                 (100, 100),
                 &crate::pixel_edit::rect_mask(100, 100, (40.0, 40.0), (60.0, 60.0)).expect("mask"),
-                GenImage { png: png(84, 84, |_, _| [0, 0, 0, 255]), width: 84, height: 84 },
+                GenImage { meta: Default::default(), png: png(84, 84, |_, _| [0, 0, 0, 255]), width: 84, height: 84 },
             );
             assert!(app.ai_image.errors.iter().any(|e| *e == tr("aiphoto.edit_changed")));
         }

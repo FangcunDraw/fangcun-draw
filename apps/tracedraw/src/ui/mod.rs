@@ -11,6 +11,7 @@ pub mod hover_open;
 pub mod ai_bar;
 pub mod ai_docker;
 pub mod ai_generate_docker;
+mod e117_result_badge;
 mod panel_header;
 pub mod ai_reference_order_ui;
 mod ai_result_drag;

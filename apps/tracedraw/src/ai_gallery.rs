@@ -394,6 +394,7 @@ mod tests {
 
     fn picture(size: u32) -> GenImage {
         GenImage {
+            meta: Default::default(),
             png: vec![7; size as usize],
             width: size,
             height: size,

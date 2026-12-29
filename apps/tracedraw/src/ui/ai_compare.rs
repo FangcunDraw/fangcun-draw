@@ -110,7 +110,7 @@ pub(super) fn review(app: &App, ui: &mut Ui) {
 
 fn thumbnail(ui: &mut Ui, preview: &mut Preview) {
     let edge = ui.available_width().clamp(1.0, 192.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(edge), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(edge), Sense::hover());
     if !ui.is_rect_visible(rect) {
         return;
     }
@@ -127,6 +127,9 @@ fn thumbnail(ui: &mut Ui, preview: &mut Preview) {
         Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
         Color32::WHITE,
     );
+    let badge = crate::ui::e117_result_badge::Badge::new(ui, rect, &preview.image);
+    badge.paint(ui);
+    response.rich_tip(badge.tip);
 }
 
 /// Keep each pair of thumbnails on the same row even when only one of

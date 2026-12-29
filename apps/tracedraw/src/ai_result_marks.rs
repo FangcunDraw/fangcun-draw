@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn equal_headers_and_sizes_do_not_confuse_the_marks_or_edit_the_results() {
-        let first = GenImage { png: vec![7; 30], width: 4, height: 4 };
+        let first = GenImage { meta: Default::default(), png: vec![7; 30], width: 4, height: 4 };
         let mut second = first.clone();
         second.png[29] = 9;
         let a = picture_id(&first.png);

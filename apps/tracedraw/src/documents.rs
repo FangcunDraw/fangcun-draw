@@ -1000,6 +1000,7 @@ mod tests {
         let path = temp_dir("local-result-marks").join("marked.tdraw");
         let image = image::RgbaImage::from_pixel(6, 4, image::Rgba([20, 140, 80, 255]));
         let picture = crate::ai_image::GenImage {
+            meta: Default::default(),
             png: crate::bitmap_fx::encode(&image).expect("sample PNG"),
             width: 6,
             height: 4,

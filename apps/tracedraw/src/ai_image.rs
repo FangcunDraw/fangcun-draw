@@ -1128,9 +1128,42 @@ pub(crate) fn has_transparency(img: &image::RgbaImage) -> bool {
     img.pixels().any(|p| p.0[3] < 250)
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResultMeta {
+    pub model: Option<String>,
+    pub seed: Option<u64>,
+    pub elapsed_ms: Option<u64>,
+}
+
+/// One timer per dispatched request, including retries and linked downloads.
+struct ResultRequest {
+    model: Option<String>,
+    seed: Option<u64>,
+    started: web_time::Instant,
+}
+
+impl ResultRequest {
+    fn new(prefs: &ImagePrefs, seed: Option<u64>) -> Self {
+        Self {
+            model: Some(prefs.model()),
+            seed: if prefs.provider == ImageProvider::OpenAi { None } else { seed },
+            started: web_time::Instant::now(),
+        }
+    }
+
+    fn completed(&self) -> ResultMeta {
+        ResultMeta {
+            model: self.model.clone(),
+            seed: self.seed,
+            elapsed_ms: Some(self.started.elapsed().as_millis() as u64),
+        }
+    }
+}
+
 /// A picture the service made.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct GenImage {
+    pub meta: ResultMeta,
     pub png: Vec<u8>,
     pub width: u32,
     pub height: u32,
@@ -1328,6 +1361,7 @@ pub(crate) enum Job {
 /// A request on its way, with its further tries while the service is
 /// busy (`ai_retry.rs`).
 struct Pending {
+    request: Option<ResultRequest>,
     call: crate::ai_retry::Call,
     job: Job,
     model_scope: Option<(ImageProvider, String)>,
@@ -1339,6 +1373,7 @@ struct Pending {
 /// while the picture comes. The job the picture belongs to travels with
 /// it, so the picture that comes is placed as the job asks.
 struct PendingLink {
+    request: Option<ResultRequest>,
     params: crate::ai_candidates::CandidateParams,
     job: LinkJob,
     rx: std::sync::mpsc::Receiver<Result<Vec<Vec<u8>>, String>>,
@@ -1580,8 +1615,9 @@ impl App {
     /// The download is made by [`crate::ai_image_result::ingest_result`]
     /// with the real fetcher, so every hop of the link is checked before
     /// it is asked for and a hop to a refused place stops the download.
-    pub fn ai_image_start_link(
+    fn ai_image_start_link(
         &mut self,
+        request: Option<ResultRequest>,
         body: String,
         params: crate::ai_candidates::CandidateParams,
         job: Job,
@@ -1610,6 +1646,7 @@ impl App {
             let _ = tx.send(Err(crate::i18n::tr("aigen.cand_error_fetch")));
         }
         self.ai_image.pending_links.push(PendingLink {
+            request,
             params,
             job: LinkJob::of(&job),
             rx,
@@ -1634,6 +1671,7 @@ impl App {
                 continue;
             };
             let link = self.ai_image.pending_links.remove(index);
+            let meta = link.request.as_ref().map(ResultRequest::completed).unwrap_or_default();
             came = true;
             match result {
                 Ok(mut files) => {
@@ -1643,7 +1681,7 @@ impl App {
                         for file in &files {
                             if let Some((png, width, height)) = to_png(file) {
                                 self.ai_place_linked_picture(
-                                    GenImage { png, width, height },
+                                    GenImage { meta: meta.clone(), png, width, height },
                                     link.job,
                                 );
                             }
@@ -1668,7 +1706,8 @@ impl App {
                             .errors
                             .push(crate::i18n::tr("aiimg.unreadable_image"));
                     } else {
-                        for picture in pictures {
+                        for mut picture in pictures {
+                            picture.meta = meta.clone();
                             self.ai_place_linked_picture(picture, link.job.clone());
                         }
                     }
@@ -1826,6 +1865,10 @@ impl App {
     /// Send `http` for `job`. A service that is busy for the moment is
     /// asked again by itself, a few times (`ai_retry.rs`, #2037).
     pub(crate) fn ai_image_send(&mut self, http: HttpRequest, job: Job) {
+        self.send_with_metadata(http, job, None);
+    }
+
+    fn send_with_metadata(&mut self, http: HttpRequest, job: Job, request: Option<ResultRequest>) {
         if !self.ai_features_on() {
             self.ai_image.status = ImageStatus::Failed(tr("aiimg.off"));
             return;
@@ -1847,7 +1890,7 @@ impl App {
         } else {
             None
         };
-        self.ai_image.pending.push(Pending { call, job, model_scope });
+        self.ai_image.pending.push(Pending { call, job, model_scope, request });
     }
 
     /// A request nothing is sent for: the offline mock reads only the job.
@@ -1939,8 +1982,13 @@ impl App {
 
     /// The sample picture for `seed`, or records why none was made.
     fn mock_picture(&mut self, seed: u64) -> Option<GenImage> {
+        let started = web_time::Instant::now();
         match Self::mock_png(seed) {
-            Some(img) => Some(img),
+            Some(mut img) => {
+                img.meta.seed = Some(seed);
+                img.meta.elapsed_ms = Some(started.elapsed().as_millis() as u64);
+                Some(img)
+            }
             None => {
                 self.ai_image.errors.push(tr("aiimg.no_image"));
                 self.ai_image.status = ImageStatus::Failed(tr("aiimg.no_image"));
@@ -1968,7 +2016,7 @@ impl App {
         }
         let img = image::RgbaImage::from_raw(width, height, px)?;
         let png = crate::bitmap_fx::encode(&img)?;
-        Some(GenImage { png, width, height })
+        Some(GenImage { meta: ResultMeta::default(), png, width, height })
     }
 
     pub(crate) fn ai_image_begin(&mut self, total: usize) {
@@ -2423,7 +2471,7 @@ impl App {
         self.ai_candidates.clear();
         for _ in 0..count {
             let http = build_edit(&prefs, &self.ai.key, &prompt, &src.png, false);
-            self.ai_image_send(http, Job::Remix { source: src.shape });
+            self.send_with_metadata(http, Job::Remix { source: src.shape }, Some(ResultRequest::new(&prefs, None)));
         }
         self.poll_ai_image();
     }
@@ -2569,7 +2617,7 @@ impl App {
                         continue;
                     }
                     self.ai_image.note_response(&result);
-                    self.ai_image_receive(result, p.job);
+                    self.ai_image_receive(result, p.job, p.request);
                 }
                 None => i += 1,
             }
@@ -2584,7 +2632,7 @@ impl App {
         self.ai_image.busy()
     }
 
-    fn ai_image_receive(&mut self, result: HttpResult, job: Job) {
+    fn ai_image_receive(&mut self, result: HttpResult, job: Job, request: Option<ResultRequest>) {
         let provider = self
             .ai_image_prefs()
             .map(|p| p.provider)
@@ -2640,7 +2688,7 @@ impl App {
             // A URL is not a finished reply. The link poller counts it
             // only when the download and image validation finish.
             let params = crate::ai_candidates::current_params(self);
-            self.ai_image_start_link(answer_body.clone(), params, job);
+            self.ai_image_start_link(request, answer_body.clone(), params, job);
             self.ai_image_finish(done);
             return;
         }
@@ -2651,10 +2699,11 @@ impl App {
             })
             .and_then(|mut files| {
                 self.ai_image.limit_pictures(&mut files);
+                let meta = request.as_ref().map(ResultRequest::completed).unwrap_or_default();
                 let pngs: Vec<GenImage> = files
                     .iter()
                     .filter_map(|f| to_png(f))
-                    .map(|(png, width, height)| GenImage { png, width, height })
+                    .map(|(png, width, height)| GenImage { meta: meta.clone(), png, width, height })
                     .collect();
                 if pngs.is_empty() {
                     Err(files
@@ -3154,6 +3203,9 @@ mod tests {
                 build_generate_sized(&prefs, "", "test", Aspect::Wide169, 1, None, Some(42));
             let body: Value = serde_json::from_str(&request.body).expect("request JSON");
             assert_eq!(body.pointer(path), Some(&json!(42)), "{provider:?}");
+            let meta = ResultRequest::new(&prefs, Some(42)).completed();
+            assert_eq!(meta.seed, body.pointer(path).and_then(Value::as_u64));
+            assert_eq!(meta.model, Some(prefs.model()));
             // Without a seed the field is left out, not sent as null.
             let plain = build_generate_sized(&prefs, "", "test", Aspect::Wide169, 1, None, None);
             let body: Value = serde_json::from_str(&plain.body).expect("request JSON");
@@ -3259,7 +3311,7 @@ mod tests {
         let mut app = ready_app(ImageProvider::OpenAi);
         app.settings.ai.image_model = "custom-model".into();
         app.ai_image.models = vec!["old-list".into()];
-        app.ai_image_receive(Err("offline".into()), Job::Models);
+        app.ai_image_receive(Err("offline".into()), Job::Models, None);
         assert!(app.ai_image.models_fallback);
         let choices = app.ai_image_model_choices();
         assert!(choices.iter().any(|m| m == "custom-model"));
@@ -3653,6 +3705,7 @@ mod tests {
         }).expect("text");
         let text_kind = app.doc().find_shape(text).expect("text").kind.clone();
         let candidate = |color| GenImage {
+            meta: Default::default(),
             png: png(4, 4, |_, _| color),
             width: 4,
             height: 4,
@@ -4190,13 +4243,13 @@ mod tests {
                 body: "{}".into(),
                 retry_after: None,
             };
-            app.ai_image_receive(Ok(response), Job::Generate { vector: false });
+            app.ai_image_receive(Ok(response), Job::Generate { vector: false }, None);
         }
         assert_eq!(app.ai_image.usage.counts.failed, 2);
         assert_eq!(app.ai_image.usage.estimated_fen, 0);
         app.ai_image_begin(1);
         let reply = gemini_reply(&png(8, 8, |_, _| [1, 2, 3, 255]));
-        app.ai_image_receive(reply, Job::Generate { vector: false });
+        app.ai_image_receive(reply, Job::Generate { vector: false }, None);
         assert_eq!(app.ai_image.usage.counts.ok, 1);
         assert_eq!(app.ai_image.usage.estimated_fen, LocalRate::Picture.fen());
         assert_eq!(app.settings.connections.usage, app.ai_image.usage.counts);
@@ -4214,7 +4267,7 @@ mod tests {
             app.ai_image_begin(1);
             let (tx, rx) = std::sync::mpsc::channel();
             let params = crate::ai_candidates::current_params(&app);
-            app.ai_image.pending_links.push(PendingLink { params, job: LinkJob::Other, rx });
+            app.ai_image.pending_links.push(PendingLink { request: None, params, job: LinkJob::Other, rx });
             let before = app.ai_image.usage;
             assert!(app.ai_image_poll_links());
             assert_eq!(before, app.ai_image.usage);
@@ -4236,7 +4289,7 @@ mod tests {
                 body: json!({"choices": [{"message": {"content": svg}}]}).to_string(),
                 retry_after: None,
             };
-            app.ai_image_receive(Ok(reply), Job::Svg);
+            app.ai_image_receive(Ok(reply), Job::Svg, None);
         }
         let usage = app.ai_image.usage;
         assert_eq!((usage.counts.ok, usage.counts.failed), (1, 1));
