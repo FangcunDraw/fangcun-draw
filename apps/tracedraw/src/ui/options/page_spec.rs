@@ -30,12 +30,15 @@ fn dimension(
         .add_sized(
             [ui.available_width().min(150.0), 22.0],
             NumField::new(&mut value)
+                .unit_mm(units.mm())
                 .speed(0.1)
                 .max_decimals(6)
                 .suffix(format!(" {}", units.short())),
         )
         .labelled_by(caption.id)
         .rich_tip(pair(label, tip));
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(("page_spec_field", label)), response.id));
     response
         .changed()
         .then(|| converted(units, value, minimum))
@@ -150,6 +153,36 @@ mod tests {
         assert_eq!(app.page_size(), size);
         app.undo();
         assert_eq!(app.page_size(), old);
+    }
+
+    #[test]
+    fn typed_dimensions_use_explicit_units_and_undo_on_the_active_page() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.add_page();
+        let original = app.page_size();
+        let bleed = app.doc().metadata.bleed;
+        let edit = |app: &mut App, units, label: &str, text: &str| {
+            app.units = units;
+            dialogs::tests::type_page_length(&ctx, label, text, |ui| card(app, ui));
+        };
+        edit(&mut app, Units::Millimeters, "dialog.width", "2 in");
+        let width = Size::new(50.8, original.height);
+        assert_eq!(app.page_size(), width);
+        edit(&mut app, Units::Centimeters, "dialog.height", "125 mm");
+        let trim = Size::new(50.8, 125.0);
+        assert_eq!(app.page_size(), trim);
+        assert_eq!(app.doc().pages[0].size, original);
+        edit(&mut app, Units::Inches, "options.bleed", "3.25 mm");
+        assert!((app.doc().metadata.bleed - 3.25).abs() < 1e-9);
+        app.undo();
+        assert_eq!(app.doc().metadata.bleed, bleed);
+        assert_eq!(app.page_size(), trim);
+        app.undo();
+        assert_eq!(app.page_size(), width);
+        app.undo();
+        assert_eq!(app.page_size(), original);
+        assert_eq!(app.doc().pages.len(), 2);
     }
 
     #[test]

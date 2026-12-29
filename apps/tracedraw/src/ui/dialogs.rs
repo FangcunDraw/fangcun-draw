@@ -3282,11 +3282,7 @@ pub fn show(app: &mut App, ctx: &Context) {
             all_pages,
         } => {
             window(ctx, tr("dialog.page_size")).show(ctx, |ui| {
-                let u = app.units;
-                let tip = crate::ui::tips::pair("dialog.width", "dialog.page_width_desc");
-                unit_value(ui, &tr("dialog.width"), &tip, width, u);
-                let tip = crate::ui::tips::pair("dialog.height", "dialog.page_height_desc");
-                unit_value(ui, &tr("dialog.height"), &tip, height, u);
+                page_size_dimensions(ui, width, height, app.units);
                 ui.horizontal(|ui| {
                     let saved = &app.settings.page_sizes;
                     let current = paper_name(Size::new(*width, *height), saved)
@@ -5108,6 +5104,35 @@ fn same_size(a: Size, b: Size) -> bool {
         || (close(a.width, b.height) && close(a.height, b.width))
 }
 
+/// Keep the draft dimensions in page millimetres even when an entry
+/// specifies a different unit from the one shown in the box.
+fn page_size_dimensions(ui: &mut Ui, width: &mut f64, height: &mut f64, units: Units) {
+    for (label, tip, mm) in [
+        ("dialog.width", "dialog.page_width_desc", width),
+        ("dialog.height", "dialog.page_height_desc", height),
+    ] {
+        crate::ui::tips::tip_over(ui, crate::ui::tips::pair(label, tip), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(tr(label));
+                let mut value = units.from_mm(*mm);
+                let response = ui.add(
+                    crate::ui::field::NumField::new(&mut value)
+                        .unit_mm(units.mm())
+                        .speed(0.5)
+                        .suffix(format!(" {}", units.short())),
+                );
+                #[cfg(test)]
+                ui.data_mut(|d| {
+                    d.insert_temp(egui::Id::new(("page_spec_field", label)), response.id);
+                });
+                if response.changed() {
+                    *mm = units.to_mm(value);
+                }
+            });
+        });
+    }
+}
+
 /// The Page Size dialog as it opens: the current page's size, and Apply
 /// to all pages as it was last left, off until it is ticked (#2696).
 pub fn page_size_dialog(app: &App) -> Dialog {
@@ -5522,6 +5547,7 @@ pub(crate) fn page_size_page(app: &mut App, ui: &mut Ui) {
                 .add_sized(
                     [100.0, 22.0],
                     crate::ui::field::NumField::new(&mut wv)
+                        .unit_mm(app.units.mm())
                         .speed(0.5)
                         .max_decimals(3),
                 )
@@ -5558,6 +5584,7 @@ pub(crate) fn page_size_page(app: &mut App, ui: &mut Ui) {
                 .add_sized(
                     [100.0, 22.0],
                     crate::ui::field::NumField::new(&mut hv)
+                        .unit_mm(app.units.mm())
                         .speed(0.5)
                         .max_decimals(3),
                 )
@@ -5769,6 +5796,7 @@ pub(crate) fn page_size_page(app: &mut App, ui: &mut Ui) {
             .add_sized(
                 [100.0, 22.0],
                 crate::ui::field::NumField::new(&mut b)
+                    .unit_mm(app.units.mm())
                     .speed(0.1)
                     .max_decimals(2),
             )
@@ -11460,6 +11488,66 @@ pub(crate) mod tests {
         let b = app.selection_bounds().expect("bounds");
         assert!((b.width() - 70.0).abs() < 0.5, "{b:?}");
         assert!((b.height() - 35.0).abs() < 0.5, "kept in proportion: {b:?}");
+    }
+
+    pub(crate) fn type_page_length(
+        ctx: &Context,
+        label: &str,
+        text: &str,
+        mut draw: impl FnMut(&mut Ui),
+    ) {
+        use egui::{Event, Id, Key, RawInput};
+        let mut frame = |events| {
+            let input = RawInput {
+                events,
+                focused: true,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| draw(ui));
+            out.textures_delta.clear();
+        };
+        frame(vec![]);
+        let key = Id::new(("page_spec_field", label));
+        let field: Id = ctx.data(|d| d.get_temp(key)).unwrap();
+        ctx.memory_mut(|m| m.request_focus(field));
+        frame(vec![]);
+        frame(vec![Event::Text(text.into())]);
+        for pressed in [true, false] {
+            frame(vec![Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Default::default(),
+            }]);
+        }
+    }
+
+    #[test]
+    fn page_size_dialog_converts_typed_units_before_confirmation() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.units = Units::Inches;
+        let before = app.page_size();
+        let Dialog::PageSize {
+            mut width,
+            mut height,
+            all_pages,
+        } = page_size_dialog(&app)
+        else {
+            panic!("not the Page Size dialog");
+        };
+        for (label, text) in [("dialog.width", "18.7 cm"), ("dialog.height", "5.5")] {
+            type_page_length(&ctx, label, text, |ui| {
+                page_size_dimensions(ui, &mut width, &mut height, app.units);
+            });
+        }
+        assert_eq!(app.page_size(), before);
+        apply_page_size(&mut app, Size::new(width, height), all_pages);
+        assert!((app.page_size().width - 187.0).abs() < 1e-9);
+        assert!((app.page_size().height - 139.7).abs() < 1e-9);
+        app.undo();
+        assert_eq!(app.page_size(), before);
     }
 
     /// The Page Size dialog opens with Apply to all pages off, so a new
