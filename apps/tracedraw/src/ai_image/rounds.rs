@@ -308,7 +308,11 @@ impl App {
                         r.seed,
                     ),
                 };
-                self.ai_image_send(http, job());
+                self.send_with_metadata(
+                    http,
+                    job(),
+                    Some(super::ResultRequest::new(&prefs, r.seed)),
+                );
             }
             requests
         } else {
@@ -458,6 +462,11 @@ mod tests {
         assert_eq!(app.settings.ai.image_model, other);
         assert_eq!(app.ai_image.prompt, "Paper boats\n\nDusk");
         assert_eq!(app.ai_image.results.len(), 3);
+        for image in &app.ai_image.results {
+            assert_eq!(image.meta.model.as_deref(), Some(other.as_str()));
+            assert_eq!(image.meta.seed, None, "OpenAI omits the seed");
+            assert!(image.meta.elapsed_ms.is_some());
+        }
         assert!(!app.ai_image.comparing());
         app.ai_image.toggle_comparison();
         app.sync_comparison();
@@ -562,7 +571,13 @@ mod tests {
         let (b_tx, b_rx) = std::sync::mpsc::channel();
         for (side, rx) in [(Side::A, a_rx), (Side::B, b_rx)] {
             let params = crate::ai_candidates::current_params(&app);
+            let mut prefs = app.ai_image_prefs().expect("image settings");
+            prefs.model = match side {
+                Side::A => app.ai_image.compare.a.model.clone(),
+                Side::B => app.ai_image.compare.b.model.clone(),
+            };
             app.ai_image.pending_links.push(PendingLink {
+                request: Some(crate::ai_image::ResultRequest::new(&prefs, None)),
                 params,
                 job: LinkJob::Compare(side),
                 rx,
@@ -573,6 +588,11 @@ mod tests {
         let run = app.ai_image.compare.last.as_ref().expect("results");
         assert_eq!(run.session.side(Side::A).result_count(), 0);
         assert_eq!(run.session.side(Side::B).result_count(), 1);
+        let expected = app.ai_image.compare.b.model.clone();
+        let run = app.ai_image.compare.last.as_mut().expect("results");
+        let meta = &run.group_mut(Side::B).pictures[0].image.meta;
+        assert_eq!(meta.model.as_deref(), Some(expected.as_str()));
+        assert!(meta.elapsed_ms.is_some());
         a_tx.send(Ok(vec![png()])).expect("last reply");
         assert!(!app.ai_image_poll_links());
         assert_eq!(app.ai_image.status, ImageStatus::Done(2));
@@ -735,6 +755,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let params = crate::ai_candidates::current_params(&app);
         app.ai_image.pending_links.push(PendingLink {
+            request: None,
             params,
             job: LinkJob::Generate { vector: false },
             rx,
@@ -809,6 +830,7 @@ mod tests {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let params = crate::ai_candidates::current_params(&app);
                 app.ai_image.pending_links.push(PendingLink {
+                    request: None,
                     params,
                     job: LinkJob::Generate { vector: false },
                     rx,

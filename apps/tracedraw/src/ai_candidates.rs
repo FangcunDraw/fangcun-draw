@@ -340,6 +340,7 @@ pub fn answer_pictures<F: crate::ai_image_result::ImageFetcher>(
             .is_ok()
         {
             pictures.push(crate::ai_image::GenImage {
+                meta: Default::default(),
                 png,
                 width,
                 height,
@@ -403,6 +404,7 @@ pub fn pictures_into_pool(
             .is_ok()
         {
             pictures.push(crate::ai_image::GenImage {
+                meta: Default::default(),
                 png,
                 width,
                 height,
@@ -879,6 +881,7 @@ mod tests {
     fn a_picture_the_pool_holds_already_is_not_put_in_twice() {
         let mut pool = CandidatePool::new();
         let image = crate::ai_image::GenImage {
+            meta: Default::default(),
             png: picture(4, 4),
             width: 4,
             height: 4,
@@ -1042,6 +1045,7 @@ mod tests {
     /// A picture made into the pool, for the tests below.
     fn made_picture() -> crate::ai_image::GenImage {
         crate::ai_image::GenImage {
+            meta: Default::default(),
             png: picture(4, 3),
             width: 4,
             height: 3,
