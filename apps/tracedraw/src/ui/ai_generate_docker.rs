@@ -4,6 +4,7 @@
 //! docs/behavior/ai-generate.md.
 
 use crate::ai_image::{ResultFilter, ResultSort};
+use crate::ui::panel_style;
 use crate::ui::panel_scroll::PanelScroll;
 use crate::ui::btn_icons::IconUi;
 use crate::ai_image::{
@@ -40,7 +41,7 @@ mod empty_card;
 /// A section title with a Reset button at the right. True when Reset was
 /// pressed.
 fn heading(ui: &mut Ui, key: &str, reset: bool) -> bool {
-    ui.add_space(6.0);
+    ui.add_space(panel_style::section_gap());
     let mut pressed = false;
     ui.horizontal(|ui| {
         ui.label(RichText::new(tr(key)).strong());
@@ -161,7 +162,7 @@ pub fn ai_generate(app: &mut App, ui: &mut Ui) {
             results(app, ui);
             candidates(app, ui);
         }
-        ui.add_space(6.0);
+        ui.add_space(panel_style::section_gap());
         if !app.settings.ai.mock {
             ui.label(
                 RichText::new(tr("aigen.privacy"))
@@ -205,9 +206,9 @@ fn scrolls_together(room: f32, footer_h: f32) -> bool {
 /// points and never so wide that the row passes the panel (#2040; three
 /// or four tiles of at least 56 points were cut off in a narrow panel).
 fn tile_columns(available: f32, most: usize) -> (usize, f32) {
-    const GAP: f32 = 4.0;
-    let cols = (((available + GAP) / (72.0 + GAP)).floor() as usize).clamp(2, most.max(2));
-    let width = ((available - GAP * (cols as f32 - 1.0)) / cols as f32).floor();
+    let gap = panel_style::row_gap();
+    let cols = (((available + gap) / (72.0 + gap)).floor() as usize).clamp(2, most.max(2));
+    let width = ((available - gap * (cols as f32 - 1.0)) / cols as f32).floor();
     (cols, width.clamp(24.0, 84.0))
 }
 
@@ -748,7 +749,7 @@ fn negative_input_preserves_drafts_and_filters_request_fields() {
 /// remove cross each, and the buttons that add from the selection or a
 /// file while there is room.
 fn reference_materials(app: &mut App, ui: &mut Ui) {
-    ui.add_space(8.0);
+    ui.add_space(panel_style::section_gap());
     let title = format!(
         "{} · {}",
         tr("aigen.reference_materials"),
@@ -814,7 +815,7 @@ fn reference_materials(app: &mut App, ui: &mut Ui) {
 /// The image service of the panel: switching moves the shared AI
 /// endpoint and its picture model to that provider.
 fn provider_row(app: &mut App, ui: &mut Ui) {
-    ui.add_space(6.0);
+    ui.add_space(panel_style::section_gap());
     ui.add(egui::Label::new(RichText::new(tr("aigen.provider")).strong()).wrap());
     let current = app
         .ai_image_prefs()
@@ -855,7 +856,7 @@ fn provider_row(app: &mut App, ui: &mut Ui) {
 /// Aspect ratio and resolution of Create image, one under the other so
 /// both fit a narrow panel in every language.
 fn size_row(app: &mut App, ui: &mut Ui) {
-    ui.add_space(6.0);
+    ui.add_space(panel_style::section_gap());
     ui.add(egui::Label::new(RichText::new(tr("aigen.size")).strong()).wrap());
     let current = visible_aspect(app);
     let width = (ui.available_width() - 2.0).max(40.0);
@@ -913,7 +914,7 @@ fn generation_row(app: &mut App, ui: &mut Ui) {
 /// Style and palette tiles, folded away by default in Create so the
 /// prompt, references, model and size lead the panel.
 fn style_section(app: &mut App, ui: &mut Ui) {
-    ui.add_space(4.0);
+    ui.add_space(panel_style::row_gap());
     egui::CollapsingHeader::new(RichText::new(tr("aigen.style_advanced")).strong())
         .id_salt("aigen_style_advanced")
         .default_open(false)
@@ -925,7 +926,7 @@ fn style_section(app: &mut App, ui: &mut Ui) {
             let (cols, tile_w) = tile_columns(ui.available_width(), 3);
             egui::Grid::new("aigen_styles_create")
                 .num_columns(cols)
-                .spacing([4.0, 4.0])
+                .spacing([panel_style::row_gap(); 2])
                 .show(ui, |ui| {
                     for (i, (key, _)) in STYLES.iter().enumerate() {
                         let on = app.ai_image.style == Some(i);
@@ -943,7 +944,7 @@ fn style_section(app: &mut App, ui: &mut Ui) {
             let (cols, tile_w) = tile_columns(ui.available_width(), 4);
             egui::Grid::new("aigen_palettes_create")
                 .num_columns(cols)
-                .spacing([4.0, 4.0])
+                .spacing([panel_style::row_gap(); 2])
                 .show(ui, |ui| {
                     for (i, (key, _, colours)) in PALETTES.iter().enumerate() {
                         let on = app.ai_image.palette == Some(i);
@@ -1061,7 +1062,7 @@ fn body(app: &mut App, ui: &mut Ui, mode: Mode, svg: bool) {
     let (cols, tile_w) = tile_columns(ui.available_width(), 3);
     egui::Grid::new(("aigen_styles", cols))
         .num_columns(cols)
-        .spacing([4.0, 4.0])
+        .spacing([panel_style::row_gap(); 2])
         .show(ui, |ui| {
             let list: &[(&str, &str)] = if vector { &VECTOR_STYLES } else { &STYLES };
             for (i, (key, _)) in list.iter().enumerate() {
@@ -1091,7 +1092,7 @@ fn body(app: &mut App, ui: &mut Ui, mode: Mode, svg: bool) {
     let (cols, tile_w) = tile_columns(ui.available_width(), 4);
     egui::Grid::new(("aigen_palettes", cols))
         .num_columns(cols)
-        .spacing([4.0, 4.0])
+        .spacing([panel_style::row_gap(); 2])
         .show(ui, |ui| {
             for (i, (key, _, colours)) in PALETTES.iter().enumerate() {
                 let on = app.ai_image.palette == Some(i);
@@ -2356,6 +2357,21 @@ mod tests {
     // Exercise the real panel and its buttons with local, synthetic inputs.
     use crate::ai_empty_state::EmptyReason;
     use crate::ui::dialogs::{Dialog, OptionsPage};
+
+    #[test]
+    fn tile_rows_use_the_rendered_gap_without_overflow_at_column_breaks() {
+        let gap = panel_style::row_gap();
+        for limit in [3, 4] {
+            for available in [180., 223., 224., 240., 300., 340., 560.] {
+                let (cols, width) = tile_columns(available, limit);
+                assert!((2..=limit).contains(&cols));
+                assert!(width * cols as f32 + gap * (cols - 1) as f32 <= available);
+            }
+        }
+        let threshold = 3. * 72. + 2. * gap;
+        assert_eq!(tile_columns(threshold - 1., 3).0, 2);
+        assert_eq!(tile_columns(threshold, 3), (3, 72.));
+    }
 
     #[test]
     fn footer_rounds_follow_the_generation_mode_without_changing_the_saved_batch_size() {

@@ -19,6 +19,16 @@ fn colour(role: ColourRole) -> Color32 {
     }
 }
 
+/// Extra separation within a group, in interface points.
+pub(super) fn row_gap() -> f32 {
+    DesignTokens::canonical().spacing(SpacingRole::Xs)
+}
+
+/// Separation between groups, also used as a card inset.
+pub(super) fn section_gap() -> f32 {
+    DesignTokens::canonical().spacing(SpacingRole::Sm)
+}
+
 /// A card inside an existing scroll surface needs no extra shadow.
 pub fn panel_card() -> Frame {
     let scale = DesignTokens::canonical();
@@ -95,6 +105,39 @@ pub fn chip(ui: &mut Ui, text: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_spacing_uses_the_same_scale_at_narrow_and_regular_widths() {
+        let scale = DesignTokens::canonical();
+        assert_eq!(row_gap(), scale.spacing(SpacingRole::Xs));
+        assert_eq!(section_gap(), scale.spacing(SpacingRole::Sm));
+        let ctx = theme::ui_context();
+        for width in [180., 240., 340.] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 320.),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let right = ui.max_rect().right();
+                for gap in [row_gap(), section_gap()] {
+                    let card = panel_card();
+                    assert_eq!(card.inner_margin.left, section_gap() as i8);
+                    let frame = card.show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label("Panel");
+                    });
+                    assert!(frame.response.rect.right() <= right + 1.);
+                    let before = ui.cursor().top();
+                    ui.add_space(gap);
+                    assert!((ui.cursor().top() - before - gap).abs() < 0.1);
+                }
+            });
+            out.textures_delta.clear();
+        }
+    }
 
     #[test]
     fn panel_style_follows_the_current_theme() {
