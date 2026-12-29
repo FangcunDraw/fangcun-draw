@@ -294,7 +294,7 @@ fn length_text(app: &App, path: tracedraw_core::geometry::BezPath) -> String {
 }
 
 /// The selection's size and centre in the drawing units.
-fn object_details(app: &App) -> String {
+pub(super) fn object_details(app: &App) -> String {
     let Some(b) = app.selection_bounds() else {
         return String::new();
     };
