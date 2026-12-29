@@ -691,6 +691,24 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
     }
 }
 
+/// An icon or a document default is saved immediately, even while a
+/// theme change is still waiting for OK. Use the original theme only
+/// during that write, then put the live preview back (#478).
+fn save_with_original_theme(app: &mut App, save: impl FnOnce(&mut App)) {
+    let swap_theme = |app: &mut App| {
+        if let Some(snapshot) = &mut app.options_snapshot {
+            std::mem::swap(&mut snapshot.settings.theme, &mut app.settings.theme);
+            std::mem::swap(
+                &mut snapshot.settings.follow_high_contrast,
+                &mut app.settings.follow_high_contrast,
+            );
+        }
+    };
+    swap_theme(app);
+    save(app);
+    swap_theme(app);
+}
+
 /// The Document set's Save as Default: new drawings start with this
 /// drawing's grid, rulers, guideline settings, object defaults and its
 /// guidelines (those of the master page and of the current page). It is
@@ -702,7 +720,7 @@ pub(crate) fn save_as_default(app: &mut App) {
         s.settings.document_defaults = defaults.clone();
     }
     app.settings.document_defaults = defaults;
-    app.save_settings();
+    save_with_original_theme(app, App::save_settings);
     app.status = tr("status.settings_saved");
 }
 
@@ -6019,7 +6037,7 @@ pub(crate) fn set_command_icon(app: &mut App, key: &str, source: Option<&str>) {
             .push((key.to_string(), src.to_string()));
     }
     crate::ui::menus::set_command_icons(&app.settings.command_icons);
-    app.settings.save();
+    save_with_original_theme(app, |app| app.settings.save());
 }
 
 /// The General tab's Icon (#2100): the command's picture, Choose... with
@@ -9847,6 +9865,72 @@ mod tests {
         snap.restore(&mut app);
         assert_eq!(app.settings.undo_levels, 150);
         assert!(!app.doc().metadata.fill_open_curves);
+    }
+
+    #[test]
+    fn independent_saves_leave_the_theme_pending_until_ok_or_escape() {
+        use crate::theme::Theme;
+        use crate::ui::dialogs::Dialog;
+        use egui::{Event, Id, Key, Modifiers, PointerButton, Rect};
+
+        let saved = |app: &App| -> serde_json::Value {
+            serde_json::from_slice(app.settings_saved.as_deref().unwrap()).unwrap()
+        };
+        for confirm in [false, true] {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            app.show_welcome = false;
+            app.dialog = Dialog::Options;
+            app.options_page = OptionsPage::Commands;
+            app.settings.theme.clear();
+            app.settings.follow_high_contrast = true;
+            app.options_snapshot = Some(OptionsSnapshot::take(&app));
+            app.settings.theme = Theme::Dark.id().into();
+            app.settings.follow_high_contrast = false;
+            set_command_icon(&mut app, "menu.view.bleed", Some("tool:rectangle"));
+            assert_eq!(app.settings.theme, Theme::Dark.id());
+            assert!(!app.settings.follow_high_contrast);
+            app.options_page = OptionsPage::DocumentGeneral;
+            save_as_default(&mut app);
+            let original = saved(&app);
+            assert_eq!(original["command_icons"][0][1], "tool:rectangle");
+            assert_eq!(original["theme"], "");
+            assert_eq!(original["follow_high_contrast"], true);
+            assert_eq!(theme_hover::display(&ctx, &app), Theme::Dark.id());
+            assert!(!app.settings.follow_high_contrast);
+
+            if confirm {
+                let screen = egui::vec2(1200., 900.);
+                for _ in 0..4 {
+                    assert!(!context_menu_dialog_frame(&mut app, &ctx, screen, vec![]));
+                }
+                let id = Id::new(("options_dialog_test_control", "ok"));
+                let (rect, _): (Rect, Rect) = ctx.data(|d| d.get_temp(id)).unwrap();
+                let pos = rect.center();
+                for pressed in [true, false] {
+                    let events = vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ];
+                    let closed = context_menu_dialog_frame(&mut app, &ctx, screen, events);
+                    assert_eq!(closed, !pressed);
+                }
+                let committed = saved(&app);
+                assert_eq!(committed["theme"], Theme::Dark.id());
+                assert_eq!(committed["follow_high_contrast"], false);
+            } else {
+                frame(&ctx, &mut app, vec![key(Key::Escape, Modifiers::NONE)]);
+                assert!(app.settings.theme.is_empty());
+                assert!(app.settings.follow_high_contrast);
+                assert_eq!(saved(&app), original);
+            }
+            assert!(app.options_snapshot.is_none());
+        }
     }
 
     /// Save as Default keeps the drawing's guidelines for new drawings,
