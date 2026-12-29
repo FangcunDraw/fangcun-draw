@@ -376,7 +376,10 @@ fn score(f: &Found, q: &str) -> Option<u8> {
                 "字号" | "字號" | "字号框" | "字號框" | "字体大小" | "字體大小" | "字型大小"
             )
     ) {
-        return Some(0);
+        // A settings page may reuse a menu label. Only the command runs
+        // the action requested by its exact alias. Keep the setting in the
+        // index so its own name and tip still work for ordinary searches.
+        return (f.target == Target::Command).then_some(0);
     }
     let names = [f.name_lc.as_str(), f.en_lc.as_str()];
     let names = || names.iter().filter(|n| !n.is_empty());
@@ -1232,6 +1235,29 @@ mod tests {
             .into_iter()
             .map(|i| entries[i].key.clone())
             .collect()
+    }
+
+    #[test]
+    fn chinese_command_aliases_do_not_activate_a_setting_with_the_same_key() {
+        for (key, alias, label) in [
+            ("menu.object.tf_position", "上移", "Position"),
+            ("menu.text.font_size_box", "字號", "Font Size Box"),
+        ] {
+            let setting = Found::setting(
+                key,
+                label.into(),
+                "Options".into(),
+                "Unique preference",
+                Target::Setting {
+                    page: crate::ui::options::OptionsPage::General,
+                    tab: 0,
+                },
+            );
+            let entries = [setting, entry(key, label, "Menu", "")];
+            assert_eq!(ranked(&entries, alias), [1]);
+            assert_eq!(ranked(&entries, "unique preference"), [0]);
+            assert_eq!(ranked(&entries, label), [1, 0]);
+        }
     }
 
     #[test]
