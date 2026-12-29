@@ -120,7 +120,7 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| {
+            let mut out = ctx.run_ui(input, |ui| {
                 let right = ui.max_rect().right();
                 for gap in [row_gap(), section_gap()] {
                     let card = panel_card();
@@ -135,6 +135,7 @@ mod tests {
                     assert!((ui.cursor().top() - before - gap).abs() < 0.1);
                 }
             });
+            out.textures_delta.clear();
         }
     }
 
