@@ -23,6 +23,9 @@ use tracedraw_core::{Arrowhead, ArrowheadPlacement, Stroke};
 pub enum Target {
     /// The selected objects, one undo step.
     Selection,
+    /// A further outline, tied to the drawing, selection and revision
+    /// that were open when the editor was requested.
+    Extra(egui::Id, usize),
     /// Characters selected in the text being edited.
     TextSelection,
     /// Nothing selected: the outline new objects get.
@@ -144,6 +147,16 @@ impl App {
             }
             _ => return,
         };
+        self.show_arrowhead_editor(end, old, target, mixed);
+    }
+
+    pub(super) fn show_arrowhead_editor(
+        &mut self,
+        end: bool,
+        old: Option<Stroke>,
+        target: Target,
+        mixed: (bool, bool),
+    ) {
         let (head, at) = old
             .as_ref()
             .map_or_else(Default::default, |s| head_of(s, end));
@@ -194,6 +207,11 @@ impl App {
                     new.color = self.doc().metadata.primary_color_mode.black();
                 }
                 self.patch_selection_stroke(&st.old, &Some(new), &touched);
+            }
+            Target::Extra(scope, i) => {
+                if Some(&new) != st.old.as_ref() {
+                    crate::ui::dockers::paint::set_extra_head(self, scope, i, &new);
+                }
             }
             Target::TextSelection => {
                 if Some(&new) != st.old.as_ref() {
@@ -416,6 +434,25 @@ fn render_preview(
     size: [u32; 2],
     black: tracedraw_core::Color,
 ) -> Option<egui::TextureHandle> {
+    let mut s = stroke.clone();
+    if s.color.to_rgb8() == [255, 255, 255] {
+        s.color = black;
+    }
+    let image = render_line(&s, Some(end), size)?;
+    Some(ctx.load_texture(
+        "arrowhead_editor_preview",
+        image,
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
+/// Share the canvas renderer with the paint list. With no selected end,
+/// show the complete line, including both heads and the actual caps.
+pub(super) fn render_line(
+    stroke: &Stroke,
+    end: Option<bool>,
+    size: [u32; 2],
+) -> Option<egui::ColorImage> {
     use tracedraw_core::geometry::{BezPath, Rect, Shape as _};
     use tracedraw_core::{Document, Shape, ShapeKind};
     let mut doc = Document::default();
@@ -425,7 +462,12 @@ fn render_preview(
     let (head_mm, _) = tracedraw_core::style::head_size_for_width(stroke.width);
     let reach = head_mm * 3.0 + stroke.width;
     let y = 100.0;
-    let (x0, x1) = (20.0, 20.0 + reach.max(10.0) * 4.0);
+    let length = if end.is_some() {
+        reach.max(10.0) * 4.0
+    } else {
+        (stroke.width * 26.).max(head_mm * 5.)
+    };
+    let (x0, x1) = (20.0, 20.0 + length);
     let mut path = BezPath::new();
     path.move_to((x0, y));
     path.line_to((x1, y));
@@ -438,20 +480,14 @@ fn render_preview(
         },
     );
     line.fill = tracedraw_core::Fill::None;
-    let mut s = stroke.clone();
-    if s.color.to_rgb8() == [255, 255, 255] {
-        s.color = black;
-    }
-    line.stroke = Some(s.clone());
+    line.stroke = Some(stroke.clone());
     doc.layer_mut(layer).ok()?.shapes.push(line);
-    // What to show: the edited end with the head and some line before it.
-    let mut bounds = Rect::new(
-        if end { x1 - reach } else { x0 },
-        y - head_mm,
-        if end { x1 } else { x0 + reach },
-        y + head_mm,
-    );
-    for head in tracedraw_core::arrowhead_paths(&path, &s) {
+    let mut bounds = match end {
+        Some(true) => Rect::new(x1 - reach, y - head_mm, x1, y + head_mm),
+        Some(false) => Rect::new(x0, y - head_mm, x0 + reach, y + head_mm),
+        None => Rect::new(x0, y, x1, y).inflate(stroke.width, stroke.width),
+    };
+    for head in tracedraw_core::arrowhead_paths(&path, stroke) {
         bounds = bounds.union(head.bounding_box());
     }
     let margin = 6.0;
@@ -478,14 +514,9 @@ fn render_preview(
     };
     let page = doc.pages.first()?.id;
     let pm = tracedraw_render::render_page(&doc, page, &opts)?;
-    let image = egui::ColorImage::from_rgba_premultiplied(
+    Some(egui::ColorImage::from_rgba_premultiplied(
         [pm.width() as usize, pm.height() as usize],
         pm.data(),
-    );
-    Some(ctx.load_texture(
-        "arrowhead_editor_preview",
-        image,
-        egui::TextureOptions::LINEAR,
     ))
 }
 

@@ -14,6 +14,8 @@ use egui::Ui;
 mod classic;
 #[path = "properties_cards.rs"]
 mod cards;
+#[path = "properties_paint.rs"]
+pub(super) mod paint;
 use tracedraw_core::document::FillLook;
 use tracedraw_core::patch::{FillField, FillMix, StrokeField, StrokeMix};
 use tracedraw_core::{
@@ -1969,10 +1971,6 @@ fn fill_look_row(app: &App, ui: &mut Ui, look: &mut FillLook) -> bool {
     changed
 }
 
-/// The further fills of the selection (the first object's): each with
-/// its editor and a cross; Add Fill puts a copy of the fill on top. It
-/// shows only while the object has a fill (`has_fill`): the first fill
-/// comes from the kinds above it, not from this button (#487).
 /// The object's opacity beside its fill, outline colour and appearance (#1818):
 /// one slider, 100 % solid, for the whole object, fill and outline
 /// together (an object has one transparency, so the two cannot differ).
@@ -2110,190 +2108,22 @@ fn overprint_row(app: &mut App, ui: &mut Ui, fill: bool) {
     }
 }
 
-/// The two arrows beside a further fill or outline (`i` of `count`): the
-/// first paints it one place earlier (the second fill or outline trades
-/// places with the first), the second one place later. `Some((i, true))`
-/// for earlier, `Some((i, false))` for later.
-fn order_buttons(ui: &mut Ui, i: usize, count: usize) -> Option<(usize, bool)> {
-    let mut out = None;
-    if ui
-        .small_button("\u{2191}")
-        .rich_tip(crate::ui::tips::keyed("docker.paint_earlier"))
-        .clicked()
-    {
-        out = Some((i, true));
-    }
-    if ui
-        .add_enabled(i + 1 < count, egui::Button::new("\u{2193}").small())
-        .rich_tip(crate::ui::tips::keyed("docker.paint_later"))
-        .rich_disabled_tip(crate::ui::tips::keyed("docker.paint_later"))
-        .clicked()
-    {
-        out = Some((i, false));
-    }
-    out
-}
-
 /// Further paint `i` one place earlier (the first trades places with
 /// `base`, when there is one) or later, in paint order.
 fn paint_order_step<T>(base: Option<&mut T>, extras: &mut [T], i: usize, earlier: bool) {
+    if i >= extras.len() {
+        return;
+    }
     match (earlier, i, base) {
-        (true, 0, Some(b)) => std::mem::swap(b, &mut extras[0]),
+        (true, 0, Some(b)) => {
+            if let Some(first) = extras.first_mut() {
+                std::mem::swap(b, first);
+            }
+        }
         (true, 0, None) => {}
         (true, _, _) => extras.swap(i - 1, i),
         (false, _, _) if i + 1 < extras.len() => extras.swap(i, i + 1),
         (false, _, _) => {}
-    }
-}
-
-fn extra_fills(app: &mut App, ui: &mut Ui, first: &tracedraw_core::Shape, has_fill: bool) {
-    let mut fills = first.extra_fills.clone();
-    let mut changed = false;
-    let mut remove = None;
-    let count = fills.len();
-    let mut moved = None;
-    let mut looks: Vec<FillLook> = (0..count).map(|i| first.fill_look(i)).collect();
-    for (i, f) in fills.iter_mut().enumerate() {
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.strong(trf("docker.fill_n", &[("n", &(i + 2).to_string())]));
-            if ui
-                .small_button("\u{00D7}")
-                .rich_tip(tr("docker.remove_fill"))
-                .clicked()
-            {
-                remove = Some(i);
-            }
-            moved = moved.or(order_buttons(ui, i, count));
-        });
-        ui.push_id(("extra_fill", i), |ui| {
-            changed |= fill_editor(ui, f);
-            changed |= fill_look_row(app, ui, &mut looks[i]);
-        });
-    }
-    if let Some(i) = remove {
-        fills.remove(i);
-        looks.remove(i);
-        changed = true;
-    }
-    if let Some((i, earlier)) = moved.filter(|_| remove.is_none()) {
-        let mut base = first.fill.clone();
-        paint_order_step(Some(&mut base), &mut fills, i, earlier);
-        // The looks move with the further fills; the first fill has none,
-        // so trading with it leaves the look in its place.
-        paint_order_step(None, &mut looks, i, earlier);
-        let shapes = app.selection.clone();
-        let cmds = [
-            Command::SetFill {
-                shapes: shapes.clone(),
-                fill: base,
-            },
-            Command::SetExtraPaint {
-                shapes,
-                fills,
-                strokes: first.extra_strokes.clone(),
-                looks: Some(looks),
-            },
-        ];
-        if let Err(e) = app.run_batch_keeping_lines("Fill Order", &cmds) {
-            app.status = e.to_string();
-        }
-        return;
-    }
-    if has_fill {
-        ui.add_space(4.0);
-    }
-    if has_fill
-        && ui
-            .ibutton("docker.add_fill")
-            .rich_tip(tr("docker.add_fill_tip"))
-            .clicked()
-    {
-        fills.push(first.fill.clone());
-        looks.push(FillLook::default());
-        changed = true;
-    }
-    if changed {
-        set_extra_paint(app, fills, first.extra_strokes.clone(), Some(looks));
-    }
-}
-
-/// The further outlines of the selection, as [`extra_fills`]: Add Outline
-/// shows only while the object has an outline (`has_outline`); the
-/// Outline box gives it its first one (#487).
-fn extra_strokes(app: &mut App, ui: &mut Ui, first: &tracedraw_core::Shape, has_outline: bool) {
-    let mut strokes = first.extra_strokes.clone();
-    let custom = crate::ui::line_style::OutlineLib::of(app);
-    let mut changed = false;
-    let mut remove = None;
-    let count = strokes.len();
-    let mut moved = None;
-    for (i, st) in strokes.iter_mut().enumerate() {
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.strong(trf("docker.outline_n", &[("n", &(i + 2).to_string())]));
-            if ui
-                .small_button("\u{00D7}")
-                .rich_tip(tr("docker.remove_outline"))
-                .clicked()
-            {
-                remove = Some(i);
-            }
-            moved = moved.or(order_buttons(ui, i, count));
-        });
-        ui.push_id(("extra_stroke", i), |ui| {
-            let mut s = Some(st.clone());
-            if outline_editor(ui, &mut s, &custom) {
-                if let Some(s) = s {
-                    *st = s;
-                }
-                changed = true;
-            }
-        });
-    }
-    if let Some(i) = remove {
-        strokes.remove(i);
-        changed = true;
-    }
-    if let Some((i, earlier)) = moved.filter(|_| remove.is_none()) {
-        let mut base = first.stroke.clone();
-        paint_order_step(base.as_mut(), &mut strokes, i, earlier);
-        let shapes = app.selection.clone();
-        let cmds = [
-            Command::SetStroke {
-                shapes: shapes.clone(),
-                stroke: base,
-            },
-            Command::SetExtraPaint {
-                shapes,
-                fills: first.extra_fills.clone(),
-                strokes,
-                looks: None,
-            },
-        ];
-        if let Err(e) = app.run_batch_keeping_lines("Outline Order", &cmds) {
-            app.status = e.to_string();
-        }
-        return;
-    }
-    if has_outline {
-        ui.add_space(4.0);
-    }
-    if has_outline
-        && ui
-            .ibutton("docker.add_outline")
-            .rich_tip(tr("docker.add_outline_tip"))
-            .clicked()
-    {
-        let base = first
-            .stroke
-            .clone()
-            .unwrap_or_else(|| tracedraw_core::Stroke::hairline(tracedraw_core::Color::BLACK));
-        strokes.push(base);
-        changed = true;
-    }
-    if changed {
-        set_extra_paint(app, first.extra_fills.clone(), strokes, None);
     }
 }
 
@@ -2528,7 +2358,8 @@ fn properties(app: &mut App, ui: &mut Ui) {
     ui.separator();
     // A jump from elsewhere (F11 to the fill, the outline from the status
     // bar) opens that section.
-    if let Some(i) = app.properties_open.take() {
+    let jump = app.properties_open.take();
+    if let Some(i) = jump {
         cards::clear(ui);
         let id = if i == 0 { "fill" } else { "outline" };
         app.settings.properties_closed.retain(|c| c != id);
@@ -2660,7 +2491,39 @@ fn properties(app: &mut App, ui: &mut Ui) {
         }
         search.highlights(ui, id);
         ui.add_space(2.0);
+        // Keep the paint list and its actions outside the wide legacy fields'
+        // scroll area. A jump from the status bar always edits the base paint.
+        let kind = paint::Kind::section(id).filter(|_| !app.text_selection_active());
+        let base = kind.and_then(|_| app.first_paint_target());
+        let extra = kind.and_then(|k| {
+            let reset = jump.is_some_and(|i| (i == 0) == (k == paint::Kind::Fill));
+            paint::stack(app, ui, first, base.as_ref().unwrap_or(first), k, reset)
+        });
+        // Keep the base paint's object opacity beside the stack, before the
+        // long outline editor and outside its fixed-width scroll area. The
+        // full slider and value box should fit the visible panel width.
+        if let Some(k) = kind.filter(|_| extra.is_none()) {
+            if k == paint::Kind::Outline {
+                if classic {
+                    ui.separator();
+                } else {
+                    group_heading(ui, "docker.group_opacity");
+                }
+            }
+            object_opacity_row(app, ui, id);
+        }
+        // Keep the live effect rows above the scrolled bitmap settings.
+        // A clip frame can store its effects on the frame itself (#6182).
+        let wearer = (id == "effects").then(|| effects_wearer(first));
+        if let Some(shape) = &wearer {
+            crate::ui::effects_docker::stack_with_shadow(app, ui, shape, false);
+        }
         cards::body(ui, id, classic, |ui| match id {
+            "fill" | "outline" if extra.is_some() => {
+                if let Some((k, i)) = extra {
+                    paint::edit_extra(app, ui, first, k, i);
+                }
+            }
             "appearance" => cards::appearance(app, ui),
             "transform" => cards::transform(app, ui),
             "qr" => {
@@ -2693,7 +2556,6 @@ fn properties(app: &mut App, ui: &mut Ui) {
                 // A group shows what is inside it; values that differ
                 // across the selection show as mixed, and an edit changes
                 // only what was edited on each object.
-                let base = app.first_paint_target();
                 let old = base
                     .as_ref()
                     .map_or(first.stroke.clone(), |b| b.stroke.clone());
@@ -2749,14 +2611,6 @@ fn properties(app: &mut App, ui: &mut Ui) {
                         (None, false) => app.end_arrow_preview(),
                     }
                 }
-                let has = stroke.is_some() || mix.presence;
-                if classic {
-                    ui.separator();
-                } else {
-                    group_heading(ui, "docker.group_opacity");
-                }
-                object_opacity_row(app, ui, "outline");
-                extra_strokes(app, ui, first, has);
                 // Overprint and the dialog's button on one row (#1200).
                 let row = |app: &mut App, ui: &mut Ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -2787,7 +2641,6 @@ fn properties(app: &mut App, ui: &mut Ui) {
                 }
             }
             "fill" => {
-                let base = app.first_paint_target();
                 let old = base.as_ref().map_or(first.fill.clone(), |b| b.fill.clone());
                 let mix = app.selection_fill_mix();
                 let mut fill = old.clone();
@@ -2810,7 +2663,6 @@ fn properties(app: &mut App, ui: &mut Ui) {
                         }
                     }
                 }
-                let has = !matches!(fill, Fill::None) || mix.kind;
                 if let Some(action) = action {
                     app.run_pattern_action(action);
                 }
@@ -2833,10 +2685,8 @@ fn properties(app: &mut App, ui: &mut Ui) {
                         app.patch_selection_fill(&old, &fill, &touched);
                     }
                 }
-                object_opacity_row(app, ui, "fill");
                 mesh_node_transparency_row(app, ui);
                 fill_winding_row(app, ui);
-                extra_fills(app, ui, first, has);
                 // Overprint and the dialog's button on one row (#1200).
                 let row = |app: &mut App, ui: &mut Ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -2866,24 +2716,9 @@ fn properties(app: &mut App, ui: &mut Ui) {
                 }
             }
             "effects" => {
-                // A clip frame shows the effects of the object it was made
-                // of, which its frame keeps (#6182).
-                let first = effects_wearer(first);
-                let id = first.id;
-                // Every effect the object wears, the live ones of its
-                // stack (envelope, contour, extrusion, shadows...) first,
-                // each with its eye and Edit as the bitmap effects
-                // under them (#4231).
-                let shadowed = first.shadow.is_some()
-                    || crate::ui::effects_docker::parked_shadow(&first).is_some();
-                if !first.effect_stack().is_empty() || shadowed {
-                    let shape = first.clone();
-                    crate::ui::effects_docker::stack_rows(app, ui, &shape);
-                    // The drop shadow as a row of its own there (#4454).
-                    crate::ui::effects_docker::shadow_row(app, ui, &shape);
-                    ui.add_space(2.0);
+                if let Some(shape) = &wearer {
+                    crate::ui::effect_dialog::fx_section(app, ui, shape.id);
                 }
-                crate::ui::effect_dialog::fx_section(app, ui, id);
                 props_layer_effects(app, ui);
             }
             "character" => {
@@ -8795,6 +8630,43 @@ pub(crate) mod tests {
         assert_eq!(outline_paint_of(&s), Fill::Solid(blue));
         assert_eq!(fountain_kind_key(FountainKind::Shaped), "fill.shaped");
         assert_ne!(tr("fill.shaped"), "fill.shaped");
+    }
+
+    #[test]
+    fn a_narrow_paint_section_keeps_the_whole_opacity_rail_in_reach() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(10.0, 10.0, 60.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.select(vec![id]);
+        app.apply_fill(Fill::Solid(tracedraw_core::Color::BLACK));
+        let panel = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(180.0, 720.0));
+        for section in ["fill", "outline"] {
+            let ctx = crate::theme::ui_context();
+            pick_section(&mut app, section, &PROPERTIES_SECTIONS, false);
+            for frame in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(panel),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    properties(&mut app, ui);
+                    if frame == 1 {
+                        let rail = crate::ui::slider::rail_id(&ctx, &tr("docker.object_opacity"))
+                            .expect("object opacity");
+                        let response = ctx.read_response(rail).expect("opacity rail");
+                        assert!(response.rect.is_positive(), "{section}");
+                        assert!(panel.contains_rect(response.rect), "{section}: {:?}", response.rect);
+                        assert!(response.interact_rect.contains_rect(response.rect), "{section}");
+                    }
+                });
+                out.textures_delta.clear();
+            }
+        }
     }
 
     /// The Properties docker has the same titled sections with and without

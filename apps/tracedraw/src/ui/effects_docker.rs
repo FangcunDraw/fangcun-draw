@@ -418,15 +418,32 @@ fn effect_stack(app: &mut App, ui: &mut Ui) {
         ui.label(egui::RichText::new(tr("effects.select_hint")).color(Tokens::text_dim()));
         return;
     };
-    let shadowed = shape.shadow.is_some() || parked_shadow(&shape).is_some();
-    if shape.effect_stack().is_empty() && !shadowed {
-        ui.label(egui::RichText::new(tr("effects.none")).color(Tokens::text_dim()));
-        return;
-    }
-    stack_rows(app, ui, &shape);
-    shadow_row(app, ui, &shape);
-    ui.add_space(4.0);
-    ui.label(egui::RichText::new(tr("effects.order_hint")).color(Tokens::text_dim()));
+    stack_with_shadow(app, ui, &shape, true);
+}
+
+/// Properties and Effects share the stack, the toggle and its motion.
+/// A hidden effect still has a row. First paint is always at rest.
+pub(super) fn stack_with_shadow(app: &mut App, ui: &mut Ui, shape: &Shape, hints: bool) {
+    let shadowed = shape.shadow.is_some() || parked_shadow(shape).is_some();
+    let count = shape.effects.len() + shape.parked_effects.len() + usize::from(shadowed);
+    let owner = ui.id().with(("effects", app.engine.instance(), shape.id, hints));
+    ui.scope(|ui| {
+        super::panel_motion::rows(ui, owner, count);
+        if count == 0 {
+            if hints {
+                ui.label(egui::RichText::new(tr("effects.none")).color(Tokens::text_dim()));
+            }
+            return;
+        }
+        stack_rows(app, ui, shape);
+        shadow_row(app, ui, shape);
+        if hints {
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(tr("effects.order_hint")).color(Tokens::text_dim()));
+        } else {
+            ui.add_space(2.0);
+        }
+    });
 }
 
 /// The side of an eye button.
@@ -436,8 +453,16 @@ pub(crate) const EYE: f32 = 18.0;
 /// click on it is the response's click.
 pub fn eye_button(ui: &mut Ui, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(EYE, EYE), egui::Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(rect, 2.0, Tokens::tool_hover());
+    resp.widget_info(|| egui::WidgetInfo::selected(
+        egui::WidgetType::Checkbox, resp.enabled(), on, tr("docker.show_hide_effect"),
+    ));
+    if resp.hovered() || resp.has_focus() {
+        crate::theme::paint_icon_button(ui.painter(), rect, true, false);
+    }
+    let amount = super::panel_motion::openness(ui, resp.id, on);
+    if amount > 0. && amount < 1. {
+        let pulse = 4. * amount * (1. - amount);
+        ui.painter().circle_stroke(rect.center(), 8., (pulse * 2., crate::theme::link_color()));
     }
     crate::ui::objects_docker::paint_eye(ui, rect, on);
     resp
@@ -566,6 +591,7 @@ pub fn shadow_row(app: &mut App, ui: &mut Ui, shape: &Shape) {
     let mut edit = false;
     let mut remove = false;
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.;
         if eye_button(ui, on)
             .rich_tip(crate::ui::tips::pair("docker.show_hide_effect", "effects.toggle"))
             .clicked()
@@ -573,7 +599,11 @@ pub fn shadow_row(app: &mut App, ui: &mut Ui, shape: &Shape) {
             toggle = true;
         }
         let name = egui::RichText::new(tr("toolbar.drop_shadow"));
-        let label = ui.label(if on { name } else { name.color(Tokens::text_dim()) });
+        let width = (ui.available_width() - 114.).max(8.);
+        let label = ui.add_sized(
+            [width, EYE],
+            egui::Label::new(if on { name } else { name.color(Tokens::text_dim()) }).truncate(),
+        ).on_hover_text(tr("toolbar.drop_shadow"));
         // What the shadow is (flat, 50 % opacity...), which the section
         // of its own used to say (#4676).
         if let Some(sh) = &shape.shadow {
@@ -633,6 +663,7 @@ pub fn stack_rows(app: &mut App, ui: &mut Ui, shape: &Shape) {
     let mut dropped = None;
     for (i, (effect, on)) in stack.iter().enumerate() {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
             if eye_button(ui, *on)
                 .rich_tip(crate::ui::tips::pair("docker.show_hide_effect", "effects.toggle"))
                 .clicked()
@@ -642,13 +673,16 @@ pub fn stack_rows(app: &mut App, ui: &mut Ui, shape: &Shape) {
             let name = egui::RichText::new(tr(effect_key(effect)));
             // The name can be dragged onto another object on the page,
             // which gets a copy of the effect (#4243).
+            let width = (ui.available_width() - 114.).max(8.);
             let label = ui
-                .add(
+                .add_sized(
+                    [width, EYE],
                     egui::Label::new(if *on {
                         name
                     } else {
                         name.color(Tokens::text_dim())
                     })
+                    .truncate()
                     .sense(egui::Sense::drag()),
                 )
                 .rich_tip(crate::ui::tips::pair(effect_key(effect), "effects.drag_to_object"));
