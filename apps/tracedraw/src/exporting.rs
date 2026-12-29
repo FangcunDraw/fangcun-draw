@@ -23,6 +23,8 @@ pub struct Exporting {
     pub started: web_time::Instant,
     completed_at: Option<(usize, std::time::Duration)>,
     cancelled: Arc<AtomicBool>,
+    cancel_button: Option<egui::Id>,
+    cancel_press: Option<(egui::Pos2, f64)>,
     rx: mpsc::Receiver<Result<String, String>>,
 }
 
@@ -50,6 +52,8 @@ impl Exporting {
             started: web_time::Instant::now(),
             completed_at: None,
             cancelled,
+            cancel_button: None,
+            cancel_press: None,
             rx,
         })
     }
@@ -72,11 +76,22 @@ impl Exporting {
             .unwrap_or_else(|_| Err("the export stopped".into()))
     }
 
-    /// The export dialog handles Escape before other input is blocked.
-    pub(crate) fn cancel_on_escape(&mut self, raw: &egui::RawInput) {
-        if self.steps < 2 || self.done.load(Ordering::Relaxed) >= self.steps {
-            return;
+    fn can_cancel(&self) -> bool {
+        self.steps > 1
+            && self.done.load(Ordering::Relaxed) < self.steps
+            && !self.cancelled.load(Ordering::Relaxed)
+    }
+
+    fn request_cancel(&mut self) {
+        if self.can_cancel() {
+            // Keep the worker's actual status, including a late completion.
+            self.last_options = false;
+            self.cancelled.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// Escape also works before the progress window appears.
+    fn cancel_on_escape(&mut self, raw: &egui::RawInput) {
         if raw.events.iter().any(|event| {
             matches!(
                 event,
@@ -87,9 +102,90 @@ impl Exporting {
                 }
             )
         }) {
-            // Keep the worker's actual status, including a late completion.
-            self.last_options = false;
-            self.cancelled.store(true, Ordering::Relaxed);
+            self.request_cancel();
+        }
+    }
+
+    /// Read only the visible button before saving::hold_input drops all
+    /// clicks and key presses. Never replay them into the drawing.
+    pub(crate) fn handle_cancel_input(&mut self, ctx: &egui::Context, raw: &egui::RawInput) {
+        use egui::{Event, Key, PointerButton};
+        self.cancel_on_escape(raw);
+        let Some(button) = self.cancel_button.and_then(|id| ctx.read_response(id)) else {
+            self.cancel_press = None;
+            return;
+        };
+        let hit = |pos| {
+            button.interact_rect.contains(pos) && ctx.layer_id_at(pos) == Some(button.layer_id)
+        };
+        if !self.can_cancel()
+            || !raw.focused
+            || !button.enabled()
+            || !hit(button.interact_rect.center())
+        {
+            self.cancel_press = None;
+            return;
+        }
+        let (distance, duration) = ctx.options(|o| {
+            (
+                o.input_options.max_click_dist,
+                o.input_options.max_click_duration,
+            )
+        });
+        let now = raw.time.unwrap_or_else(|| ctx.input(|i| i.time));
+        if self.cancel_press.is_some_and(|(start, time)| {
+            !hit(start) || !(0.0..=duration).contains(&(now - time))
+        }) {
+            self.cancel_press = None;
+        }
+        for event in &raw.events {
+            match event {
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    ..
+                } => {
+                    if *pressed {
+                        self.cancel_press = hit(*pos).then_some((*pos, now));
+                    } else if self.cancel_press.take().is_some_and(|(start, _)| {
+                        hit(*pos) && start.distance(*pos) <= distance
+                    }) {
+                        self.request_cancel();
+                    }
+                }
+                Event::PointerMoved(pos) => {
+                    if self.cancel_press.is_some_and(|(start, _)| {
+                        !hit(*pos) || start.distance(*pos) > distance
+                    }) {
+                        self.cancel_press = None;
+                    }
+                }
+                Event::WindowFocused(false) => {
+                    self.cancel_press = None;
+                    return;
+                }
+                Event::PointerGone
+                | Event::Touch {
+                    phase: egui::TouchPhase::Cancel,
+                    ..
+                } => self.cancel_press = None,
+                Event::Key {
+                    key: Key::Enter | Key::Space,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if modifiers.is_none() && button.has_focus() => self.request_cancel(),
+                Event::AccessKitActionRequest(action)
+                    if action.target_node == button.id.accesskit_id()
+                        && action.target_tree == egui::accesskit::TreeId::ROOT
+                        && action.action == egui::accesskit::Action::Click =>
+                {
+                    self.request_cancel();
+                }
+                _ => {}
+            }
         }
     }
 
@@ -123,6 +219,7 @@ pub fn window(app: &mut crate::app::App, ctx: &egui::Context) {
         return;
     };
     let waited = job.started.elapsed();
+    job.cancel_button = None;
     let done = job.done.load(Ordering::Relaxed).min(job.steps);
     let remaining = job.seconds_left(waited, done);
     if waited < WINDOW_AFTER {
@@ -137,6 +234,7 @@ pub fn window(app: &mut crate::app::App, ctx: &egui::Context) {
     let width = (ctx.content_rect().width() - 32.0).clamp(64.0, 360.0);
     egui::Window::new(trf("exporting.title", &[("name", &name)]))
         .id(egui::Id::new("exporting_window"))
+        .order(egui::Order::Foreground)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -153,7 +251,22 @@ pub fn window(app: &mut crate::app::App, ctx: &egui::Context) {
                 ui.add(
                     egui::ProgressBar::new(done as f32 / job.steps as f32).show_percentage(),
                 );
-                let cancelled = job.cancelled.load(Ordering::Relaxed);
+                let mut cancel = egui::Button::new(format!("{} (Esc)", tr("dialog.cancel")));
+                if job.cancel_press.is_some() {
+                    cancel = cancel.fill(ui.visuals().widgets.active.bg_fill);
+                }
+                let button = ui.add_enabled(job.can_cancel(), cancel);
+                if button.enabled() && ui.is_rect_visible(button.interact_rect) {
+                    job.cancel_button = Some(button.id);
+                    if !button.has_focus() && ui.input(|i| i.focused) {
+                        button.request_focus();
+                    }
+                    if button.clicked() {
+                        job.request_cancel();
+                    }
+                } else {
+                    job.cancel_press = None;
+                }
                 if let Some(seconds) = remaining {
                     let (key, amount) = if seconds < 60 {
                         ("updates.left_seconds", seconds)
@@ -161,9 +274,6 @@ pub fn window(app: &mut crate::app::App, ctx: &egui::Context) {
                         ("updates.left_minutes", seconds.div_ceil(60))
                     };
                     ui.label(trf(key, &[("n", &amount.to_string())]));
-                }
-                if !cancelled && done < job.steps {
-                    ui.label(format!("{} (Esc)", tr("dialog.cancel")));
                 }
             } else {
                 ui.label(tr("exporting.writing"));
@@ -240,6 +350,8 @@ mod tests {
             started: web_time::Instant::now(),
             completed_at: None,
             cancelled: Arc::new(AtomicBool::new(false)),
+            cancel_button: None,
+            cancel_press: None,
             rx,
         }
     }
@@ -265,5 +377,126 @@ mod tests {
         assert!(job.cancelled.load(Ordering::Relaxed));
         assert!(!job.last_options);
         assert_eq!(job.seconds_left(Duration::from_secs(6), 1), None);
+    }
+
+    fn visible_job(steps: usize) -> Exporting {
+        let mut export = job(steps);
+        export.started = export.started.checked_sub(WINDOW_AFTER).unwrap();
+        export
+    }
+
+    /// Follow the shell's input order, then locate the rendered button.
+    fn frame(
+        ctx: &egui::Context,
+        app: &mut crate::app::App,
+        events: Vec<egui::Event>,
+    ) -> Option<(egui::Pos2, bool)> {
+        ctx.enable_accesskit();
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(720.0, 480.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        app.exporting.as_mut().unwrap().handle_cancel_input(ctx, &raw);
+        crate::saving::hold_input(&mut raw);
+        assert!(!raw.events.iter().any(|e| matches!(
+            e,
+            egui::Event::PointerButton { .. } | egui::Event::Key { pressed: true, .. }
+        )));
+        let mut out = ctx.run_ui(raw, |ui| window(app, ui.ctx()));
+        out.textures_delta.clear();
+        let label = format!("{} (Esc)", crate::i18n::tr("dialog.cancel"));
+        let tree = out.platform_output.accesskit_update?;
+        tree.nodes.iter().find_map(|(_, node)| {
+            if node.role() != egui::accesskit::Role::Button
+                || node.label() != Some(label.as_str())
+            {
+                return None;
+            }
+            let b = node.bounds()?;
+            let pos = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+            Some((pos, !node.is_disabled()))
+        })
+    }
+
+    fn primary(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn only_a_click_inside_the_visible_button_cancels_the_running_batch() {
+        use egui::Event::{PointerMoved, WindowFocused};
+        let ctx = crate::theme::ui_context();
+        let mut app = crate::app::App::headless();
+        app.exporting = Some(visible_job(3));
+        frame(&ctx, &mut app, vec![]);
+        let (pos, enabled) = frame(&ctx, &mut app, vec![]).unwrap();
+        assert!(enabled);
+        let outside = egui::pos2(8.0, 8.0);
+        for events in [
+            vec![primary(outside, true), primary(pos, false)],
+            vec![primary(pos, true), primary(outside, false)],
+            vec![primary(pos, true), PointerMoved(outside), primary(pos, false)],
+            vec![primary(pos, true), WindowFocused(false)],
+            vec![WindowFocused(true), primary(pos, false)],
+        ] {
+            assert!(frame(&ctx, &mut app, events).unwrap().1);
+        }
+        frame(&ctx, &mut app, vec![primary(pos, true)]);
+        let export = app.exporting.as_mut().unwrap();
+        export.cancel_press.as_mut().unwrap().1 -= 30.0;
+        assert!(frame(&ctx, &mut app, vec![primary(pos, false)]).unwrap().1);
+        let press = vec![PointerMoved(pos), primary(pos, true)];
+        assert!(frame(&ctx, &mut app, press).unwrap().1);
+        assert!(!frame(&ctx, &mut app, vec![primary(pos, false)]).unwrap().1);
+        let export = app.exporting.as_ref().unwrap();
+        assert!(export.cancelled.load(Ordering::Relaxed));
+        assert!(!export.last_options);
+    }
+
+    #[test]
+    fn single_and_finished_exports_ignore_cancel_and_only_the_focused_button_accepts_keys() {
+        let ctx = crate::theme::ui_context();
+        let mut app = crate::app::App::headless();
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        app.exporting = Some(visible_job(1));
+        frame(&ctx, &mut app, vec![]);
+        assert!(frame(&ctx, &mut app, vec![key(egui::Key::Escape)]).is_none());
+        let single = app.exporting.as_ref().unwrap();
+        assert!(!single.cancelled.load(Ordering::Relaxed));
+        app.exporting = Some(visible_job(2));
+        frame(&ctx, &mut app, vec![]);
+        let (pos, _) = frame(&ctx, &mut app, vec![]).unwrap();
+        frame(&ctx, &mut app, vec![primary(pos, true)]);
+        let export = app.exporting.as_ref().unwrap();
+        export.done.store(export.steps, Ordering::Relaxed);
+        let events = vec![primary(pos, false), key(egui::Key::Escape)];
+        assert!(!frame(&ctx, &mut app, events).unwrap().1);
+        assert!(app.exporting.as_ref().unwrap().last_options);
+        for k in [egui::Key::Enter, egui::Key::Space] {
+            app.exporting = Some(visible_job(2));
+            frame(&ctx, &mut app, vec![primary(pos, false), key(k)]);
+            assert!(frame(&ctx, &mut app, vec![]).unwrap().1);
+            let id = app.exporting.as_ref().unwrap().cancel_button.unwrap();
+            ctx.memory_mut(|m| m.surrender_focus(id));
+            assert!(frame(&ctx, &mut app, vec![key(k)]).unwrap().1);
+            assert!(!frame(&ctx, &mut app, vec![key(k)]).unwrap().1);
+            let export = app.exporting.as_ref().unwrap();
+            assert!(export.cancelled.load(Ordering::Relaxed));
+        }
     }
 }
