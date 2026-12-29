@@ -1846,43 +1846,33 @@ fn image_failure_notice(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) {
         app.ai_image_fetch_models();
         return;
     }
-    let details = crate::ai_candidates::redact_message(error);
-    let first_line = details.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
-    let mut summary: String = first_line.chars().take(80).collect();
-    if first_line.chars().nth(80).is_some() {
-        summary.push('…');
-    }
-    if summary.is_empty() {
-        summary = tr("conn.cap_state_failed");
-    }
+    let details = super::assistant_docker::diagnosis::service(ui, error);
     let can_retry = can_generate(app, mode, ready);
-    notice_frame(Tokens::error()).show(ui, |ui| {
-        ui.add(
-            egui::Label::new(
-                RichText::new(format!("! {summary}")).strong(),
-            )
-            .wrap(),
-        );
-        egui::CollapsingHeader::new(tr("font_manager.details"))
-            .id_salt("ai_image_error_details")
-            .show(ui, |ui| {
-                ui.add(egui::Label::new(details.as_str()).wrap());
-            });
-        let action = |icon: &str, key: &str| {
-            egui::Button::new(format!("{icon} {}", tr(key))).wrap()
-        };
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(can_retry, action("↻", "macros.retry")).clicked() {
-                review::open(ui.ctx());
-                ui.ctx().request_repaint();
-            }
-            if ui.add(action("⚙", "aiui.set_up")).clicked() {
-                crate::ui::ai_ui::open_options(app, crate::ui::dialogs::OptionsPage::AiService);
-            }
-            if ui.add(action("▣", "menu.edit.copy")).clicked() {
-                ui.ctx().copy_text(details.clone());
-            }
-        });
+
+    let action = |icon: &str, key: &str| egui::Button::new(format!("{icon} {}", tr(key))).wrap();
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(can_retry, action("↻", "macros.retry"))
+            .on_hover_text(tr("macros.retry"))
+            .clicked()
+        {
+            review::open(ui.ctx());
+            ui.ctx().request_repaint();
+        }
+        if ui
+            .add(action("⚙", "aiui.set_up"))
+            .on_hover_text(tr("aiui.set_up_desc"))
+            .clicked()
+        {
+            crate::ui::ai_ui::open_options(app, crate::ui::dialogs::OptionsPage::AiService);
+        }
+        if ui
+            .add(action("▣", "menu.edit.copy"))
+            .on_hover_text(tr("menu.edit.copy"))
+            .clicked()
+        {
+            ui.ctx().copy_text(details);
+        }
     });
 }
 
