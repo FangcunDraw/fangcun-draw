@@ -329,6 +329,7 @@ pub struct OptionsSnapshot {
     show_baseline_grid: bool,
     show_pixel_grid: bool,
     show_page_border: bool,
+    show_bleed: bool,
     show_page_shadow: bool,
     show_status_bar: bool,
     show_standard_toolbar: bool,
@@ -388,6 +389,7 @@ impl OptionsSnapshot {
             show_baseline_grid: app.show_baseline_grid,
             show_pixel_grid: app.show_pixel_grid,
             show_page_border: app.show_page_border,
+            show_bleed: app.show_bleed,
             show_page_shadow: app.show_page_shadow,
             show_status_bar: app.show_status_bar,
             show_standard_toolbar: app.show_standard_toolbar,
@@ -471,6 +473,7 @@ impl OptionsSnapshot {
         app.show_baseline_grid = self.show_baseline_grid;
         app.show_pixel_grid = self.show_pixel_grid;
         app.show_page_border = self.show_page_border;
+        app.show_bleed = self.show_bleed;
         app.show_page_shadow = self.show_page_shadow;
         app.show_status_bar = self.show_status_bar;
         app.show_standard_toolbar = self.show_standard_toolbar;
@@ -9808,6 +9811,27 @@ mod tests {
                 );
                 crate::ui::dockers::dockers(&mut app, &mut sample, crate::app::DockerPlace::Right);
             });
+        }
+    }
+
+    #[test]
+    fn cancelling_page_options_restores_bleed_and_both_page_overlays() {
+        let mut app = App::headless();
+        let original = app.doc().metadata.bleed;
+        for visible in [false, true] {
+            app.show_bleed = visible;
+            app.show_page_border = !visible;
+            let snap = OptionsSnapshot::take(&app);
+            app.show_bleed = !visible;
+            app.show_page_border = visible;
+            let mut metadata = app.doc().metadata.clone();
+            metadata.bleed = original + 3.5;
+            app.run(Command::SetMetadata { metadata });
+            assert_eq!(app.doc().metadata.bleed, original + 3.5);
+            snap.restore(&mut app);
+            assert_eq!(app.doc().metadata.bleed, original);
+            assert_eq!(app.show_bleed, visible);
+            assert_eq!(app.show_page_border, !visible);
         }
     }
 
