@@ -8023,10 +8023,11 @@ fn control_geometry_fits_and_preserves_preferences_in_contrast() {
                 )),
                 ..Default::default()
             };
-            let output = ctx.run_ui(input, |ui| {
+            let mut output = ctx.run_ui(input, |ui| {
                 control_geometry(ui, &mut restored.control_geometry, contrast);
                 assert!(ui.min_rect().width() <= width + 1.);
             });
+            output.textures_delta.clear();
             assert!(!output.shapes.is_empty());
             assert_eq!(restored.control_geometry, saved);
         }
