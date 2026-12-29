@@ -173,6 +173,7 @@ const INTENTS: [&str; 4] = [
 const RESOLUTIONS: [f64; 9] = [
     72.0, 96.0, 150.0, 200.0, 300.0, 400.0, 600.0, 1200.0, 2400.0,
 ];
+const MIN_PAGE_MM: f64 = 1.0;
 
 impl NewDocSettings {
     fn remember_size(&mut self, size: Size) {
@@ -186,8 +187,8 @@ impl NewDocSettings {
     /// A drawing with these settings.
     pub fn build(&self, name: String) -> Document {
         let size = Size::new(
-            self.values.width_mm.max(1.0),
-            self.values.height_mm.max(1.0),
+            self.values.width_mm.max(MIN_PAGE_MM),
+            self.values.height_mm.max(MIN_PAGE_MM),
         );
         let mut doc = App::localized_document(name, size);
         doc.metadata.bleed = self.bleed_mm.max(0.0);
@@ -583,7 +584,7 @@ fn dialog_with_help(
                 &tr("options.bleed"),
             );
             let bleed = field(FIELD_X, y, NUMBER_W);
-            if let Some(mm) = chrome::spin_field(
+            if let Some(mm) = chrome::spin_field_with_unit(
                 ui,
                 "newdoc_bleed",
                 bleed,
@@ -592,6 +593,7 @@ fn dialog_with_help(
                 "mm",
                 0.1,
                 0.0..=1.0e7,
+                Some(1.0),
             ) {
                 st.settings.bleed_mm = mm;
             }
@@ -739,9 +741,19 @@ pub fn create(app: &mut App, st: &NewDocState) {
     app.untitled_counter += 1;
     app.open_document(doc, None);
     app.units = Units::from_id(&st.settings.values.units);
-    app.settings.new_document = st.settings.clone();
+    let mut saved = st.settings.clone();
     let size = app.page_size();
-    app.settings.new_document.remember_size(size);
+    // Switching DPI can take the physical size below the drawing minimum.
+    // Remember the page we created, leaving live DPI changes reversible.
+    if saved.values.width_mm < MIN_PAGE_MM || saved.values.height_mm < MIN_PAGE_MM {
+        saved.values.width_mm = size.width;
+        saved.values.height_mm = size.height;
+        saved.values.page_size = crate::ui::dialogs::paper_name(size, &app.settings.page_sizes)
+            .unwrap_or_else(|| CUSTOM.into());
+        saved.refresh_preset();
+    }
+    saved.remember_size(size);
+    app.settings.new_document = saved;
     if st.dont_show {
         app.settings.show_new_document_dialog = false;
     }
@@ -1115,13 +1127,33 @@ fn tip(ui: &mut Ui, rect: egui::Rect, id: &str, tip: &str) {
     crate::ui::tips::cover(ui, rect, egui::Id::new((id, "tip")), tip);
 }
 
+/// Show millimetre precision without trailing zeros only when the
+/// usual one decimal place would turn a large-unit length into zero.
+fn length_decimals(units: Units, value: f64) -> usize {
+    if units == Units::Pixels {
+        return 0;
+    }
+    if !(value > 0.0 && value < 0.05) {
+        return 1;
+    }
+    let precision = match units {
+        Units::Feet | Units::Yards | Units::Meters => 3,
+        Units::Kilometers => 6,
+        Units::Miles => 7,
+        _ => return 1,
+    };
+    crate::ui::field::format_number(value, false, 1, Some(precision))
+        .split_once('.')
+        .map_or(1, |(_, digits)| digits.len())
+}
+
 /// A length field in the drawing units with its spin arrows; true when
 /// edited.
 fn length(ui: &mut Ui, id: &str, rect: egui::Rect, mm: &mut f64, units: Units) -> bool {
     let v = units.from_mm(*mm);
-    let decimals = if units == Units::Pixels { 0 } else { 1 };
+    let decimals = length_decimals(units, v);
     let step = if units == Units::Pixels { 1.0 } else { 0.1 };
-    match crate::ui::chrome::spin_field(
+    match crate::ui::chrome::spin_field_with_unit(
         ui,
         id,
         rect,
@@ -1129,10 +1161,11 @@ fn length(ui: &mut Ui, id: &str, rect: egui::Rect, mm: &mut f64, units: Units) -
         decimals,
         units.short(),
         step,
-        0.001..=1.0e7,
+        units.from_mm(MIN_PAGE_MM)..=1.0e7,
+        Some(units.mm()),
     ) {
         Some(nv) => {
-            *mm = units.to_mm(nv).max(0.01);
+            *mm = units.to_mm(nv).max(MIN_PAGE_MM);
             true
         }
         None => false,
@@ -1287,6 +1320,164 @@ mod tests {
         assert!((height - 400.0).abs() < 1e-6, "{height}");
     }
 
+    fn wizard_frame(
+        ctx: &Context,
+        app: &mut App,
+        st: &mut NewDocState,
+        events: Vec<egui::Event>,
+    ) -> bool {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1400.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut close = false;
+        let mut out = ctx.run_ui(input, |ui| new_document_dialog(app, ui.ctx(), st, &mut close));
+        out.textures_delta.clear();
+        close
+    }
+
+    fn press(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn typed_units_reach_the_created_page_bleed_and_recent_size() {
+        use egui::{Event, Key, Modifiers};
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let mut st = NewDocState::from_settings(&NewDocSettings::default(), "Mixed".into());
+        st.apply_preset("web");
+        let mut frame = |events| wizard_frame(&ctx, &mut app, &mut st, events);
+        frame(vec![]);
+        frame(vec![]);
+        frame(vec![Event::Text("2 in".into())]);
+        frame(vec![press(Key::Tab, Modifiers::NONE)]);
+        frame(vec![]);
+        frame(vec![Event::Text("4 cm".into())]);
+        frame(vec![press(Key::Tab, Modifiers::SHIFT)]);
+        frame(vec![]);
+        let bleed = crate::ui::chrome::number_edit_id("newdoc_bleed");
+        ctx.memory_mut(|m| m.request_focus(bleed));
+        frame(vec![]);
+        assert!(ctx.memory(|m| m.has_focus(bleed)));
+        frame(vec![Event::Text("0.125 in".into())]);
+        assert!(frame(vec![press(Key::Enter, Modifiers::NONE)]));
+        assert_eq!(app.units, Units::Pixels);
+        assert_eq!(app.doc().metadata.resolution_dpi, 72.);
+        let size = app.page_size();
+        assert!((size.width - 50.8).abs() < 1e-9);
+        assert!((size.height - 40.).abs() < 1e-9);
+        assert!((app.doc().metadata.bleed - 3.175).abs() < 1e-9);
+        assert_eq!(
+            app.settings.new_document.recent_sizes[0],
+            [size.width, size.height]
+        );
+    }
+
+    #[test]
+    fn leaving_an_untouched_inch_field_preserves_paper_and_recalled_precision() {
+        use egui::{Key, Modifiers};
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let mut st = NewDocState::from_settings(&NewDocSettings::default(), "Trim".into());
+        st.settings.values.units = Units::Inches.id().into();
+        let recent = [123.456, 98.765];
+        st.settings.recent_sizes.push(recent);
+        let mut frame = |st: &mut NewDocState, events| wizard_frame(&ctx, &mut app, st, events);
+        frame(&mut st, vec![]);
+        frame(&mut st, vec![]);
+        frame(&mut st, vec![press(Key::Tab, Modifiers::NONE)]);
+        assert_eq!(st.settings.values.width_mm, 210.);
+        assert_eq!(st.settings.values.page_size, "A4");
+        // Choosing a recent size replaces the pending height as well.
+        frame(&mut st, vec![egui::Event::Text("22 in".into())]);
+        st.recall_size(recent, &[]);
+        frame(&mut st, vec![press(Key::Tab, Modifiers::SHIFT)]);
+        assert_eq!(st.settings.values.height_mm, recent[1]);
+        assert!(frame(&mut st, vec![press(Key::Enter, Modifiers::NONE)]));
+        assert_eq!(app.page_size(), Size::new(recent[0], recent[1]));
+        assert_eq!(app.settings.new_document.recent_sizes, vec![recent]);
+    }
+
+    #[test]
+    fn explicitly_retyping_the_displayed_inches_changes_the_page() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let mut st = NewDocState::from_settings(&NewDocSettings::default(), "Trim".into());
+        st.settings.values.units = Units::Inches.id().into();
+        let mut frame = |events| wizard_frame(&ctx, &mut app, &mut st, events);
+        frame(vec![]);
+        frame(vec![]);
+        let shown = crate::ui::chrome::format_number(8.3, 1, Units::Inches.short());
+        frame(vec![egui::Event::Text(shown)]);
+        assert!(frame(vec![press(egui::Key::Enter, egui::Modifiers::NONE)]));
+        assert!((app.page_size().width - 210.82).abs() < 1e-9);
+    }
+
+    #[test]
+    fn large_units_keep_small_dimensions_visible_without_extra_trailing_zeros() {
+        let km = Units::Kilometers;
+        let value = km.from_mm(210.);
+        assert_eq!(
+            crate::ui::chrome::format_number(value, length_decimals(km, value), km.short()),
+            "0.00021 km"
+        );
+        assert_eq!(length_decimals(km, km.from_mm(1.)), 6);
+        assert_eq!(length_decimals(Units::Meters, 0.21), 1);
+        assert_eq!(length_decimals(Units::Millimeters, 0.01), 1);
+        assert_eq!(length_decimals(Units::Pixels, 300.), 0);
+    }
+
+    #[test]
+    fn page_dimensions_use_a_one_millimetre_minimum_and_allow_zero_bleed() {
+        use egui::{Event, Key, Modifiers};
+        for unit in [
+            Units::Kilometers,
+            Units::Miles,
+            Units::Millimeters,
+            Units::Inches,
+        ] {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            let mut st = NewDocState::from_settings(&NewDocSettings::default(), "Trim".into());
+            st.settings.values.units = unit.id().into();
+            st.recall_size([100., 70.], &[]);
+            st.settings.bleed_mm = 3.;
+            let mut frame = |events| wizard_frame(&ctx, &mut app, &mut st, events);
+            frame(vec![]);
+            frame(vec![]);
+            frame(vec![Event::Text("210 mm".into())]);
+            frame(vec![press(Key::Tab, Modifiers::NONE)]);
+            frame(vec![]);
+            frame(vec![Event::Text("0.5 mm".into())]);
+            frame(vec![press(Key::Tab, Modifiers::SHIFT)]);
+            frame(vec![]);
+            let bleed = crate::ui::chrome::number_edit_id("newdoc_bleed");
+            ctx.memory_mut(|m| m.request_focus(bleed));
+            frame(vec![]);
+            frame(vec![Event::Text("0".into())]);
+            assert!(frame(vec![press(Key::Enter, Modifiers::NONE)]));
+            let saved = &app.settings.new_document;
+            let size = app.page_size();
+            assert!((size.width - 210.).abs() < 1e-9, "{unit:?}");
+            assert!((size.height - 1.).abs() < 1e-9, "{unit:?}");
+            assert_eq!(saved.values.width_mm, size.width);
+            assert_eq!(saved.values.height_mm, size.height);
+            assert_eq!(saved.recent_sizes[0], [size.width, size.height]);
+            assert_eq!(app.doc().metadata.bleed, 0.);
+        }
+    }
+
     #[test]
     fn build_makes_the_pages_size_resolution_and_colour_mode() {
         let mut s = NewDocSettings {
@@ -1380,6 +1571,26 @@ mod tests {
         st.settings.values.width_mm = 100.0;
         st.match_page_size(&[]);
         assert_eq!(st.settings.values.page_size, CUSTOM);
+    }
+
+    #[test]
+    fn tiny_pixel_pages_remember_the_created_size_without_rounding_live_dpi_changes() {
+        let mut app = App::headless();
+        let mut st = NewDocState::from_settings(&NewDocSettings::default(), "Card".into());
+        st.settings.values.units = Units::Pixels.id().into();
+        st.settings.values.dpi = 300.;
+        st.recall_size([4., 16.], &[]);
+        st.set_resolution(2400., &[]);
+        assert_eq!(st.settings.values.width_mm, 0.5);
+        create(&mut app, &st);
+        let saved = &app.settings.new_document;
+        assert_eq!(app.page_size(), Size::new(1., 2.));
+        assert_eq!(saved.values.width_mm, 1.);
+        assert_eq!(saved.values.height_mm, 2.);
+        assert_eq!(saved.recent_sizes[0], [1., 2.]);
+        st.set_resolution(300., &[]);
+        assert_eq!(st.settings.values.width_mm, 4.);
+        assert_eq!(st.settings.values.height_mm, 16.);
     }
 
     #[test]
