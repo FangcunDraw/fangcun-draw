@@ -11,6 +11,9 @@ use crate::assistant::provider::{
 };
 use serde::{Deserialize, Serialize};
 
+#[path = "connection_history.rs"]
+pub(crate) mod history;
+
 /// The two connections kept apart in the settings and the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Channel {
@@ -288,6 +291,8 @@ pub struct Connections {
     pub image: Connection,
     /// E136: local usage counters (see [`Usage`]); never a bill.
     pub usage: Usage,
+    #[serde(skip_serializing_if = "history::History::is_empty")]
+    pub(crate) history: history::History,
 }
 
 impl Default for Connections {
@@ -307,6 +312,7 @@ impl Default for Connections {
                 ..Connection::default()
             },
             usage: Usage::default(),
+            history: Default::default(),
         }
     }
 }

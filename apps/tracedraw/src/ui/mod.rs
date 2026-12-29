@@ -466,6 +466,11 @@ pub fn root(app: &mut App, ui: &mut Ui) {
     } else {
         root_frame(app, ui);
     }
+    // Both the assistant header and the manager can receive a probe reply.
+    app.settings
+        .connections
+        .history
+        .collect(&mut app.assistant_capabilities.recent);
     // The ruler and scrollbar are drawn after the side panels. At the
     // exact boundary both claim the pointer. As with egui window edges,
     // give the narrow resize handle priority in its own layer only.

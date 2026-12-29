@@ -31,7 +31,7 @@ use crate::assistant::provider::{
 };
 
 /// The capabilities the assistant asks a connection about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Capability {
     /// Text planning: reading an instruction and planning the steps.
     Text,

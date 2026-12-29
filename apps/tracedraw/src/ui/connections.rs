@@ -485,6 +485,9 @@ fn body_at(app: &mut App, ui: &mut Ui, jump: Option<Jump>) {
         ui.scroll_to_cursor(Some(egui::Align::TOP));
     }
     capability_checks(app, ui, &keys);
+    let history = &mut app.settings.connections.history;
+    history.collect(&mut app.assistant_capabilities.recent);
+    history.show(ui);
     ui.add_space(8.0);
     collapsible_card(
         ui,

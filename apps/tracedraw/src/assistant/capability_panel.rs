@@ -32,6 +32,7 @@ struct Pending {
 #[derive(Default)]
 pub struct CapabilityPanel {
     checks: CapabilityChecks,
+    pub(crate) recent: crate::connections::history::History,
     pending: std::collections::HashMap<Capability, Pending>,
     timings: std::collections::HashMap<Capability, u64>,
     completed: std::collections::HashMap<Capability, web_time::Instant>,
@@ -75,6 +76,8 @@ impl CapabilityPanel {
     }
 
     fn record(&mut self, cap: Capability, outcome: Outcome) {
+        self.recent
+            .record(cap, &outcome, None, web_time::Instant::now());
         self.completed.insert(cap, web_time::Instant::now());
         self.checks.record(cap, outcome);
     }
@@ -311,6 +314,7 @@ impl CapabilityPanel {
     fn finish(&mut self, cap: Capability, answer: Option<(Outcome, u64, web_time::Instant)>) {
         if let Some((outcome, elapsed, finished)) = answer {
             self.timings.insert(cap, elapsed);
+            self.recent.record(cap, &outcome, Some(elapsed), finished);
             self.completed.insert(cap, finished);
             self.checks.record(cap, outcome);
         } else {
@@ -508,6 +512,12 @@ mod tests {
         assert!(panel.poll() && !panel.busy());
         assert_eq!(panel.elapsed_ms(Capability::Image), Some(17));
         assert_eq!(panel.elapsed_ms(Capability::Text), Some(89));
+        let mut saved = crate::connections::Connections::default();
+        saved.history.collect(&mut panel.recent);
+        saved.history.collect(&mut panel.recent);
+        let json = serde_json::to_string(&saved).unwrap();
+        assert!(json.contains("Timeout") && json.contains("Unauthorized"));
+        assert_eq!(json.matches("elapsed_ms").count(), 2);
         assert_eq!(
             panel.outcome(Capability::Image),
             &Outcome::Failed(Failure::Timeout)
