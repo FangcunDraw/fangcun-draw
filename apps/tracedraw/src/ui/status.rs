@@ -298,6 +298,10 @@ pub(super) fn object_details(app: &App) -> String {
     let Some(b) = app.selection_bounds() else {
         return String::new();
     };
+    object_details_at(app, b)
+}
+
+pub(super) fn object_details_at(app: &App, b: tracedraw_core::geometry::Rect) -> String {
     let u = app.units;
     let d = app.settings.precision.min(10) as usize;
     let f = |mm: f64| format!("{:.*}", d, u.world_from_mm(mm));
