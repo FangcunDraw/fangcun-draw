@@ -199,10 +199,11 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let output = ctx.run_ui(input, |ui| {
+            let mut output = ctx.run_ui(input, |ui| {
                 assert_eq!(request(ui), None);
                 assert!(ui.min_rect().width() <= width + 1.0);
             });
+            output.textures_delta.clear();
             assert!(!output.shapes.is_empty());
         }
     }
