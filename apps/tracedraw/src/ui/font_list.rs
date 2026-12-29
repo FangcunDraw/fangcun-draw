@@ -428,7 +428,7 @@ pub fn remember(recent: &mut Vec<String>, family: &str) {
 }
 
 /// One row of the list: a family, or one of its styles under it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 enum Row {
     Family(String),
     Style {
@@ -689,6 +689,7 @@ fn font_list_with(
     if field.changed() {
         st.typed = Some(text.clone());
         st.pending_row = None;
+        st.hovered = None;
         st.highlight = Some(0);
         st.scroll = true;
         st.keyed = true;
@@ -1637,6 +1638,7 @@ fn filter_panel(
     if (st.filter.clone(), st.show) != before {
         st.highlight = None;
         st.pending_row = None;
+        st.hovered = None;
         st.scroll = true;
     }
 }
@@ -1665,19 +1667,26 @@ fn draw_row(
     highlighted: bool,
 ) -> RowResponse {
     let ctx = ui.ctx().clone();
-    let width = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, row_h), Sense::click());
-    let mut out = RowResponse {
-        hovered: resp.hovered(),
-        ..Default::default()
-    };
+    // The virtual slot can show a different family or face between press
+    // and release as aliases arrive. Keep the same layout and one ID per row.
+    let size = Vec2::new(ui.available_width(), row_h);
+    let (slot, bounds) = ui.allocate_space(size);
+    let rect = ui.layout().align_size_within_rect(size, bounds);
+    let mut resp = ui.interact(bounds, slot.with(row), Sense::click());
+    resp.set_intrinsic_size(size);
+    let mut out = RowResponse::default();
     if !ui.is_rect_visible(rect) {
         return out;
     }
+    out.hovered = resp.hovered() && ui.rect_contains_pointer(rect);
+    let clicked = resp.clicked()
+        && resp
+            .interact_pointer_pos()
+            .is_none_or(|pos| resp.interact_rect.contains(pos));
     let painter = ui.painter_at(rect);
     let fill = if selected {
         Some(Tokens::tool_active())
-    } else if highlighted || resp.hovered() {
+    } else if highlighted || out.hovered {
         Some(Tokens::tool_hover())
     } else {
         None
@@ -1746,12 +1755,12 @@ fn draw_row(
             resp.clone()
                 .rich_tip(trf("font_list.styles", &[("n", &faces.to_string())]));
         }
-        if resp.clicked() && hot {
+        if clicked && hot {
             out.toggled = true;
         }
         right = arrow.left() - 2.0;
     }
-    if resp.clicked() && !out.toggled && !over_star {
+    if clicked && !out.toggled && !over_star {
         out.clicked = true;
     }
     // "Embedded" at the end of a family that came with the drawing.
@@ -2024,6 +2033,76 @@ mod tests {
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn ten_thousand_families_reject_a_click_when_search_results_reorder() {
+        use egui::{Event, Pos2};
+        let mut app = App::headless();
+        app.settings.font_sample_px = 20.0; // 33-point rows, 2-point spacing.
+        app.settings.font_list_grow = [0.0; 2];
+        let ctx = crate::theme::ui_context();
+        let mut st = ListState {
+            highlight: Some(8_000),
+            scroll: true,
+            ..Default::default()
+        };
+        let mut families: Vec<_> = (0..10_000).map(|i| format!("Virtual Family {i}")).collect();
+        let mut rows: Vec<_> = families.iter().cloned().map(Row::Family).collect();
+        let mut time = 0.0;
+        let mut frame = |st: &mut ListState, families: &[String], rows: &[Row], events| {
+            time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(380.0, 640.0))),
+                time: Some(time), // Stay below the delayed download threshold.
+                events,
+                ..Default::default()
+            };
+            let (mut pick, mut hovered) = (None, None);
+            let mut out = ctx.run_ui(input, |ui| {
+                list_body(&mut app, ui, st, rows, families, "", true, &mut pick, &mut hovered);
+            });
+            out.textures_delta.clear();
+            let visible: Vec<_> = out.shapes.iter().filter_map(|s| {
+                let egui::Shape::Text(t) = &s.shape else { return None };
+                let name = t.galley.text().strip_prefix("Virtual Family ")?;
+                Some((name.parse::<usize>().ok()?, t.pos + t.galley.rect.center().to_vec2()))
+            }).collect();
+            assert!((2..=11).contains(&visible.len()), "{} rows", visible.len());
+            (pick, hovered.map(|(family, _)| family), visible)
+        };
+        frame(&mut st, &families, &rows, vec![]);
+        let (_, _, visible) = frame(&mut st, &families, &rows, vec![]);
+        for pair in visible.windows(2) {
+            assert_eq!(pair[1].0, pair[0].0 + 1);
+            assert!((pair[1].1.y - pair[0].1.y - 35.0).abs() < 1.0);
+        }
+        let pos = visible.iter().find(|r| r.0 == 8_000).expect("scrolled row").1;
+        let button = |pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let hover = frame(&mut st, &families, &rows, vec![Event::PointerMoved(pos)]).1;
+        assert_eq!(hover.as_ref(), Some(&families[8_000]));
+        frame(&mut st, &families, &rows, vec![button(true)]);
+        // A newly discovered English alias changes the ranking under the pointer.
+        families.swap(8_000, 8_001);
+        rows.swap(8_000, 8_001);
+        assert_eq!(frame(&mut st, &families, &rows, vec![button(false)]).0, None);
+        let hover = frame(&mut st, &families, &rows, vec![Event::PointerMoved(pos)]).1;
+        assert_eq!(hover.as_ref(), Some(&families[8_000]));
+        // The pressed row is still visible after a small scroll, but has moved.
+        frame(&mut st, &families, &rows, vec![button(true)]);
+        st.highlight = Some(8_001);
+        st.scroll = true;
+        assert_eq!(frame(&mut st, &families, &rows, vec![button(false)]).0, None);
+        let hover = frame(&mut st, &families, &rows, vec![Event::PointerMoved(pos)]).1;
+        assert_eq!(hover.as_ref(), Some(&families[8_001]));
+        frame(&mut st, &families, &rows, vec![button(true)]);
+        let picked = frame(&mut st, &families, &rows, vec![button(false)]).0;
+        assert_eq!(picked, Some(row_pick(&rows[8_001])));
     }
 
     #[test]
