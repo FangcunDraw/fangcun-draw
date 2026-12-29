@@ -909,6 +909,8 @@ pub struct Settings {
     /// theme's icon colour.
     #[serde(default)]
     pub colored_icons: bool,
+    #[serde(default)]
+    pub control_geometry: crate::design_tokens::ControlGeometry,
     /// General: a drag left or right on a number box itself slides its
     /// value, a click still types into it (#4984). Off by default.
     #[serde(default)]
@@ -4195,6 +4197,7 @@ impl Default for Settings {
             translucent_menus: false,
             menu_opacity: default_menu_opacity(),
             colored_icons: false,
+            control_geometry: Default::default(),
             drag_number_boxes: false,
             object_size_live: false,
             docker_tabs_icons_only: false,
