@@ -1338,6 +1338,7 @@ pub struct App {
     /// `.tdraw` files (faces whose licence allows it).
     pub tdraw_embed_fonts: bool,
     pub status: String,
+    pub(crate) notifications: crate::ui::notifications::Notifications,
     /// The status message that opens the Options dialog at a page when
     /// clicked, while it is the one shown: the hint that hardware
     /// acceleration is off (General), the note of missing fonts when the
@@ -3979,6 +3980,7 @@ impl App {
             cdr_embed_fonts: false,
             tdraw_embed_fonts: false,
             status: String::new(),
+            notifications: Default::default(),
             status_opens_options: None,
             fit_pending: true,
             page_views: Default::default(),
@@ -12563,12 +12565,7 @@ impl App {
         // Another drawing is the active one now: the file is written,
         // and that is all there is to say here.
         if self.engine.instance() != job.state.0 {
-            self.status = match result {
-                Ok(()) => {
-                    crate::i18n::trf("status.saved", &[("p", &job.path.display().to_string())])
-                }
-                Err(e) => crate::i18n::trf("status.save_failed", &[("e", &e)]),
-            };
+            self.save_status(&job.path, &result);
             return;
         }
         let changed_since = self.engine.revision() != job.state.1;
@@ -12606,7 +12603,7 @@ impl App {
     /// After writing the drawing to `path`: its state, the status line and
     /// the recent files.
     fn saved_to(&mut self, path: PathBuf, result: Result<(), String>) {
-        match result {
+        match &result {
             Ok(()) => {
                 self.record_document_save();
                 if self.is_lossy_cdr_source(&path) {
@@ -12618,16 +12615,13 @@ impl App {
                 // The drawing is the saved file's now, not the one it was
                 // read from.
                 self.opened_from = None;
-                self.status =
-                    crate::i18n::trf("status.saved", &[("p", &path.display().to_string())]);
+                self.save_status(&path, &result);
                 self.settings.touch_recent(&path);
                 self.settings.save();
                 self.store_thumbnail(&path);
                 crate::thumbnails::tell_explorer_changed(&path);
             }
-            Err(e) => {
-                self.status = crate::i18n::trf("status.save_failed", &[("e", &e.to_string())])
-            }
+            Err(_) => self.save_status(&path, &result),
         }
     }
 
