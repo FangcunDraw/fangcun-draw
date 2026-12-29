@@ -6307,10 +6307,12 @@ struct HistoryView {
     window: (u64, u32),
     state: (usize, Option<u64>, usize),
     offset: f32,
+    pressed: Option<egui::Id>,
 }
 
 fn history_keys_enabled(app: &App, ctx: &egui::Context) -> bool {
     matches!(app.dialog, crate::ui::dialogs::Dialog::None)
+        && !app.engine.in_preview()
         && !app.macros.modal()
         && !app.sprayer_library.open
         && app.text_edit.is_none()
@@ -6525,12 +6527,34 @@ fn history_rows(
         );
         ui.add_space(4.0);
     }
-    // Keep the stacks unchanged while resolving the visible rows.
+    // A full stack can drop its oldest edit and reuse every row number
+    // between press and release. Keep the scroll position independent.
+    let previous = ui.data(|d| d.get_temp::<HistoryView>(focus.id));
+    let preview = app.engine.in_preview();
+    let snapshot = egui::Id::new((
+        app.engine.instance(),
+        app.engine.revision(),
+        current,
+        total,
+        preview,
+    ));
+    let (pressed, down) = ui.input(|i| (i.pointer.any_pressed(), i.pointer.any_down()));
+    let held = if pressed {
+        ui.rect_contains_pointer(ui.max_rect()).then_some(snapshot)
+    } else {
+        previous.and_then(|view| view.pressed)
+    };
+    // Undoing past a live preview's start cannot be undone by cancelling it.
+    let stale = held.is_some_and(|start| start != snapshot);
+    let enabled = !preview && !stale;
+    if stale && !down {
+        ui.ctx().request_repaint();
+    }
     let mut action = None;
     ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(
-                current > 0,
+                enabled && current > 0,
                 crate::ui::btn_icons::Ib::new("docker.undo").min_size(egui::vec2(0.0, 28.0)),
             )
             .rich_tip(crate::ui::tips::keyed("docker.undo"))
@@ -6540,7 +6564,7 @@ fn history_rows(
         }
         if ui
             .add_enabled(
-                current < total,
+                enabled && current < total,
                 crate::ui::btn_icons::Ib::new("docker.redo").min_size(egui::vec2(0.0, 28.0)),
             )
             .rich_tip(crate::ui::tips::keyed("docker.redo"))
@@ -6584,7 +6608,6 @@ fn history_rows(
 
     // Follow edits, but let the user scroll away until the position changes.
     let state = (current, app.engine.last_step_id(), page);
-    let previous = ui.data(|d| d.get_temp::<HistoryView>(focus.id));
     let room = (page as f32 * pitch - ui.spacing().item_spacing.y).min(ui.available_height());
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt("steps")
@@ -6613,13 +6636,15 @@ fn history_rows(
             } else if step == current {
                 text = text.strong();
             }
-            let row = ui.add(
+            let row = ui.add_enabled(
+                enabled,
                 egui::Button::selectable(step == current, text)
                     .min_size(egui::vec2((ui.available_width() - 10.0).max(0.0), height))
                     .sense(egui::Sense::CLICK)
                     .truncate(),
             );
             if let Some(popup) = egui::Popup::context_menu(&row)
+                .id(row.id.with(snapshot))
                 .style(crate::ui::menus::menu_popup_style)
                 .show(|ui| {
                     crate::ui::menus::body(ui, |ui| {
@@ -6676,6 +6701,7 @@ fn history_rows(
         window,
         state,
         offset: list.state.offset.y,
+        pressed: held.filter(|_| down),
     };
     ui.data_mut(|d| d.insert_temp(focus.id, view));
     action.or_else(|| target.map(HistoryAction::Restore))
@@ -6997,6 +7023,48 @@ pub(crate) mod tests {
         assert_eq!(app.engine.undo_len(), 2);
         app.switch_document(first);
         assert_eq!(app.engine.undo_len(), 2);
+
+        // The same drawing, row labels, current position and stack size,
+        // but the oldest entry falls off while the pointer is down.
+        app.engine.set_max_history(3);
+        let kept = add_history_shape(&mut app, 7.0);
+        frame(&mut app, Vec::new());
+        frame(&mut app, pointer(row("1"), true));
+        let latest = add_history_shape(&mut app, 8.0);
+        let revision = app.engine.revision();
+        frame(&mut app, pointer(row("1"), false));
+        assert_eq!(app.engine.revision(), revision);
+        assert_eq!(app.engine.undo_len(), 3);
+        assert!(app.doc().find_shape(latest).is_some());
+
+        // A fresh click still works. Keep this redo entry across a preview.
+        frame(&mut app, Vec::new());
+        for pressed in [true, false] {
+            frame(&mut app, pointer(row("2"), pressed));
+        }
+        assert_eq!(app.engine.undo_len(), 2);
+        assert!(history_focused(&app, &ctx));
+        app.engine.mark_saved();
+        app.engine.begin_preview();
+        let temporary = add_history_shape(&mut app, 9.0);
+        let revision = app.engine.revision();
+        frame(&mut app, shortcut(Key::Z, Modifiers::COMMAND));
+        frame(&mut app, press(Key::Home));
+        for pressed in [true, false] {
+            frame(&mut app, pointer(row("1"), pressed));
+        }
+        assert_eq!(app.engine.revision(), revision);
+        app.engine.withdraw_preview();
+        assert!(!app.engine.is_dirty());
+        assert_eq!(app.engine.undo_len(), 2);
+        assert!(app.doc().find_shape(kept).is_some());
+        assert!(app.doc().find_shape(temporary).is_none());
+        assert!(app.doc().find_shape(latest).is_none());
+        frame(&mut app, Vec::new());
+        for pressed in [true, false] {
+            frame(&mut app, pointer(row("3"), pressed));
+        }
+        assert!(app.doc().find_shape(latest).is_some());
     }
 
     #[test]
