@@ -1430,8 +1430,18 @@ fn layer_rows(
         act.goto = elsewhere;
         act.pick = Some(layer.id);
     }
+    // Right-clicking can commit another row's rename. Keep the menu on
+    // this layer when sorting or filtering gives its old row to a sibling.
+    let menu_id = ui.unique_id().with((
+        "objects_layer_menu",
+        app.engine.instance(),
+        at.page.unwrap_or(app.page),
+        layer.id,
+    ));
     crate::ui::context_menus::filter_popup(
-        egui::Popup::context_menu(&resp).style(crate::ui::menus::menu_popup_style),
+        egui::Popup::context_menu(&resp)
+            .id(menu_id)
+            .style(crate::ui::menus::menu_popup_style),
         &app.settings.context_menus,
         "objects_layer",
     )
@@ -8422,6 +8432,70 @@ mod drag_tests {
             app.doc().layer(target).unwrap().shapes[0].id,
             destination_id
         );
+    }
+
+    #[test]
+    fn sorted_layer_menu_moves_the_right_clicked_layer_after_a_rename_resorts_the_rows() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let ids = three_layers(&mut app);
+        for (layer, name) in ids.iter().copied().zip(["Match A", "Match C", "Other B"]) {
+            app.run(Command::RenameLayer { layer, name: name.into() });
+        }
+        let order = egui::Id::new("objects_layer_order");
+        let filter = egui::Id::new(LAYER_FILTER);
+        ctx.data_mut(|d| {
+            d.insert_temp(order, sorting::Order::Name);
+            d.insert_temp(filter, "match".to_string());
+        });
+        frame(&ctx, &mut app, vec![]);
+        start_inline_rename(&ctx, RenameTarget::Layer(ids[1]), "Match C".into());
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![egui::Event::Text("Match 0".into())]);
+        let pos = layer_name_pos(layer_row(&ctx, ids[0]), true);
+        assert!(pos.y < layer_row(&ctx, ids[1]).top());
+        frame(&ctx, &mut app, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.doc().layer(ids[1]).unwrap().name, "Match 0");
+        assert!(layer_row(&ctx, ids[1]).top() < layer_row(&ctx, ids[0]).top());
+        assert_eq!(layer_ids(&app), ids);
+        assert!(egui::Popup::is_any_open(&ctx));
+        crate::ui::menus::ROWS.with(|rows| rows.borrow_mut().clear());
+        frame(&ctx, &mut app, vec![]);
+        let up = crate::ui::menus::ROWS.with(|rows| {
+            rows.borrow()
+                .iter()
+                .find(|(key, _)| key == "docker.move_up")
+                .map(|(_, rect)| rect.center())
+                .expect("Move Up in the open layer menu")
+        });
+        drag(&ctx, &mut app, up, up);
+        assert_eq!(layer_ids(&app), [ids[1], ids[0], ids[2]]);
+
+        let revision = app.engine.revision();
+        ctx.data_mut(|d| {
+            d.insert_temp(order, sorting::Order::Document);
+            d.remove::<String>(filter);
+        });
+        frame(&ctx, &mut app, vec![]);
+        assert!(layer_row(&ctx, ids[2]).top() < layer_row(&ctx, ids[0]).top());
+        assert!(layer_row(&ctx, ids[0]).top() < layer_row(&ctx, ids[1]).top());
+        assert_eq!(app.engine.revision(), revision);
+        app.undo();
+        assert_eq!(layer_ids(&app), ids);
+        assert_eq!(app.doc().layer(ids[1]).unwrap().name, "Match 0");
     }
 
     #[test]
