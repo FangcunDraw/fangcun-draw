@@ -6260,11 +6260,10 @@ pub fn kind_name(k: &ShapeKind) -> String {
 /// Selection-only edits and curve nodes may consume a command without moving
 /// the document stack. Stop if neither stack makes progress.
 fn jump_history(app: &mut App, target: usize) {
-    let (undo, redo) = app.engine.history_labels();
-    if target > undo.len() + redo.len() {
+    if target > app.engine.history_len() {
         return;
     }
-    let back = target < undo.len();
+    let back = target < app.engine.undo_len();
     let pending = |app: &App| {
         if back {
             app.curve_steps.undo.len()
@@ -6487,10 +6486,30 @@ fn history_position(display: DisplayFormat, current: usize, total: usize) -> Str
 }
 
 fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
+    let current = app.engine.undo_len();
+    let total = app.engine.history_len();
+    let requested = history_rows(app, ui, window, current, total, |step| {
+        app.engine.history_label_at(step)
+    });
+    match requested {
+        Some(HistoryAction::Undo) => app.undo(),
+        Some(HistoryAction::Redo) => app.redo(),
+        Some(HistoryAction::Restore(step)) if step != current => jump_history(app, step),
+        _ => return,
+    }
+    ui.ctx().request_repaint();
+}
+
+/// Draw the retained steps and return the requested global history position.
+fn history_rows(
+    app: &App,
+    ui: &mut Ui,
+    window: (u64, u32),
+    current: usize,
+    total: usize,
+    mut label_at: impl FnMut(usize) -> Option<&'static str>,
+) -> Option<HistoryAction> {
     use egui::Key;
-    let (undo, redo) = app.engine.history_labels();
-    let current = undo.len();
-    let total = current + redo.len();
     let display = DisplayFormat::current();
     let position = history_position(display, current, total);
     let focus = ui.add(
@@ -6505,6 +6524,8 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
         );
         ui.add_space(4.0);
     }
+    // Keep the stacks unchanged while resolving the visible rows.
+    let mut action = None;
     ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(
@@ -6514,17 +6535,17 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
             .rich_tip(crate::ui::tips::keyed("docker.undo"))
             .clicked()
         {
-            app.undo();
+            action = Some(HistoryAction::Undo);
         }
         if ui
             .add_enabled(
-                !redo.is_empty(),
+                current < total,
                 crate::ui::btn_icons::Ib::new("docker.redo").min_size(egui::vec2(0.0, 28.0)),
             )
             .rich_tip(crate::ui::tips::keyed("docker.redo"))
             .clicked()
         {
-            app.redo();
+            action = Some(HistoryAction::Redo);
         }
     });
     ui.separator();
@@ -6577,13 +6598,9 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
         }
     }
     ui.spacing_mut().scroll.floating_allocated_width = docker_bar_room(&ui.spacing().scroll);
-    let mut action = None;
     let list = scroll.show_rows(ui, height, total + 1, |ui, rows| {
-        let labels = undo.iter().chain(redo.iter().rev()).copied().map(Some);
-        for (step, label) in rows
-            .clone()
-            .zip(std::iter::once(None).chain(labels).skip(rows.start))
-        {
+        for step in rows {
+            let label = label_at(step);
             let symbol = history_step_symbol(label);
             let label = label
                 .map(crate::i18n::history_label)
@@ -6660,13 +6677,7 @@ fn history_list(app: &mut App, ui: &mut Ui, window: (u64, u32)) {
         offset: list.state.offset.y,
     };
     ui.data_mut(|d| d.insert_temp(focus.id, view));
-    match action.or_else(|| target.map(HistoryAction::Restore)) {
-        Some(HistoryAction::Undo) => app.undo(),
-        Some(HistoryAction::Redo) => app.redo(),
-        Some(HistoryAction::Restore(step)) if step != current => jump_history(app, step),
-        _ => return,
-    }
-    ui.ctx().request_repaint();
+    action.or_else(|| target.map(HistoryAction::Restore))
 }
 
 #[cfg(test)]
@@ -6696,6 +6707,102 @@ pub(crate) mod tests {
                 );
             });
         }
+    }
+
+    #[test]
+    fn ten_thousand_history_steps_keep_global_rows_when_scrolled() {
+        use egui::accesskit::{Role, Toggled};
+        use egui::{Event, Pos2};
+        crate::i18n::with_thread_language("en", || {
+            // Exercise the real timeline without allocating document snapshots.
+            let mut undo = vec!["Fill"; 9_000];
+            let mut redo = vec!["Fill"; 1_000];
+            undo[8_999] = "Transform";
+            redo[999] = "Delete";
+            redo[0] = "Create Object";
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut app = App::headless();
+            let frame = |app: &mut App, start: Option<usize>, events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(360.0, 480.0))),
+                    events,
+                    ..Default::default()
+                };
+                let mut action = None;
+                let mut out = ctx.run_ui(input, |ui| {
+                    // A 28 point row with four points between rows.
+                    ui.spacing_mut().interact_size.y = 24.0;
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    if let Some(start) = start {
+                        let id = ui.make_persistent_id(egui::IdSalt::new("steps"));
+                        let mut state = egui::scroll_area::State::load(&ctx, id).unwrap();
+                        state.offset.y = start as f32 * 32.0;
+                        state.store(&ctx, id);
+                    }
+                    let mut reads = 0;
+                    let total = undo.len() + redo.len();
+                    action = history_rows(app, ui, (1, 1), undo.len(), total, |step| {
+                        reads += 1;
+                        match step {
+                            0 => None,
+                            n if n <= undo.len() => Some(undo[n - 1]),
+                            n => Some(redo[total - n]),
+                        }
+                    });
+                    assert!((2..=17).contains(&reads), "{reads} label lookups");
+                });
+                out.textures_delta.clear();
+                let tree = out.platform_output.accesskit_update.unwrap();
+                let mut rows: Vec<_> = tree.nodes.iter().filter_map(|(id, node)| {
+                    if node.role() != Role::Button {
+                        return None;
+                    }
+                    let name = node.label()?;
+                    let number = name.split_whitespace().next()?;
+                    let step = number.replace(',', "").parse::<usize>().ok()?;
+                    let rect = node.bounds().unwrap();
+                    let pos = egui::pos2(
+                        ((rect.x0 + rect.x1) * 0.5) as f32,
+                        ((rect.y0 + rect.y1) * 0.5) as f32,
+                    );
+                    assert_eq!(node.toggled() == Some(Toggled::True), step == undo.len());
+                    Some((step, name.to_owned(), pos, *id))
+                }).collect();
+                rows.sort_by_key(|r| r.0);
+                // Even before subtracting the header: 480 / 32 plus two edge rows.
+                assert!((2..=17).contains(&rows.len()), "{}", rows.len());
+                for pair in rows.windows(2) {
+                    assert_eq!(pair[1].0, pair[0].0 + 1);
+                    assert_eq!(pair[1].2.y - pair[0].2.y, 32.0);
+                }
+                (action, rows)
+            };
+            frame(&mut app, None, vec![]);
+            let (_, middle) = frame(&mut app, None, vec![]);
+            assert!(middle.iter().any(|r| r.1.starts_with("9,000   ↔")));
+            assert!(middle.iter().any(|r| r.1.starts_with("9,001   −")));
+            let (_, first) = frame(&mut app, Some(0), vec![]);
+            assert!(first[0].1.starts_with("0   ○"));
+            // The current step stays at 9,000 while the user browses the redo stack.
+            frame(&mut app, Some(9_999), vec![]);
+            let (_, tail) = frame(&mut app, None, vec![]);
+            let last = tail.last().unwrap();
+            assert!(last.1.starts_with("10,000   +"));
+            let pos = last.2;
+            frame(&mut app, None, vec![Event::PointerMoved(pos)]);
+            assert!(ctx.interaction_snapshot(|s| s.hovered.iter().any(|id| id.accesskit_id() == last.3)));
+            for pressed in [true, false] {
+                let click = Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let (action, _) = frame(&mut app, None, vec![click]);
+                assert_eq!(action, (!pressed).then_some(HistoryAction::Restore(10_000)));
+            }
+        });
     }
 
     fn add_history_shape(app: &mut App, x: f64) -> tracedraw_core::ShapeId {
