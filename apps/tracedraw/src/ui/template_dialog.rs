@@ -42,6 +42,17 @@ impl TemplateState {
         }
     }
 
+    pub(crate) fn from_settings(settings: &crate::settings::Settings) -> Self {
+        let (mine, key) = &settings.template_filter;
+        Self {
+            mine: *mine,
+            category: Category::ALL
+                .into_iter()
+                .find(|c| Some(c.key()) == key.as_deref()),
+            ..Self::new()
+        }
+    }
+
     /// The indices of the templates the search and lists let through.
     pub fn shown(&self) -> Vec<usize> {
         (0..self.list.len())
@@ -117,12 +128,17 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TemplateState, close: &mut 
     let title = tr("menu.file.new_from_template");
     let title = title.trim_end_matches(['.', '\u{2026}']).to_string();
     let mut open_now: Option<usize> = None;
-    crate::ui::chrome::window(title).show(ctx, |ui| {
-        ui.set_width(820.0);
+    let screen = ctx.content_rect();
+    let width = (screen.width() - 54.0).clamp(120.0, 820.0);
+    let compact = width < 620.0;
+    let previous = (st.mine, st.category);
+    let window = crate::ui::chrome::window(title).fits_each_content();
+    window.show(ctx, |ui| {
+        ui.set_width(width);
         // Search and the two lists.
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_sized(
-                [380.0, 24.0],
+                [width.min(380.0), 24.0],
                 egui::TextEdit::singleline(&mut st.search).hint_text(tr("tpl.search")),
             );
             let sources = [
@@ -136,7 +152,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TemplateState, close: &mut 
                 .map(|(_, n)| n.clone())
                 .unwrap_or_default();
             crate::ui::keynav::ComboBox::from_id_salt("tpl_source")
-                .width(190.0)
+                .width(width.min(190.0))
                 .selected_text(current)
                 .show_ui(ui, |ui| {
                     for (m, n) in &sources {
@@ -148,7 +164,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TemplateState, close: &mut 
                 .map(|c| tr(c.key()))
                 .unwrap_or_else(|| tr("tpl.all_categories"));
             crate::ui::keynav::ComboBox::from_id_salt("tpl_category")
-                .width(190.0)
+                .width(width.min(190.0))
                 .selected_text(current)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut st.category, None, tr("tpl.all_categories"));
@@ -162,9 +178,10 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TemplateState, close: &mut 
         if st.selected.is_some_and(|s| !shown.contains(&s)) {
             st.selected = None;
         }
-        let height = 420.0;
+        let height = (screen.height() - if compact { 460.0 } else { 240.0 }).clamp(96.0, 420.0);
+        let side_preview = st.details && !compact;
         ui.horizontal_top(|ui| {
-            let grid_w = if st.details { 540.0 } else { 820.0 };
+            let grid_w = if side_preview { width - 280.0 } else { width };
             egui::Frame::new()
                 .fill(Tokens::panel())
                 .stroke(egui::Stroke::new(1.0, Tokens::border()))
@@ -179,7 +196,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TemplateState, close: &mut 
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = Vec2::splat(8.0);
                                 for &i in &shown {
-                                    if let Some(picked) = cell(ui, ctx, st, i) {
+                                    if let Some(picked) = cell(ui, ctx, st, i, true) {
                                         st.selected = Some(i);
                                         if picked {
                                             open_now = Some(i);
@@ -195,13 +212,28 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TemplateState, close: &mut 
                             });
                         });
                 });
-            if st.details {
+            if side_preview {
                 details(ui, ctx, st, height);
             }
         });
         ui.add_space(6.0);
+        if compact && st.details {
+            if let Some(t) = st.selected.and_then(|i| st.list.get(i)) {
+                ui.horizontal(|ui| {
+                    if let Some(tex) = thumbnail(ctx, t) {
+                        let size = tex.size_vec2();
+                        ui.add(egui::Image::new((
+                            tex.id(),
+                            size * (72.0 / size.x.max(size.y)),
+                        )));
+                    }
+                    ui.add(egui::Label::new(&t.name).truncate())
+                        .rich_tip(&t.name);
+                });
+            }
+        }
         // Browse for a file, the user's folder, the size slider.
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .button("\u{1f4c2}")
                 .rich_tip(match user_dir().filter(|_| !crate::files::WEB) {
@@ -226,38 +258,40 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TemplateState, close: &mut 
                 *close = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().slider_width = 120.0;
+                ui.spacing_mut().slider_width = (width - 48.0).min(120.0);
                 ui.add(crate::ui::Slider::new(&mut st.size, 40.0..=160.0).show_value(false))
                     .rich_tip(tr("tpl.thumbnail_size"));
             });
         });
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut st.details, tr("tpl.show_details"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_sized([100.0, 27.0], egui::Button::new(tr("dialog.cancel")))
-                    .rich_tip(crate::ui::tips::keyed("dialog.cancel"))
-                    .clicked()
-                {
-                    *close = true;
-                }
-                let can = st.selected.is_some();
-                if ui
-                    .add_enabled(
-                        can,
-                        crate::ui::btn_icons::Ib::new("tpl.open").min_size(Vec2::new(100.0, 27.0)),
-                    )
-                    .clicked()
-                {
-                    open_now = st.selected;
-                }
-            });
+
+            if ui
+                .add_sized([100.0, 27.0], egui::Button::new(tr("dialog.cancel")))
+                .rich_tip(crate::ui::tips::keyed("dialog.cancel"))
+                .clicked()
+            {
+                *close = true;
+            }
+            let can = st.selected.is_some();
+            if ui
+                .add_enabled(
+                    can,
+                    crate::ui::btn_icons::Ib::new("tpl.open").min_size(Vec2::new(100.0, 27.0)),
+                )
+                .clicked()
+            {
+                open_now = st.selected;
+            }
         });
         if st.selected.is_some() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             open_now = st.selected;
         }
     });
+    if previous != (st.mine, st.category) {
+        app.settings.template_filter = (st.mine, st.category.map(|c| c.key().to_owned()));
+    }
     if let Some(i) = open_now {
         if open(app, st, i) {
             *close = true;
@@ -267,9 +301,13 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TemplateState, close: &mut 
 
 /// One thumbnail with its name. Some(true) on a double click, Some(false)
 /// on a click.
-fn cell(ui: &mut Ui, ctx: &Context, st: &TemplateState, i: usize) -> Option<bool> {
+fn cell(ui: &mut Ui, ctx: &Context, st: &TemplateState, i: usize, picker: bool) -> Option<bool> {
     let t = st.list.get(i)?;
-    let side = st.size;
+    let side = if picker {
+        st.size.min((ui.max_rect().width() - 16.0).max(40.0))
+    } else {
+        st.size
+    };
     let w = side + 16.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, side + 38.0), Sense::click());
     let selected = st.selected == Some(i);
@@ -327,7 +365,14 @@ fn cell(ui: &mut Ui, ctx: &Context, st: &TemplateState, i: usize) -> Option<bool
     ui.painter()
         .with_clip_rect(name_rect)
         .galley(pos, galley, Tokens::text());
-    let resp = resp.rich_tip(&t.name);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &t.name));
+    let resp = resp.rich_tip_with(|| {
+        if picker && st.details {
+            format!("{}\n{}", t.name, tr("tpl.preview_hint"))
+        } else {
+            t.name.clone()
+        }
+    });
     if resp.double_clicked() {
         Some(true)
     } else if resp.clicked() {
@@ -389,6 +434,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn saved_filter_reaches_the_picker_and_hidden_previews_are_cleared() {
+        let mut app = App::headless();
+        app.settings.template_filter = (Some(false), Some(Category::Flyers.key().into()));
+        let json = serde_json::to_string(&app.settings).expect("serialize settings");
+        app.settings = serde_json::from_str(&json).expect("restore settings");
+        app.open_template_dialog();
+        let crate::ui::dialogs::Dialog::NewFromTemplate(mut st) =
+            std::mem::replace(&mut app.dialog, crate::ui::dialogs::Dialog::None)
+        else {
+            panic!("expected picker")
+        };
+        assert_eq!(st.mine, Some(false));
+        assert_eq!(st.category, Some(Category::Flyers));
+        let flyer = st.shown().into_iter().next().expect("built-in flyer");
+        st.selected = Some(flyer);
+        let ctx = crate::theme::ui_context();
+        let mut close = false;
+        for width in [1000.0, 340.0, 180.0] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 900.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| dialog(&mut app, ui.ctx(), &mut st, &mut close));
+            out.textures_delta.clear();
+            assert_eq!(st.selected, Some(flyer));
+            assert!(!close);
+        }
+        assert!(thumbnail(&ctx, &st.list[flyer]).is_some());
+        st.category = Some(Category::Forms);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            dialog(&mut app, ui.ctx(), &mut st, &mut close)
+        });
+        out.textures_delta.clear();
+        assert!(st.selected.is_none());
+        assert!(st
+            .shown()
+            .iter()
+            .all(|&i| st.list[i].category == Category::Forms));
+    }
+
+    #[test]
     fn filters_narrow_the_grid_and_drop_a_hidden_selection() {
         let mut st = TemplateState {
             list: templates::built_in(),
@@ -442,7 +531,7 @@ pub fn strip(ui: &mut Ui, list: &[Template]) -> Option<usize> {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(10.0);
         for i in 0..list.len() {
-            if cell(ui, &ctx, &st, i).is_some() {
+            if cell(ui, &ctx, &st, i, false).is_some() {
                 picked = Some(i);
             }
         }

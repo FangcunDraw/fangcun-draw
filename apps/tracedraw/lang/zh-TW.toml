@@ -6351,6 +6351,7 @@ tpl.my_templates = "我的範本" # mt
 tpl.all_categories = "所有類別" # mt
 tpl.none_found = "沒有符合的範本。" # mt
 tpl.thumbnail_size = "大小" # mt
+tpl.preview_hint = "按一下預覽，按兩下建立新文件"
 tpl.show_details = "顯示範本詳細資料" # mt
 tpl.open = "開啟" # mt
 tpl.no_selection = "未選取" # mt

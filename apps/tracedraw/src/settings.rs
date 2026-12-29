@@ -434,6 +434,8 @@ pub struct Settings {
     /// as large thumbnails in a grid instead of the list. Off by default.
     #[serde(default)]
     pub recent_as_tiles: bool,
+    /// Template source and stable category key. Never retain search text or paths.
+    pub template_filter: (Option<bool>, Option<String>),
     pub workspace: String,
     /// Window > Workspace > Simple Interface: the menus and the toolbox
     /// leave out the specialist commands and tools (#4569, ui/simple.rs).
@@ -3894,6 +3896,7 @@ impl Default for Settings {
             recent_pinned: Vec::new(),
             recent_documents: default_recent_documents(),
             recent_as_tiles: false,
+            template_filter: (None, None),
             workspace: "default".into(),
             custom_workspace: None,
             custom_workspace_on: false,

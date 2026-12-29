@@ -6351,6 +6351,7 @@ tpl.my_templates = "我的模板" # mt
 tpl.all_categories = "所有类别" # mt
 tpl.none_found = "没有匹配的模板。" # mt
 tpl.thumbnail_size = "大小" # mt
+tpl.preview_hint = "单击预览，双击新建文档"
 tpl.show_details = "显示模板详细信息" # mt
 tpl.open = "打开" # mt
 tpl.no_selection = "未选择" # mt

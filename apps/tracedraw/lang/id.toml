@@ -6351,6 +6351,7 @@ tpl.my_templates = "Templat saya" # mt
 tpl.all_categories = "Semua kategori" # mt
 tpl.none_found = "Tidak ada templat yang cocok." # mt
 tpl.thumbnail_size = "Ukuran" # mt
+tpl.preview_hint = "Click to preview, double-click to create a document"
 tpl.show_details = "Tampilkan detail templat" # mt
 tpl.open = "Buka" # mt
 tpl.no_selection = "Tidak Ada Pilihan" # mt

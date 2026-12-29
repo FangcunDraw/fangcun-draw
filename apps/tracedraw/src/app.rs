@@ -6970,7 +6970,9 @@ impl App {
 
     /// File > New From Template.
     pub fn open_template_dialog(&mut self) {
-        self.dialog = crate::ui::dialogs::Dialog::NewFromTemplate(Box::default());
+        self.dialog = crate::ui::dialogs::Dialog::NewFromTemplate(Box::new(
+            crate::ui::template_dialog::TemplateState::from_settings(&self.settings),
+        ));
     }
 
     pub fn save_as_template(&mut self) {

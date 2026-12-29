@@ -6418,6 +6418,7 @@ tpl.my_templates = "Miaj ŝablonoj" # mt
 tpl.all_categories = "Ĉiuj kategorioj" # mt
 tpl.none_found = "Neniu ŝablono trovita." # mt
 tpl.thumbnail_size = "Grando" # mt
+tpl.preview_hint = "Click to preview, double-click to create a document"
 tpl.show_details = "Montri ŝablonajn detalojn" # mt
 tpl.open = "Malfermi" # mt
 tpl.no_selection = "Neniu elektaĵo" # mt

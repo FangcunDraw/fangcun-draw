@@ -6351,6 +6351,7 @@ tpl.my_templates = "আমার টেমপ্লেট" # mt
 tpl.all_categories = "সব বিভাগ" # mt
 tpl.none_found = "কোনো টেমপ্লেট মেলেনি।" # mt
 tpl.thumbnail_size = "আকার" # mt
+tpl.preview_hint = "Click to preview, double-click to create a document"
 tpl.show_details = "টেমপ্লেটের বিবরণ দেখান" # mt
 tpl.open = "খুলুন" # mt
 tpl.no_selection = "কিছু নির্বাচিত নেই" # mt
