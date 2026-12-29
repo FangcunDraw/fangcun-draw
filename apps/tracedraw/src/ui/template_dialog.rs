@@ -308,8 +308,8 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TemplateState, close: &mut 
     }
 }
 
-/// One thumbnail with its name. Some(true) on a double click, Some(false)
-/// on a click.
+/// One thumbnail with its name. Some(true) opens the selected template,
+/// Some(false) selects it.
 fn cell(ui: &mut Ui, ctx: &Context, st: &TemplateState, i: usize, picker: bool) -> Option<bool> {
     let t = st.list.get(i)?;
     let side = if picker {
@@ -382,7 +382,9 @@ fn cell(ui: &mut Ui, ctx: &Context, st: &TemplateState, i: usize, picker: bool) 
             t.name.clone()
         }
     });
-    if resp.double_clicked() {
+    // egui counts clicks by time and position. Scrolling or filtering can
+    // put a different template under the pointer between the two clicks.
+    if selected && resp.double_clicked() {
         Some(true)
     } else if resp.clicked() {
         Some(false)
@@ -501,6 +503,92 @@ mod tests {
         st.mine = None;
         st.search = "card".into();
         assert!(st.shown().len() < all && !st.shown().is_empty());
+    }
+
+    #[test]
+    fn two_clicks_in_the_same_grid_slot_must_pick_the_same_template_to_open() {
+        use egui::{accesskit::Role, Event, PointerButton};
+
+        let ctx = crate::theme::ui_context();
+        App::setup_context(&ctx);
+        ctx.enable_accesskit();
+        let mut app = App::headless();
+        let before = app.docs.len();
+        let list = templates::built_in();
+        let first = |category| list.iter().find(|t| t.category == category).unwrap().clone();
+        let blank = first(Category::Blank);
+        let mut card = first(Category::BusinessCards);
+        card.name.clone_from(&blank.name);
+        let mut st = TemplateState {
+            search: String::new(),
+            mine: Some(false),
+            category: Some(Category::Blank),
+            selected: None,
+            size: 64.,
+            details: true,
+            list: vec![blank, card],
+        };
+        let mut position = None;
+        let mut click = |app: &mut App, st: &mut TemplateState, time: f64| {
+            let name = st.list[0].name.clone();
+            let mut close = false;
+            let mut double = false;
+            let mut frame = |time, events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000., 900.),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    double |= ui.input(|i| i.pointer.button_double_clicked(PointerButton::Primary));
+                    dialog(app, ui.ctx(), st, &mut close);
+                });
+                out.textures_delta.clear();
+                out.platform_output
+            };
+            frame(time, vec![]);
+            let tree = frame(time + 0.01, vec![]).accesskit_update.unwrap();
+            let b = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.role() == Role::Button && node.label() == Some(name.as_str())
+                })
+                .and_then(|(_, node)| node.bounds())
+                .expect("visible template");
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(b.x0 as f32, b.y0 as f32),
+                egui::pos2(b.x1 as f32, b.y1 as f32),
+            );
+            let pos = *position.get_or_insert(rect.center());
+            assert!(rect.contains(pos));
+            for (offset, pressed) in [(0.02, true), (0.03, false)] {
+                let button = Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(time + offset, vec![Event::PointerMoved(pos), button]);
+            }
+            (double, close)
+        };
+        assert_eq!(click(&mut app, &mut st, 0.), (false, false));
+        assert_eq!(st.selected, Some(0));
+        st.category = Some(Category::BusinessCards);
+        assert_eq!(click(&mut app, &mut st, 0.1), (true, false));
+        assert_eq!(st.selected, Some(1));
+        assert_eq!(app.docs.len(), before);
+
+        // A fresh double click on the selected card opens just that card.
+        assert_eq!(click(&mut app, &mut st, 1.), (false, false));
+        assert_eq!(click(&mut app, &mut st, 1.1), (true, true));
+        assert_eq!(app.docs.len(), before + 1);
+        assert_eq!(app.page_size(), tracedraw_core::Size::new(90., 50.));
     }
 
     #[test]
