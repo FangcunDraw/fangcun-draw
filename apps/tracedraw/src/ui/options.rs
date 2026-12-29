@@ -691,10 +691,10 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
     }
 }
 
-/// An icon or a document default is saved immediately, even while a
-/// theme change is still waiting for OK. Use the original theme only
-/// during that write, then put the live preview back (#478).
-fn save_with_original_theme(app: &mut App, save: impl FnOnce(&mut App)) {
+/// Explicit saves, including icons and paper presets, may happen before
+/// OK. Use the confirmed theme for the write and restore the preview
+/// afterwards. OK clears the snapshot before it saves (#478).
+pub(crate) fn save_with_original_theme(app: &mut App, save: impl FnOnce(&mut App)) {
     let swap_theme = |app: &mut App| {
         if let Some(snapshot) = &mut app.options_snapshot {
             std::mem::swap(&mut snapshot.settings.theme, &mut app.settings.theme);
@@ -720,7 +720,7 @@ pub(crate) fn save_as_default(app: &mut App) {
         s.settings.document_defaults = defaults.clone();
     }
     app.settings.document_defaults = defaults;
-    save_with_original_theme(app, App::save_settings);
+    app.save_settings();
     app.status = tr("status.settings_saved");
 }
 
@@ -9865,6 +9865,38 @@ mod tests {
         snap.restore(&mut app);
         assert_eq!(app.settings.undo_levels, 150);
         assert!(!app.doc().metadata.fill_open_curves);
+    }
+
+    #[test]
+    fn saving_and_deleting_a_paper_preset_keep_the_chosen_theme_pending() {
+        use crate::theme::Theme;
+        use crate::ui::dialogs::{delete_page_size, save_page_size};
+
+        let mut app = App::headless();
+        app.settings.page_sizes.clear();
+        app.settings.theme.clear();
+        app.settings.follow_high_contrast = true;
+        app.options_snapshot = Some(OptionsSnapshot::take(&app));
+        app.settings.theme = Theme::Dark.id().into();
+        app.settings.follow_high_contrast = false;
+        for expected in [1, 0] {
+            if expected == 1 {
+                save_page_size(&mut app, "Ticket", Size::new(88., 54.));
+            } else {
+                delete_page_size(&mut app, "Ticket");
+            }
+            let saved: crate::settings::Settings =
+                serde_json::from_slice(app.settings_saved.as_deref().unwrap()).unwrap();
+            assert_eq!(saved.page_sizes.len(), expected);
+            assert!(saved.theme.is_empty());
+            assert!(saved.follow_high_contrast);
+            assert_eq!(app.settings.theme, Theme::Dark.id());
+            assert!(!app.settings.follow_high_contrast);
+        }
+        app.options_snapshot.take().unwrap().restore(&mut app);
+        assert!(app.settings.theme.is_empty());
+        assert!(app.settings.follow_high_contrast);
+        assert!(app.settings.page_sizes.is_empty());
     }
 
     #[test]
