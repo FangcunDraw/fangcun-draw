@@ -133,14 +133,19 @@ fn result_rows<R>(
         .inner
 }
 
+fn name_key(app: &App) -> egui::Id {
+    egui::Id::new(("object_new_name", app.engine.instance(), app.page))
+}
+
 pub(super) fn show(app: &mut App, ui: &mut Ui, st: &mut FindReplaceState) {
     egui::CollapsingHeader::new(tr("docker.rename_matches")).show(ui, |ui| {
-        let key = egui::Id::new(("object_new_name", app.engine.instance(), app.page));
+        let key = name_key(app);
         let mut name = ui.data(|d| d.get_temp::<String>(key)).unwrap_or_default();
         ui.add(egui::Label::new(tr("docker.rename_hint")).wrap());
         if ui
             .add(
                 egui::TextEdit::singleline(&mut name)
+                    .id(key.with("editor"))
                     .char_limit(256)
                     .desired_width(ui.available_width())
                     .hint_text(tr("dialog.replace_with")),
@@ -153,6 +158,16 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, st: &mut FindReplaceState) {
         st.results = items.iter().map(|r| r.0).collect();
         let selected: std::collections::HashSet<_> = app.selection.iter().copied().collect();
         let replacement = name.trim();
+        // A release belongs to the preview on which the press began. Undo
+        // and tab switches may leave buttons in exactly the same places.
+        let preview = egui::IdSalt::new((
+            app.engine.instance(),
+            app.page,
+            app.engine.revision(),
+            crate::i18n::shown_language(), // Object types match their displayed names.
+            &st.find,
+            replacement,
+        ));
         let mut changes = Vec::new();
         let mut target = None;
         let scroll = egui::ScrollArea::vertical()
@@ -167,7 +182,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, st: &mut FindReplaceState) {
                 for (index, (id, kind, old)) in
                     items.iter().enumerate().take(range.end).skip(range.start)
                 {
-                    ui.push_id(*id, |ui| {
+                    ui.push_id((preview, *id), |ui| {
                         let label = format!("{} · {kind} · {old}", index + 1);
                         let button = egui::Button::selectable(selected.contains(id), label.as_str());
                         let response = if let Some(h) = height {
@@ -210,9 +225,12 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, st: &mut FindReplaceState) {
             apply(app, &[id], &name);
         } else if !changes.is_empty()
             && ui
-                .add(Ib::new("dialog.replace_all"))
-                .rich_tip(tr("dialog.replace_all"))
-                .clicked()
+                .push_id(preview, |ui| {
+                    ui.add(Ib::new("dialog.replace_all"))
+                        .rich_tip(tr("dialog.replace_all"))
+                        .clicked()
+                })
+                .inner
         {
             apply(app, &changes, &name);
         }
@@ -310,6 +328,144 @@ mod tests {
         find(&mut app, &ctx, &mut st, false);
         assert!(st.results.is_empty());
         assert!(ctx.data(|d| d.get_temp::<ShapeId>(cursor())).is_none());
+    }
+
+    #[test]
+    fn a_replace_press_cannot_follow_a_changed_preview() {
+        crate::i18n::with_thread_language("en", check_replace_previews);
+    }
+
+    fn check_replace_previews() {
+        use egui::{accesskit::Role, pos2, Event};
+
+        #[derive(Clone, Copy, Debug)]
+        enum Change {
+            Undo,
+            Lock,
+            Page,
+            Drawing,
+        }
+
+        for change in [Change::Undo, Change::Lock, Change::Page, Change::Drawing] {
+            let ctx = crate::theme::ui_context();
+            App::setup_context(&ctx);
+            ctx.enable_accesskit();
+            let mut app = App::headless();
+            app.find_state.kind = 1;
+            app.find_state.find = "Poster".into();
+            let poster = |app: &mut App| {
+                ctx.data_mut(|d| d.insert_temp(name_key(app), "Final".to_owned()));
+                app.new_shape_styled(
+                    tracedraw_core::ShapeKind::Rect {
+                        rect: tracedraw_core::Rect::new(0., 0., 10., 10.),
+                        radius: 0.,
+                        corners: None,
+                    },
+                    |s| s.name = Some("Poster".into()),
+                )
+                .unwrap()
+            };
+            let first = poster(&mut app);
+            let target = match change {
+                Change::Undo => {
+                    apply(&mut app, &[first], "Poster A");
+                    first
+                }
+                Change::Lock => poster(&mut app),
+                Change::Page => {
+                    app.add_page();
+                    let id = poster(&mut app);
+                    app.goto_page(0);
+                    id
+                }
+                Change::Drawing => {
+                    app.new_document();
+                    let id = poster(&mut app);
+                    app.switch_document(0);
+                    id
+                }
+            };
+            let frame = |app: &mut App, events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(360., 900.),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| super::super::find_replace(app, ui));
+                out.textures_delta.clear();
+                out.platform_output
+            };
+            let button = |app: &mut App, key: &str| {
+                frame(app, vec![]);
+                let label = tr(key);
+                let tree = frame(app, vec![]).accesskit_update.unwrap();
+                let b = tree
+                    .nodes
+                    .iter()
+                    .find_map(|(_, node)| {
+                        (node.role() == Role::Button && node.label().unwrap_or_default() == label)
+                            .then(|| node.bounds())
+                            .flatten()
+                    })
+                    .expect(key);
+                pos2(((b.x0 + b.x1) * 0.5) as f32, ((b.y0 + b.y1) * 0.5) as f32)
+            };
+            let pointer = |app: &mut App, pos, pressed| {
+                let button = Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(app, vec![Event::PointerMoved(pos), button]);
+            };
+            let header = button(&mut app, "docker.rename_matches");
+            pointer(&mut app, header, true);
+            pointer(&mut app, header, false);
+            let key = if matches!(change, Change::Undo) {
+                "dialog.replace"
+            } else {
+                "dialog.replace_all"
+            };
+            let old = button(&mut app, key);
+            pointer(&mut app, old, true);
+            match change {
+                Change::Undo => {
+                    app.undo();
+                    assert_eq!(app.engine.redo_label(), Some("Rename Objects"));
+                }
+                Change::Lock => {
+                    app.select(vec![first]);
+                    app.set_locked(true);
+                }
+                Change::Page => app.goto_page(1),
+                Change::Drawing => app.switch_document(1),
+            }
+            let before = serde_json::to_vec(app.doc()).unwrap();
+            let steps = app.engine.undo_len();
+            let redo = app.engine.redo_label();
+            let revision = app.engine.revision();
+            pointer(&mut app, old, false);
+            assert_eq!(app.engine.revision(), revision, "{change:?}");
+            assert_eq!(app.engine.undo_len(), steps, "{change:?}");
+            assert_eq!(app.engine.redo_label(), redo);
+            assert_eq!(serde_json::to_vec(app.doc()).unwrap(), before);
+
+            // A new click still applies to the visible, editable result in one step.
+            let fresh = button(&mut app, key);
+            pointer(&mut app, fresh, true);
+            pointer(&mut app, fresh, false);
+            assert_eq!(app.engine.undo_len(), steps + 1);
+            assert_eq!(app.doc().find_shape(target).unwrap().name.as_deref(), Some("Final"));
+            if matches!(change, Change::Lock) {
+                assert_eq!(app.doc().find_shape(first).unwrap().name.as_deref(), Some("Poster"));
+            }
+            app.undo();
+            assert_eq!(serde_json::to_vec(app.doc()).unwrap(), before);
+        }
     }
 
     #[test]
