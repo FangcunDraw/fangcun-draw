@@ -29,11 +29,27 @@ pub(super) fn section_gap() -> f32 {
     DesignTokens::canonical().spacing(SpacingRole::Sm)
 }
 
+pub(super) fn compact_inset() -> Margin {
+    Margin::same(row_gap() as i8)
+}
+
+pub(super) fn row_inset() -> Margin {
+    Margin::symmetric(section_gap() as i8, row_gap() as i8)
+}
+
+pub(super) fn card_inset() -> Margin {
+    Margin::same(section_gap() as i8)
+}
+
+pub(super) fn hero_inset() -> Margin {
+    Margin::same(DesignTokens::canonical().spacing(SpacingRole::Md) as i8)
+}
+
 /// A card inside an existing scroll surface needs no extra shadow.
 pub fn panel_card() -> Frame {
     let scale = DesignTokens::canonical();
     Frame::new()
-        .inner_margin(Margin::same(scale.spacing(SpacingRole::Sm) as i8))
+        .inner_margin(card_inset())
         .corner_radius(scale.radius(RadiusRole::Md))
         .fill(colour(ColourRole::Surface))
         .stroke(Stroke::new(scale.border(BorderRole::Thin), colour(ColourRole::Border)))
@@ -137,6 +153,15 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn inset_roles_follow_the_same_scale_as_panel_gaps() {
+        assert_eq!(compact_inset(), Margin::same(row_gap() as i8));
+        assert_eq!(row_inset().top, row_gap() as i8);
+        assert_eq!(row_inset().left, section_gap() as i8);
+        assert_eq!(card_inset(), panel_card().inner_margin);
+        assert!(hero_inset().left > card_inset().left);
     }
 
     #[test]
