@@ -367,7 +367,7 @@ fn size_cards(
         for (j, (w, h)) in sizes.into_iter().enumerate() {
             let size = Size::new(w, h);
             let name = crate::ui::dialogs::paper_name(size, saved);
-            let label = format!("▯ {} × {} mm", w, h);
+            let label = format!("{w} × {h} mm");
             let text = match &name {
                 Some(n) if wide => format!("{n}\n{label}"),
                 _ => label,
@@ -622,7 +622,7 @@ pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, c
                 chrome::heading(ui, at(14., y + 8.), &tr("newdoc.recent_sizes"));
                 let sizes = st.settings.recent_sizes.iter().take(4).copied().collect::<Vec<_>>();
                 for (i, [w, h]) in sizes.into_iter().enumerate() {
-                    let label = format!("↶ {w:.2} × {h:.2} mm");
+                    let label = format!("{w:.2} × {h:.2} mm");
                     let rect = field(
                         14. + (i % 2) as f32 * 228.,
                         y + 24. + (i / 2) as f32 * ROW_PITCH,
@@ -1396,9 +1396,10 @@ mod tests {
             )),
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |ui| {
+        let mut out = ctx.run_ui(input, |ui| {
             new_document_dialog(&mut app, &ui.ctx().clone(), &mut st, &mut close)
         });
+        out.textures_delta.clear();
         assert!(!close);
         assert!(app.settings.new_document.recent_sizes.is_empty());
     }
