@@ -1922,7 +1922,11 @@ impl Raster {
         let gives_up = cancel.clone();
         let wake = ctx.clone();
         let moved_ids = ids.to_vec();
+        #[cfg(test)]
+        let hold = self.hold.clone();
         let started = start_worker("canvas-move-layers", move || {
+            #[cfg(test)]
+            let _held = hold.as_ref().map(|m| m.lock());
             drop(stale);
             if !tracedraw_render::moves_as_a_layer(&shared, page, &moved_ids, visible) {
                 let _ = tx.send(None);
@@ -6815,15 +6819,49 @@ mod tests {
         let mut whole = false;
         for _ in 0..500 {
             pass(&mut raster, None);
-            if raster.job.is_none() && raster.key.as_ref().is_some_and(|k| k.preview.is_none()) {
+            // The worker sends its picture before returning the render turn.
+            if raster.job.is_none()
+                && raster.key.as_ref().is_some_and(|k| k.preview.is_none())
+                && !TURNS.state().busy
+            {
                 whole = true;
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(whole, "back to the drawing as it stands");
-        pass(&mut raster, Some((big, Affine::translate((-20.0, 5.0)))));
+        // Keep the move layers pending: once ready they replace the page job.
+        let hold = std::sync::Arc::new(std::sync::Mutex::new(()));
+        raster.hold_renders(hold.clone());
+        let held = hold.lock().expect("render lock");
+        let preview = (big, Affine::translate((-20.0, 5.0)));
+        let picture = raster.texture.as_ref().expect("the drawing").id();
+        let renders = raster.render_count();
+
+        // Reproduce the interval after the picture arrived but before the
+        // turn came back. The drag waits with the last picture still shown.
+        let busy = TURNS.take(true).expect("free render turn");
+        let shown = pass(&mut raster, Some(preview.clone()));
+        assert_eq!(shown.map(|(id, _)| id), Some(picture));
+        assert!(matches!(
+            raster.move_layers.as_ref().map(|layers| &layers.state),
+            Some(MoveLayersState::Drawing { .. })
+        ));
+        assert!(raster.job.is_none());
+        assert_eq!(raster.render_count(), renders);
+        assert!(TURNS.state().current_waits, "the drag requested a turn");
+        drop(busy);
+
+        let shift = preview.1.as_coeffs();
+        pass(&mut raster, Some(preview));
         assert!(raster.job.is_some(), "a large part goes to a thread");
+        assert!(raster.job.as_ref().is_some_and(|job| {
+            job.key.preview.as_ref().is_some_and(|(ids, transform)| {
+                ids.len() == 1 && ids.contains(&ShapeId(8)) && *transform == shift
+            })
+        }));
+        assert_eq!(raster.render_count(), renders + 1);
+        drop(held);
     }
 
     /// #5757: the page drawn without the moved objects with them drawn
