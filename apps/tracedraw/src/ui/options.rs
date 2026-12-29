@@ -4622,6 +4622,9 @@ fn panel_widths_reset_by_keyboard_and_cancel() {
 /// The interface sizes the Appearance slider offers, in percent.
 const UI_SIZE_RANGE: std::ops::RangeInclusive<f32> = 75.0..=250.0;
 
+#[path = "size_steps.rs"]
+mod size_steps;
+
 fn panel_motion_choice(ui: &mut Ui, reduce: &mut bool) {
     ui.checkbox(reduce, tr("options.reduce_panel_motion"))
         .rich_tip(crate::ui::tips::keyed("options.reduce_panel_motion"));
@@ -4813,6 +4816,9 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
     // The size takes effect when the slider is let go or the field is
     // left, so the page does not grow under the pointer.
     let pending = ui.id().with("ui_size_pending");
+    if size_steps::show(ui, &mut app.settings.ui_size, &mut app.settings.sharp_ui) {
+        ui.data_mut(|d| d.remove::<f32>(pending));
+    }
     // With the sharp interface on, the size shown is the one the window
     // is drawn at: whole screen pixels per point give only some sizes
     // (100 % and 200 % on a monitor the system does not scale), and the
@@ -4823,14 +4829,15 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
     let mut pct: f32 = ui.data(|d| d.get_temp(pending)).unwrap_or(current);
     let mut reset = false;
     let busy = ui
-        .horizontal(|ui| {
+        .horizontal_wrapped(|ui| {
+            let width = ui.available_width().min(220.0);
             let slider = ui
                 .add(
                     crate::ui::Slider::new(&mut pct, UI_SIZE_RANGE)
                         .step_by(5.0)
                         .show_value(false)
                         .trailing_fill(true)
-                        .width(220.0),
+                        .width(width),
                 )
                 .rich_tip(crate::ui::tips::pair(
                     "options.interface_size",
