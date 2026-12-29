@@ -119,16 +119,28 @@ pub fn size_text(units: Units, w: f64, h: f64, world: bool) -> String {
 /// square feet too with imperial units), through the drawing scale when
 /// `world`.
 pub fn area_text(units: Units, mm2: f64, world: bool) -> String {
+    area_text_with(units, mm2, world, std::convert::identity)
+}
+
+/// The status bar can localize the numbers without changing report text.
+pub(crate) fn area_text_with(
+    units: Units,
+    mm2: f64,
+    world: bool,
+    number: impl Fn(String) -> String,
+) -> String {
     let k = mm_scale(units, world);
     let m2 = mm2 * k * k / 1e6;
     let imperial = matches!(
         units,
         Units::Inches | Units::Feet | Units::Yards | Units::Miles
     );
+    let metric = number(format!("{m2:.4}"));
     if imperial {
-        format!("{m2:.4} m\u{b2} ({:.3} ft\u{b2})", m2 / 0.09290304)
+        let feet = number(format!("{:.3}", m2 / 0.09290304));
+        format!("{metric} m\u{b2} ({feet} ft\u{b2})")
     } else {
-        format!("{m2:.4} m\u{b2}")
+        format!("{metric} m\u{b2}")
     }
 }
 
@@ -269,6 +281,13 @@ mod tests {
                 .contains(&area_text(Units::Millimeters, total, false)),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn area_display_formats_both_values_without_changing_report_numbers() {
+        let display = area_text_with(Units::Inches, 1e6, false, |n| n.replace('.', ","));
+        assert_eq!(display, "1,0000 m² (10,764 ft²)");
+        assert_eq!(area_text(Units::Inches, 1e6, false), "1.0000 m² (10.764 ft²)");
     }
 
     #[test]
