@@ -6490,7 +6490,7 @@ impl App {
         }
         // Measures typed while a shape or line is drawn (#6290): before
         // the keys pick tools or nudge.
-        if !dialog_open && self.text_edit.is_none() {
+        if !dialog_open && !welcome_document_tab && self.text_edit.is_none() {
             self.measure_keys(ctx);
         }
         // An align or distribute key pressed right after a click, both
@@ -6500,7 +6500,11 @@ impl App {
         // It waits for the next frame, when the click has selected
         // (D#5149: two objects selected quickly and C pressed at once
         // sent one to the page's centre).
-        if self.text_edit.is_none() && !dialog_open && self.curve.is_none() {
+        if !welcome_document_tab
+            && self.text_edit.is_none()
+            && !dialog_open
+            && self.curve.is_none()
+        {
             let late = ctx.input(|i| align_keys_after_click(&i.events));
             if !late.is_empty() {
                 ctx.input_mut(|i| i.events.retain(|e| !late.contains(e)));
@@ -6954,13 +6958,19 @@ impl App {
         }
         // Ctrl+Tab and Ctrl+Shift+Tab: the next and the previous document
         // tab, round the end (#2068, #2058).
-        if self.docs.len() > 1 {
-            let n = self.docs.len();
-            if pressed(Key::Tab, Modifiers::CTRL) {
-                self.switch_document((self.active_doc + 1) % n);
-            } else if pressed(Key::Tab, Modifiers::CTRL | Modifiers::SHIFT) {
-                self.switch_document((self.active_doc + n - 1) % n);
+        let next_doc = pressed(Key::Tab, Modifiers::CTRL);
+        let prev_doc = pressed(Key::Tab, Modifiers::CTRL | Modifiers::SHIFT);
+        let n = self.docs.len();
+        if (next_doc || prev_doc) && (n > 1 || welcome_document_tab) {
+            if n > 1 {
+                let offset = if next_doc { 1 } else { n - 1 };
+                self.switch_document((self.active_doc + offset) % n);
             }
+            // Neither a deferred alignment nor a paste inferred from a key
+            // release before dispatch belongs to the newly visible drawing
+            // (or the one still hidden behind Welcome with a single tab).
+            self.deferred_keys.clear();
+            return;
         }
         // With the Shape tool, Tab steps through the nodes of the curve.
         let shape_tool = self.tool == Tool::Shape;

@@ -28019,6 +28019,59 @@ fn ctrl_tab_from_welcome_switches_real_documents_in_both_directions() {
     assert_eq!(app.engine.instance(), middle);
 }
 
+/// A clipboard without text can send only the release of Ctrl+V. Its
+/// inferred paste and an alignment queued after a click belong to neither
+/// the drawing behind Welcome nor the one brought forward by Ctrl+Tab.
+#[test]
+fn welcome_ctrl_tab_does_not_forward_a_paste_release_or_deferred_alignment() {
+    let (ctx, mut app, _) = setup();
+    app.copy();
+    assert!(app.clipboard.is_some());
+    let first = app.engine.instance();
+    let pages = app.doc().pages.clone();
+    let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+    let switch = |app: &mut App, release| {
+        app.show_welcome = true;
+        frame(&ctx, app, Vec::new(), Modifiers::NONE);
+        let events = vec![
+            button(Pos2::new(-1.0, -1.0), false, PointerButton::Primary, Modifiers::NONE),
+            key(egui::Key::L, Modifiers::NONE),
+            key_up(egui::Key::L, Modifiers::NONE),
+            release,
+            key(egui::Key::Tab, ctrl),
+        ];
+        frame(&ctx, app, events, ctrl);
+        assert!(!app.paste_seen);
+        assert!(app.clipboard_paste.is_none(), "no clipboard read started");
+        assert!(app.deferred_keys.is_empty(), "no alignment next frame");
+        frame(&ctx, app, vec![key_up(egui::Key::Tab, ctrl)], ctrl);
+    };
+
+    switch(&mut app, key_up(egui::Key::Insert, Modifiers::SHIFT));
+    assert!(app.show_welcome);
+    assert_eq!(app.doc().pages, pages);
+
+    app.new_document();
+    let second = app.engine.instance();
+    let blank = app.doc().pages.clone();
+    switch(&mut app, key_up(egui::Key::V, ctrl));
+    assert!(!app.show_welcome);
+    assert_eq!(app.engine.instance(), first);
+    assert_eq!(app.doc().pages, pages);
+    switch(&mut app, key_up(egui::Key::V, ctrl | Modifiers::SHIFT));
+    assert_eq!(app.engine.instance(), second);
+    assert_eq!(app.doc().pages, blank);
+
+    // A user's binding still takes precedence over document cycling.
+    app.settings
+        .shortcuts
+        .push((Tool::Ellipse.id().to_owned(), "Ctrl+Tab".into()));
+    switch(&mut app, key_up(egui::Key::V, ctrl));
+    assert_eq!(app.tool, Tool::Ellipse);
+    assert_eq!(app.engine.instance(), second);
+    assert_eq!(app.doc().pages, blank);
+}
+
 #[test]
 fn ctrl_tab_on_welcome_keeps_a_single_edit_and_respects_a_dialog() {
     use crate::ui::dialogs::Dialog;
