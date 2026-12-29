@@ -651,6 +651,7 @@ fn apply_corners(v: &mut Visuals) {
     v.widgets.inactive.corner_radius = radius.into();
     v.widgets.hovered.corner_radius = radius.into();
     v.widgets.active.corner_radius = radius.into();
+    v.widgets.open.corner_radius = radius.into();
 }
 
 pub fn sync_geometry(ctx: &egui::Context, saved: crate::design_tokens::ControlGeometry) {
@@ -684,6 +685,33 @@ fn geometry_updates_live_toolbar_and_widget_sizes() {
     }
     set_theme(previous);
     sync_geometry(&ctx, ControlGeometry::default());
+}
+
+#[test]
+fn open_controls_keep_the_chosen_radius_across_theme_changes() {
+    use crate::design_tokens::{ControlGeometry, ControlLevel::{Large, Medium, Small}};
+    let ctx = ui_context();
+    let previous = theme();
+    let original = geometry();
+    for (mode, corners) in [
+        (Theme::Light, Small),
+        (Theme::Light, Medium),
+        (Theme::Light, Large),
+        (Theme::HighContrast, Large),
+        (Theme::Dark, Large),
+    ] {
+        set_theme(mode);
+        let saved = ControlGeometry {
+            corners,
+            spacing: Medium,
+        };
+        sync_geometry(&ctx, saved);
+        let radius = saved.effective(mode == Theme::HighContrast).radius() as u8;
+        assert_eq!(ctx.global_style().visuals.widgets.open.corner_radius.nw, radius);
+        assert_eq!(visuals().widgets.open.corner_radius.nw, radius);
+    }
+    set_theme(previous);
+    sync_geometry(&ctx, original);
 }
 
 impl Tokens {
