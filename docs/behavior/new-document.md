@@ -51,7 +51,9 @@ the selected saved preset (built-in ones cannot be deleted).
 
 Choosing a page size keeps the current orientation. A typed width and
 height that match a paper size in either orientation select its name;
-anything else shows Custom.
+anything else shows Custom. Picking a card, the page list, a preset or the
+orientation buttons drops a value still being typed, so a stale edit
+cannot commit on focus loss and override the choice.
 
 ## Pixels
 
@@ -81,4 +83,5 @@ are kept in the settings file (`new_document`) for the next time.
 - `new_document::tests::build_makes_the_pages_size_resolution_and_colour_mode`
 - `new_document::tests::editing_a_value_turns_the_preset_into_custom`
 - `new_document::tests::page_sizes_keep_the_orientation_and_typed_sizes_find_their_name`
+- `new_document::tests::choosing_a_size_card_discards_pending_typed_dimensions`
 - `new_document::tests::ok_opens_a_new_tab_and_remembers_the_settings`
