@@ -1,0 +1,9 @@
+# Keep embedded packaging fixtures identical on Windows and Linux.
+/packaging/windows/tracedraw.iss text eol=lf
+/.github/workflows/build.yml text eol=lf
+/apps/tracedraw/Cargo.toml text eol=lf
+/.cargo/config.toml text eol=lf
+/packaging/linux/build-appimage.sh text eol=lf
+/apps/tracedraw/src/updates.rs text eol=lf
+/apps/tracedraw/src/app.rs text eol=lf
+/apps/tracedraw/src/ui/update_card.rs text eol=lf

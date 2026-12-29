@@ -13,13 +13,25 @@
   #define Arch "x86_64"
 #endif
 
+#if Pos("-", Version) > 0
+  #define NumericVersion Copy(Version, 1, Pos("-", Version) - 1)
+#else
+  #define NumericVersion Version
+#endif
+
 [Setup]
+VersionInfoVersion={#NumericVersion}
 AppId={{8F3C2B71-4D5A-4E9B-A6C2-7B1E9F0D5A34}
 AppName=方寸 Draw
 AppVersion={#Version}
 AppPublisher=方寸 Draw
 AppCopyright=Copyright (c) 2026 Fangcun Draw contributors, based on TraceDraw
 AppPublisherURL=https://github.com/FangcunDraw/fangcun-draw
+AppSupportURL=https://github.com/FangcunDraw/fangcun-draw/issues
+AppUpdatesURL=https://github.com/FangcunDraw/fangcun-draw/releases
+VersionInfoProductName=Fangcun Draw
+VersionInfoProductTextVersion={#Version}
+VersionInfoTextVersion={#Version}
 DefaultDirName={autopf}\Fangcun Draw
 DefaultGroupName=方寸 Draw
 UninstallDisplayIcon={app}\tracedraw.exe

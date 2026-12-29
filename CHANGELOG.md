@@ -6,6 +6,12 @@ full, row-by-row status.
 
 ## Unreleased
 
+## 1.0.0-beta.1 (2026-12-29)
+
+- Estimate roll material, plan sheet cuts and export large designs in tiles.
+- Select multiple generated images, preview themes and adjust document bleed.
+- Use the organisation repository for updates and support.
+
 - Fix: Exporting a selection whose outline is drawn inside the object (outline position Inside) gives the object's own size: a rectangle of 3120 by 1200 px with an 8 px outline inside came out 3136 by 1216 px, as if the outline reached its whole width past the edge on every side (#6962).
 - Fix: A large `.cdr` drawing whose pictures together inflate past 512 MB opens with all of them; the reader cut the compressed block holding them off at 512 MB, so every picture stored after that point was left out (#6964).
 

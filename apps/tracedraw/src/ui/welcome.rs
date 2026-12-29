@@ -30,6 +30,12 @@ pub(crate) const HISTORY_LEN: usize = 10;
 pub(crate) const RELEASES: &[Release] = &[
     Release {
         version: "1.0.0-beta.1",
+        date: "2026-12-29",
+        title: "welcome.news.v1_0_0_beta1_title",
+        body: "welcome.news.v1_0_0_beta1_body",
+    },
+    Release {
+        version: "0.64.0",
         date: "2026-12-24",
         title: "welcome.news.v0_64_0_title",
         body: "welcome.news.v0_64_0_body",
@@ -81,12 +87,6 @@ pub(crate) const RELEASES: &[Release] = &[
         date: "2026-12-06",
         title: "welcome.news.v0_59_0_title",
         body: "welcome.news.v0_59_0_body",
-    },
-    Release {
-        version: "0.58.0",
-        date: "2026-12-04",
-        title: "welcome.news.v0_58_0_title",
-        body: "welcome.news.v0_58_0_body",
     },
 ];
 
@@ -1643,6 +1643,7 @@ mod tests {
     #[test]
     fn the_newest_release_is_this_version() {
         let newest = RELEASES.first().expect("a release");
+        assert_eq!(newest.version, env!("CARGO_PKG_VERSION"));
         assert_eq!(
             numbers(newest.version),
             numbers(env!("CARGO_PKG_VERSION")),

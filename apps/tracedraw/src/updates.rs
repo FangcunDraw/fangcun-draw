@@ -409,11 +409,26 @@ pub fn parse_latest(
     {
         return Ok(None);
     }
+    // Bind both the manual and automatic download to the exact release
+    // in the organisation repository before considering the digest.
+    if !r
+        .tag_name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+        || r.html_url != format!("{RELEASES_PAGE}/tag/{}", r.tag_name)
+    {
+        return Err("unexpected release page".to_string());
+    }
     let version = r.tag_name.trim_start_matches(['v', 'V']).to_string();
     let find = |kind: Kind| {
         asset_names(&version, os, arch, kind)
             .into_iter()
-            .find_map(|name| r.assets.iter().find(|a| a.name == name))
+            .find_map(|name| {
+                let expected = format!("{RELEASES_PAGE}/download/{}/{name}", r.tag_name);
+                r.assets
+                    .iter()
+                    .find(|a| a.name == name && a.browser_download_url == expected)
+            })
     };
     let download = find(kind).map(|a| a.browser_download_url.clone());
     let installer = if kind != Kind::Other {
@@ -483,6 +498,9 @@ impl Checker {
                             Err(e) => UpdateState::Failed(e),
                         }
                     }
+                    Ok(r) if no_stable_release(r.status, env!("CARGO_PKG_VERSION")) => {
+                        UpdateState::Latest
+                    }
                     Ok(r) => UpdateState::Failed(format!("GitHub answered {}", r.status)),
                     Err(e) => UpdateState::Failed(e),
                 };
@@ -500,6 +518,7 @@ impl Checker {
             let state = self.state.clone();
             std::thread::spawn(move || {
                 let result = fetch().and_then(|json| {
+                    let Some(json) = json else { return Ok(None) };
                     parse_latest(
                         &json,
                         env!("CARGO_PKG_VERSION"),
@@ -2079,26 +2098,38 @@ pub(crate) fn download(url: &str) -> Result<Box<dyn std::io::Read + Send>, Strin
     Err("too many redirects".into())
 }
 
+// GitHub returns 404 before the first stable release is published.
+// Only a prerelease build can legitimately have no stable feed yet.
+fn no_stable_release(status: u16, current: &str) -> bool {
+    status == 404 && parse_version(current).is_some_and(|version| !version.pre.is_empty())
+}
+
 #[cfg(not(target_arch = "wasm32"))]
-fn fetch() -> Result<String, String> {
+fn fetch() -> Result<Option<String>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(20)))
         .tls_config(crate::net::tls_config())
         .build()
         .into();
-    let mut resp = agent
+    let response = agent
         .get(LATEST_URL)
         .header(
             "User-Agent",
             concat!("TraceDraw/", env!("CARGO_PKG_VERSION")),
         )
         .header("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|e| e.to_string())?;
+        .call();
+    let mut resp = match response {
+        Err(ureq::Error::StatusCode(code)) if no_stable_release(code, env!("CARGO_PKG_VERSION")) => {
+            return Ok(None);
+        }
+        result => result.map_err(|e| e.to_string())?,
+    };
     resp.body_mut()
         .with_config()
         .limit(1 << 20)
         .read_to_string()
+        .map(Some)
         .map_err(|e| e.to_string())
 }
 
@@ -2111,33 +2142,69 @@ mod tests {
     /// version moved to 0.5.0. Each URL ends in the file's name.
     const SAMPLE: &str = r#"{
         "tag_name": "v0.5.0",
-        "html_url": "https://github.com/tracedraw/tracedraw/releases/tag/v0.5.0",
+        "html_url": "https://github.com/FangcunDraw/fangcun-draw/releases/tag/v0.5.0",
         "prerelease": false,
         "draft": false,
         "assets": [
-            {"name": "tracedraw-0.5.0-linux-arm64.AppImage", "browser_download_url": "https://x/tracedraw-0.5.0-linux-arm64.AppImage", "size": 7, "digest": "sha256:68e481c13fc5dc04ed6b106a9f801e1fa2689889f070a02b4fb89e8cb29c91ef"},
-            {"name": "tracedraw-0.5.0-linux-arm64.tar.gz", "browser_download_url": "https://x/tracedraw-0.5.0-linux-arm64.tar.gz"},
-            {"name": "tracedraw-0.5.0-linux-x86_64.AppImage", "browser_download_url": "https://x/tracedraw-0.5.0-linux-x86_64.AppImage", "size": 5, "digest": "sha256:2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824"},
-            {"name": "tracedraw-0.5.0-linux-x86_64.tar.gz", "browser_download_url": "https://x/tracedraw-0.5.0-linux-x86_64.tar.gz"},
-            {"name": "tracedraw-0.5.0-macos-arm64.dmg", "browser_download_url": "https://x/tracedraw-0.5.0-macos-arm64.dmg"},
-            {"name": "tracedraw-0.5.0-macos-x86_64.dmg", "browser_download_url": "https://x/tracedraw-0.5.0-macos-x86_64.dmg"},
-            {"name": "tracedraw-0.5.0-windows-x86_64-portable.zip", "browser_download_url": "https://x/tracedraw-0.5.0-windows-x86_64-portable.zip"},
-            {"name": "tracedraw-0.5.0-windows-x86_64-setup.exe", "browser_download_url": "https://x/tracedraw-0.5.0-windows-x86_64-setup.exe"},
-            {"name": "tracedraw_0.5.0_amd64.deb", "browser_download_url": "https://x/tracedraw_0.5.0_amd64.deb"},
-            {"name": "tracedraw_0.5.0_arm64.deb", "browser_download_url": "https://x/tracedraw_0.5.0_arm64.deb"}
+            {"name": "tracedraw-0.5.0-linux-arm64.AppImage", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-linux-arm64.AppImage", "size": 7, "digest": "sha256:68e481c13fc5dc04ed6b106a9f801e1fa2689889f070a02b4fb89e8cb29c91ef"},
+            {"name": "tracedraw-0.5.0-linux-arm64.tar.gz", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-linux-arm64.tar.gz"},
+            {"name": "tracedraw-0.5.0-linux-x86_64.AppImage", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-linux-x86_64.AppImage", "size": 5, "digest": "sha256:2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824"},
+            {"name": "tracedraw-0.5.0-linux-x86_64.tar.gz", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-linux-x86_64.tar.gz"},
+            {"name": "tracedraw-0.5.0-macos-arm64.dmg", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-macos-arm64.dmg"},
+            {"name": "tracedraw-0.5.0-macos-x86_64.dmg", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-macos-x86_64.dmg"},
+            {"name": "tracedraw-0.5.0-windows-x86_64-portable.zip", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-windows-x86_64-portable.zip"},
+            {"name": "tracedraw-0.5.0-windows-x86_64-setup.exe", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-windows-x86_64-setup.exe"},
+            {"name": "tracedraw_0.5.0_amd64.deb", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw_0.5.0_amd64.deb"},
+            {"name": "tracedraw_0.5.0_arm64.deb", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw_0.5.0_arm64.deb"}
         ]
     }"#;
+
+    #[test]
+    fn update_links_belong_to_the_organisation_and_release() {
+        assert_eq!(
+            LATEST_URL,
+            "https://api.github.com/repos/FangcunDraw/fangcun-draw/releases/latest"
+        );
+        let parse = |json: &str| parse_latest(json, "0.4.0", "linux", "x86_64", Kind::AppImage);
+        let foreign = SAMPLE.replace("FangcunDraw/", "other/");
+        assert!(parse(&foreign).is_err());
+        for wrong in [
+            "https://example.org/download/v0.5.0",
+            "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.4.0",
+        ] {
+            let json = SAMPLE.replace(
+                "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0",
+                wrong,
+            );
+            let release = parse(&json).expect("valid page").expect("newer release");
+            assert!(release.download.is_none());
+            assert!(release.installer.is_none());
+        }
+    }
 
     fn pick_in(json: &str, os: &str, arch: &str, kind: Kind) -> Option<String> {
         parse_latest(json, "0.4.0", os, arch, kind)
             .expect("parses")
             .expect("newer")
             .download
-            .map(|u| u.trim_start_matches("https://x/").to_string())
+            .map(|u| {
+                u.trim_start_matches(
+                    "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/",
+                )
+                .to_string()
+            })
     }
 
     fn pick(os: &str, arch: &str, kind: Kind) -> Option<String> {
         pick_in(SAMPLE, os, arch, kind)
+    }
+
+    #[test]
+    fn a_missing_stable_feed_is_expected_only_for_preview_builds() {
+        assert!(no_stable_release(404, "1.0.0-beta.1"));
+        assert!(!no_stable_release(404, "1.0.0"));
+        assert!(!no_stable_release(403, "1.0.0-beta.1"));
+        assert!(!no_stable_release(500, "1.0.0-beta.1"));
     }
 
     #[test]
@@ -2256,31 +2323,41 @@ mod tests {
         assert_eq!(update_arch("x86_64", "linux", false), "x86_64");
         let json = r#"{
             "tag_name": "v0.5.0",
-            "html_url": "https://github.com/tracedraw/tracedraw/releases/tag/v0.5.0",
+            "html_url": "https://github.com/FangcunDraw/fangcun-draw/releases/tag/v0.5.0",
             "prerelease": false,
             "draft": false,
             "assets": [
-                {"name": "tracedraw-0.5.0-windows-x86-portable.zip", "browser_download_url": "https://x/tracedraw-0.5.0-windows-x86-portable.zip"},
-                {"name": "tracedraw-0.5.0-windows-x86-setup.exe", "browser_download_url": "https://x/tracedraw-0.5.0-windows-x86-setup.exe"},
-                {"name": "tracedraw-0.5.0-windows-x86_64-portable.zip", "browser_download_url": "https://x/tracedraw-0.5.0-windows-x86_64-portable.zip"},
-                {"name": "tracedraw-0.5.0-windows-x86_64-setup.exe", "browser_download_url": "https://x/tracedraw-0.5.0-windows-x86_64-setup.exe"}
+                {"name": "tracedraw-0.5.0-windows-x86-portable.zip", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-windows-x86-portable.zip"},
+                {"name": "tracedraw-0.5.0-windows-x86-setup.exe", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-windows-x86-setup.exe"},
+                {"name": "tracedraw-0.5.0-windows-x86_64-portable.zip", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-windows-x86_64-portable.zip"},
+                {"name": "tracedraw-0.5.0-windows-x86_64-setup.exe", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-windows-x86_64-setup.exe"}
             ]
         }"#;
         for (kind, want) in [
             (Kind::Setup, "tracedraw-0.5.0-windows-x86_64-setup.exe"),
-            (Kind::Portable, "tracedraw-0.5.0-windows-x86_64-portable.zip"),
+            (
+                Kind::Portable,
+                "tracedraw-0.5.0-windows-x86_64-portable.zip",
+            ),
         ] {
             let arch = update_arch("x86", "windows", true);
             let r = parse_latest(json, "0.4.0", "windows", arch, kind)
                 .expect("parses")
                 .expect("newer");
-            assert_eq!(r.download.as_deref(), Some(&*format!("https://x/{want}")));
+            assert_eq!(
+                r.download.as_deref(),
+                Some(&*format!(
+                    "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/{want}"
+                ))
+            );
         }
         // The x86_64 setup removes a 32-bit copy installed for all users
         // before its files go in, so the two do not stay side by side.
         let iss = include_str!("../../../packaging/windows/tracedraw.iss");
         assert!(iss.contains("procedure RemoveOld32BitCopy;"));
-        assert!(iss.contains("#if Arch == \"x86_64\"\n    RemoveOld32BitCopy;\n#endif\n    MoveAsideInUse"));
+        assert!(iss.contains(
+            "#if Arch == \"x86_64\"\n    RemoveOld32BitCopy;\n#endif\n    MoveAsideInUse"
+        ));
         assert!(iss.contains("french.Use64Setup="));
     }
 
@@ -2292,14 +2369,14 @@ mod tests {
         use Kind::*;
         let json = r#"{
             "tag_name": "v0.5.0",
-            "html_url": "https://github.com/tracedraw/tracedraw/releases/tag/v0.5.0",
+            "html_url": "https://github.com/FangcunDraw/fangcun-draw/releases/tag/v0.5.0",
             "prerelease": false,
             "draft": false,
             "assets": [
-                {"name": "tracedraw-0.5.0-windows-x86-portable.zip", "browser_download_url": "https://x/tracedraw-0.5.0-windows-x86-portable.zip"},
-                {"name": "tracedraw-0.5.0-windows-x86-setup.exe", "browser_download_url": "https://x/tracedraw-0.5.0-windows-x86-setup.exe"},
-                {"name": "tracedraw-0.5.0-windows-x86_64-portable.zip", "browser_download_url": "https://x/tracedraw-0.5.0-windows-x86_64-portable.zip"},
-                {"name": "tracedraw-0.5.0-windows-x86_64-setup.exe", "browser_download_url": "https://x/tracedraw-0.5.0-windows-x86_64-setup.exe"}
+                {"name": "tracedraw-0.5.0-windows-x86-portable.zip", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-windows-x86-portable.zip"},
+                {"name": "tracedraw-0.5.0-windows-x86-setup.exe", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-windows-x86-setup.exe"},
+                {"name": "tracedraw-0.5.0-windows-x86_64-portable.zip", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-windows-x86_64-portable.zip"},
+                {"name": "tracedraw-0.5.0-windows-x86_64-setup.exe", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-windows-x86_64-setup.exe"}
             ]
         }"#;
         let cases = [
@@ -2484,7 +2561,10 @@ mod tests {
             .expect("newer")
             .installer
             .expect("appimage");
-        assert_eq!(p.url, "https://x/tracedraw-0.5.0-linux-amd64.AppImage");
+        assert_eq!(
+            p.url,
+            "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-linux-amd64.AppImage"
+        );
         assert_eq!(p.size, 5);
         // The tar.gz keeps its name; arm64 is unchanged.
         assert_eq!(
@@ -2498,7 +2578,7 @@ mod tests {
         // With both names in a release the amd64 one wins, in any order.
         let both = SAMPLE.replace(
             r#"{"name": "tracedraw-0.5.0-linux-x86_64.tar.gz""#,
-            r#"{"name": "tracedraw-0.5.0-linux-amd64.AppImage", "browser_download_url": "https://x/tracedraw-0.5.0-linux-amd64.AppImage"},
+            r#"{"name": "tracedraw-0.5.0-linux-amd64.AppImage", "browser_download_url": "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-linux-amd64.AppImage"},
             {"name": "tracedraw-0.5.0-linux-x86_64.tar.gz""#,
         );
         assert_eq!(
@@ -2589,7 +2669,10 @@ mod tests {
             .expect("parses")
             .expect("newer");
         let p = r.installer.expect("appimage");
-        assert_eq!(p.url, "https://x/tracedraw-0.5.0-linux-x86_64.AppImage");
+        assert_eq!(
+            p.url,
+            "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-linux-x86_64.AppImage"
+        );
         assert_eq!(p.size, 5);
         assert_eq!(
             p.sha256,
@@ -2610,7 +2693,10 @@ mod tests {
             .expect("newer")
             .installer
             .expect("appimage");
-        assert_eq!(arm.url, "https://x/tracedraw-0.5.0-linux-arm64.AppImage");
+        assert_eq!(
+            arm.url,
+            "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-linux-arm64.AppImage"
+        );
         assert_eq!(arm.size, 7);
         assert!(arm.sha256.starts_with("68e481c1"));
         let bad = SAMPLE.replace("sha256:2CF2", "md5:2CF2");
@@ -2683,8 +2769,9 @@ mod tests {
     fn the_setup_and_the_disk_image_come_with_their_digest() {
         let hex = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
         let with_digest = |name: &str| {
-            let from =
-                format!("{{\"name\": \"{name}\", \"browser_download_url\": \"https://x/{name}\"");
+            let from = format!(
+                "{{\"name\": \"{name}\", \"browser_download_url\": \"https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/{name}\""
+            );
             SAMPLE.replace(
                 &from,
                 &format!("{from}, \"size\": 9, \"digest\": \"sha256:{hex}\""),
@@ -2696,7 +2783,10 @@ mod tests {
             .expect("newer")
             .installer
             .expect("setup with digest");
-        assert_eq!(p.url, "https://x/tracedraw-0.5.0-windows-x86_64-setup.exe");
+        assert_eq!(
+            p.url,
+            "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-windows-x86_64-setup.exe"
+        );
         assert_eq!((p.size, p.sha256.as_str()), (9, hex));
         // The files of other kinds of copy have no digest here, and a
         // release without the digest only gets Download.
@@ -2713,7 +2803,10 @@ mod tests {
             .expect("newer")
             .installer
             .expect("disk image with digest");
-        assert_eq!(p.url, "https://x/tracedraw-0.5.0-macos-arm64.dmg");
+        assert_eq!(
+            p.url,
+            "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/tracedraw-0.5.0-macos-arm64.dmg"
+        );
         // Another processor's image is never the one.
         let r = parse_latest(&dmg, "0.4.0", "macos", "x86_64", Kind::Dmg).expect("parses");
         assert!(r.expect("newer").installer.is_none());
@@ -2919,8 +3012,9 @@ mod tests {
             ),
         ];
         for (os, arch, kind, file) in cases {
-            let from =
-                format!("{{\"name\": \"{file}\", \"browser_download_url\": \"https://x/{file}\"");
+            let from = format!(
+                "{{\"name\": \"{file}\", \"browser_download_url\": \"https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/{file}\""
+            );
             let json = SAMPLE.replace(
                 &from,
                 &format!("{from}, \"size\": 9, \"digest\": \"sha256:{hex}\""),
@@ -2930,7 +3024,12 @@ mod tests {
                 .expect("newer")
                 .installer
                 .unwrap_or_else(|| panic!("{kind:?} {arch}"));
-            assert_eq!(p.url, format!("https://x/{file}"));
+            assert_eq!(
+                p.url,
+                format!(
+                    "https://github.com/FangcunDraw/fangcun-draw/releases/download/v0.5.0/{file}"
+                )
+            );
             // A copy of another kind, or processor, is not given this file.
             let other = if kind == Kind::Deb {
                 Kind::Tarball
@@ -3223,7 +3322,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_install_from_the_latest_release() {
-        let json = fetch().expect("latest release");
+        let json = fetch().expect("query releases").expect("latest release");
         let r = parse_latest(&json, "0.0.1", "linux", "x86_64", Kind::AppImage)
             .expect("parses")
             .expect("newer");

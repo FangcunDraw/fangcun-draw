@@ -10,6 +10,17 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 
 class ReleaseChannel(unittest.TestCase):
+    def test_installer_and_web_links_follow_the_update_feed(self):
+        repo = "https://github.com/FangcunDraw/fangcun-draw"
+        setup = (ROOT / "packaging/windows/tracedraw.iss").read_text(encoding="utf8")
+        for key, suffix in (("Publisher", ""), ("Support", "/issues"), ("Updates", "/releases")):
+            self.assertIn(f"App{key}URL={repo}{suffix}", setup.splitlines())
+        self.assertIn("VersionInfoProductTextVersion={#Version}", setup)
+        self.assertIn("VersionInfoVersion={#NumericVersion}", setup)
+        page = (ROOT / "web/index.html").read_text(encoding="utf8")
+        for suffix in ("", "/issues", "/releases"):
+            self.assertIn(f'href="{repo}{suffix}"', page)
+
     def test_only_exact_stable_tag_is_stable(self):
         self.assertEqual(channel("1.0.0", "v1.0.0"), "stable")
         self.assertEqual(channel("1.0.0", ""), "development")
