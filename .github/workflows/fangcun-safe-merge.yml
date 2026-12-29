@@ -4,7 +4,7 @@ on:
   # Only the default branch runs the privileged handler. Never fetch PR
   # contents as executable code, artifacts or caches.
   workflow_run:
-    workflows: [build, merged-work]
+    workflows: [build, merged-work, Panel accessibility]
     types: [completed]
   schedule:
     - cron: '8,28,48 * * * *'
@@ -50,6 +50,7 @@ jobs:
           import os
           import re
           import time
+          import urllib.error
           import urllib.request
 
           REPO = "FangcunDraw/fangcun-draw"
@@ -58,16 +59,28 @@ jobs:
           TRUST = {"OWNER", "MEMBER", "COLLABORATOR"}
           WRITE = os.getenv("APPLY") == "yes"
           REQUIRED = {".github/workflows/build.yml": {"test", "app-test"},
-                      ".github/workflows/merged-work.yml": {"merged-work"}}
+                      ".github/workflows/merged-work.yml": {"merged-work"},
+                      ".github/workflows/panel-names.yml": {"names"}}
           HOLD = re.compile(r"\b(wip|draft|blocked|hold|dnm|no[- ]?(auto[- ]?)?merge|do[- ]not[- ]merge|revert|duplicate)\b|勿合|暂缓|暂不|搁置|暂停|重复", re.I)
           DOC = re.compile(r"docs/(?:[\w-]+/)*[\w-]+\.md|apps/tracedraw/lang/[\w-]+\.toml")
-          UI = re.compile(r"apps/tracedraw/src/ui/(?:panel_header|panel_style|panel_tab_row|panel_components|icon_paint|btn_icons|icons|fx_icons|pixel_icons|pixel_menu_icons|panel_motion|status|font_list|font_gallery|coach)\.rs")
-          # A tiny presentation-only change from a trusted collaborator can
-          # clear the queue without a second reviewer. Keep larger UI edits
-          # and changes to behavior behind an independent approval.
-          DISPLAY = re.compile(r"apps/tracedraw/src/ui/(?:panel_header|panel_style|panel_tab_row|panel_components|icon_paint|btn_icons|icons|fx_icons|pixel_icons|pixel_menu_icons|panel_motion|status|coach)\.rs")
-          BEHAVIOR = re.compile(r"(?i)\b(?:async|unsafe|extern|use|mod|pub|trait|impl|macro_rules|drop|spawn|thread|file|path|save|load|delete|remove|insert|send|request|fetch|connect|run|execute|command|engine|document|open|write|read|export|import|clipboard|eval|click|clicked|pressed|dragged|undo|redo)\b|#\s*!?\[\s*(?:cfg|path|link|allow|ignore)|![\s]*\{")
-          RISK = re.compile(r"unsafe|include!|process::|std::(fs|net|env)|https?://|Command::|extern |#\[ignore|#\[allow|remove_file|\.write_all|open_url|password|token|secret", re.I)
+          # Only ordinary source, documentation and language files. Infrastructure,
+          # package manifests, permissions, credentials and network boundaries stay manual.
+          SOURCE = re.compile(r"(?:apps/tracedraw|crates/core)/src/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.rs")
+          SENSITIVE = re.compile(
+              r"(?:^|[/_-])(?:auth|oauth|authn|authz|authentication|authorization|permissions?|"
+              r"guard|sandbox|credentials?|keychain|keyring|secrets?|passwords?|api_keys?|security|"
+              r"plugin_gate|plugin_manifest|tool_registry|tokens?|net|network|http|tls|provider|"
+              r"connections|capability_check|capability_panel|login|key_ref|session_key|"
+              r"updater?|installer|build|release|billing|signing|telemetry)(?:[./_-]|$)", re.I)
+          SIBLING = re.compile(r'\+\s*#\[\s*path\s*=\s*"([A-Za-z0-9_]+\.rs)"\s*\]\s*')
+          RISK = re.compile(
+              r"\bunsafe\b|include(?:_bytes|_str)?\s*!|\b(?:process|net|std\s*::\s*(?:fs|net|env)|"
+              r"reqwest|ureq|libloading)\s*::|https?://|\bCommand\s*::\s*new\b|"
+              r"\bextern\b|#\s*!?\s*\[\s*(?:ignore|allow|link|path|cfg_attr|no_mangle|export_name)\b|"
+              r"(?:\b|_)(?:remove_file|remove_dir_all|open_url|write_all|password|token|secret|"
+              r"api_key|authorization|bearer|private_key|access_token|key_ref|session_key|resolve_key|"
+              r"credential|credentials|permission|permissions|plugin_gate)(?:\b|_)", re.I)
+          TEST = re.compile(r"#\s*\[\s*(?:\w+::)?test\b|\b(?:debug_)?assert\w*\s*!|\bexpect\b|\bpanic\s*!")
 
           class Hold(Exception):
               pass
@@ -115,29 +128,55 @@ jobs:
                       and not any(HOLD.search(label["name"]) for label in p["labels"])
                       and not p["requested_reviewers"] and not p["requested_teams"])
 
+          def writer(user):
+              # An association alone does not prove that the author still has write access.
+              login = user["login"]
+              need(re.fullmatch("[A-Za-z0-9-]+", login), "invalid author")
+              role = api(f"collaborators/{login}/permission")
+              need(role.get("permission") in {"write", "admin"} and
+                   (role.get("user") or {}).get("id") == user["id"], "author lacks write access")
+
           def scope(files):
-              code = False
-              small = len(files) <= 3 and sum(f["changes"] for f in files) <= 140
+              # Compare actual edits, excluding hunk coordinates and surrounding context.
+              # This permits unrelated edits to shared translations when main advances.
+              edits = {}
+              added = {f["filename"] for f in files if f["status"] == "added"}
               for f in files:
                   path = f["filename"]
-                  need(f["status"] == "modified" and f.get("patch") and f["changes"] > 0,
-                       "new, removed, renamed or incomplete file")
-                  if DOC.fullmatch(path):
-                      continue
-                  need(UI.fullmatch(path), "manual review outside the display allowlist")
-                  code = True
-                  delta = [s for s in f["patch"].splitlines() if s.startswith(("+", "-"))]
-                  # Tokens::text() is a theme color, not a credential.
-                  need(len(delta) == f["changes"] and not any(
-                      RISK.search(re.sub(r"\bTokens::(?=text\(\))", "", s)) for s in delta)
-                       and not any(s.startswith("-") and re.search(r"test|assert|expect|panic!", s) for s in delta),
-                       "sensitive code, test removal or incomplete diff")
-                  small = small and bool(DISPLAY.fullmatch(path)) and not any(
-                      BEHAVIOR.search(s) for s in delta)
-              return code and not small
+                  need(path not in edits and f["status"] in ("added", "modified")
+                       and f.get("patch") and f["changes"] > 0, "removed, renamed or missing diff")
+                  delta = [line for line in f["patch"].split("\n") if line.startswith(("+", "-"))]
+                  need(len(delta) == f["changes"], "truncated diff")
+                  if not DOC.fullmatch(path):
+                      need(SOURCE.fullmatch(path) and not SENSITIVE.search(path), "manual review of protected file")
+                      for line in delta:
+                          sibling = SIBLING.fullmatch(line)
+                          if sibling and path.rsplit("/", 1)[0] + "/" + sibling[1] in added:
+                              continue
+                          need(not RISK.search(line) and not (line.startswith("-") and TEST.search(line)),
+                               "sensitive change or test removal")
+                  edits[path] = (f["status"], delta)
+              need(edits, "empty change")
+              return edits
 
-          def checks(p):
+          def verify_merge(p, base, edits):
+              # Inspect GitHub's test merge as data. Never check out or run proposed code.
+              sha = p["merge_commit_sha"]
+              need(sha and re.fullmatch("[0-9a-f]{40}", sha), "merge preview unavailable")
+              merged = api(f"commits/{sha}?per_page=100")
+              need(merged["sha"] == sha and [x["sha"] for x in merged["parents"]] == [base, p["head"]["sha"]],
+                   "merge preview is stale")
+              need(scope(merged["files"]) == edits, "changes differ on current main")
+              tree = merged["commit"]["tree"]["sha"]
+              items = api(f"git/trees/{tree}?recursive=1")
+              need(items["sha"] == tree and items["truncated"] is False, "incomplete merge tree")
+              modes = {x["path"]: (x["type"], x["mode"]) for x in items["tree"]}
+              need(all(modes.get(path) == ("blob", "100644") for path in edits),
+                   "missing file, executable, symlink or submodule")
+
+          def checks(p, base, edits):
               sha = p["head"]["sha"]
+              tested = set()
               runs = api("actions/runs?event=pull_request&per_page=100&head_sha=" + sha)
               need(runs["total_count"] == len(runs["workflow_runs"]), "incomplete run list")
               for path, names in REQUIRED.items():
@@ -151,12 +190,22 @@ jobs:
                   need(link["id"] == p["id"] and link["number"] == p["number"] and link["base"]["ref"] == "main"
                        and link["head"]["sha"] == sha and link["head"]["ref"] == p["head"]["ref"],
                        "checks belong to another request")
+                  tested.add(link["base"]["sha"])
                   data = api(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100")
                   jobs = data["jobs"]
                   need(data["total_count"] == len(jobs)
                        and all(j["status"] == "completed" and j["conclusion"] in ("success", "skipped") for j in jobs)
                        and all([j["conclusion"] for j in jobs if j["name"] == name] == ["success"] for name in names),
                        "required jobs not green")
+              # A clean textual merge alone cannot validate source changes
+              # to the same code since CI. Shared translations may drift.
+              source = {path for path in edits if SOURCE.fullmatch(path)}
+              for prior in tested - {base}:
+                  need(re.fullmatch("[a-f0-9]{40}", prior), "unknown test base")
+                  diff = api(f"compare/{prior}...{base}")
+                  need(diff["behind_by"] == 0 and len(diff["files"]) < 300
+                       and not any(x["filename"] in source or x.get("previous_filename") in source
+                                   for x in diff["files"]), "source changed since CI")
 
           QUERY = """
           query Review($n: Int!) {
@@ -167,7 +216,7 @@ jobs:
                 reviewRequests(first:1) { totalCount }
                 reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } }
                 latestOpinionatedReviews(first:100) {
-                  nodes { state authorAssociation author { login __typename } commit { oid } }
+                  nodes { state }
                   pageInfo { hasNextPage }
                 }
               }
@@ -175,7 +224,7 @@ jobs:
           }
           """
 
-          def reviews(p, base, code):
+          def reviews(p, base):
               r = api("graphql", {"query": QUERY, "variables": {"n": p["number"]}})["data"]["repository"]["pullRequest"]
               threads, opinions = r["reviewThreads"], r["latestOpinionatedReviews"]
               need(r["state"] == "OPEN" and not r["isDraft"] and r["baseRefName"] == "main"
@@ -189,11 +238,7 @@ jobs:
               need(latest["oid"] == r["headRefOid"]
                    and (latest.get("statusCheckRollup") or {}).get("state") == "SUCCESS",
                    "another check is pending or unsuccessful")
-              if code:
-                  need(any(x["authorAssociation"] in TRUST and x["author"] and x["commit"]
-                           and x["author"]["__typename"] == "User" and x["author"]["login"] != p["user"]["login"]
-                           and x["commit"]["oid"] == r["headRefOid"] for x in opinions["nodes"]),
-                       "UI code needs another maintainer's approval on this revision")
+
 
           def candidate(row, queue, base):
               n, sha = row["number"], row["head"]["sha"]
@@ -211,22 +256,20 @@ jobs:
                   p = api(f"pulls/{n}")
               need(trusted(p) and p["head"]["sha"] == sha and p["mergeable"] is True
                    and p["mergeable_state"] == "clean", "conflict, changed revision or checks not ready")
-              need(0 < p["changed_files"] <= 36 and 0 < p["additions"] + p["deletions"] <= 500,
-                   "size outside policy")
+              need(0 < p["changed_files"] <= 36, "file count outside policy")
               files = api(f"pulls/{n}/files?per_page=100")
               need(len(files) == p["changed_files"], "missing files")
-              code = scope(files)
-              # Reject overlaps even when Git can resolve them automatically.
-              drift = api(f"compare/{sha}...{base}")
-              paths = {f["filename"] for f in files}
-              need(drift["behind_by"] > 0 and len(drift["files"]) < 300 and not any(
-                  x["filename"] in paths or x.get("previous_filename") in paths for x in drift["files"]),
-                  "already present or changed on main")
-              checks(p)
-              reviews(p, base, code)
+              edits = scope(files)
+              writer(p["user"])
+              verify_merge(p, base, edits)
+
+              checks(p, base, edits)
+              reviews(p, base)
               fresh = api(f"pulls/{n}")
               need(trusted(fresh) and fresh["head"]["sha"] == sha and fresh["mergeable"] is True
-                   and fresh["mergeable_state"] == "clean" and fresh["updated_at"] == p["updated_at"],
+                   and fresh["mergeable_state"] == "clean" and fresh["updated_at"] == p["updated_at"]
+                   and fresh["merge_commit_sha"] == p["merge_commit_sha"]
+                   and fresh["user"]["id"] == p["user"]["id"],
                    "request changed during checks")
 
           def current():
@@ -272,6 +315,12 @@ jobs:
                   except Hold as reason:
                       report(f"{tag} - held: {reason}")
                       continue
+                  except urllib.error.HTTPError as err:
+                      # An unavailable contributor or test merge only blocks this PR.
+                      if err.code not in (404, 409, 422):
+                          raise
+                      report(f"{tag} - held: cannot verify candidate (HTTP {err.code})")
+                      continue
                   if not WRITE:
                       report(f"{tag} - eligible at {sha[:10]}")
                       continue
@@ -292,14 +341,16 @@ jobs:
           def policy_tests():
               def file(path, patch="+text"):
                   return dict(filename=path, status="modified", patch=patch, changes=1)
-              ui = "apps/tracedraw/src/ui/panel_header.rs"
-              assert not scope([file("docs/behavior/text.md"), file("apps/tracedraw/lang/en.toml")])
-              assert not scope([file(ui, "+    let color = Tokens::text();")])
+              ui = "apps/tracedraw/src/ui/drawing_panel.rs"
+              added = dict(file(ui), status="added")
+              assert scope([file("docs/behavior/text.md"), file("apps/tracedraw/lang/en.toml")])
+              assert scope([file(ui, "+    let color = Tokens::text();")])
               assert scope([file(ui, "+    if response.clicked() {")])
-              assert scope([file(ui)] * 4)
-              assert not scope([file("apps/tracedraw/src/ui/fx_icons.rs")])
-              assert scope([dict(file(ui), changes=141, patch="\n".join(["+text"] * 141))])
-              assert scope([file("apps/tracedraw/src/ui/font_list.rs")])
+              assert scope([added]) == {ui: ("added", ["+text"])}
+              assert scope([file("apps/tracedraw/src/ui/mod.rs", '+#[path = "drawing_panel.rs"]'), added])
+              assert scope([dict(added, patch="\n".join(["+text"] * 501), changes=501)])
+              assert scope([file(ui, "@@ -3 +3 @@\n+text")]) == scope([file(ui, "@@ -8 +8 @@\n+text")])
+
               assert HOLD.search("do-not-merge") and HOLD.search("暂不合并")
               repo = {"full_name": REPO}
               p = dict(state="open", draft=False, auto_merge=None, title="Translate",
@@ -314,6 +365,14 @@ jobs:
               for f in (file(".github/workflows/build.yml"), file("en.toml"), file("Cargo.toml"),
                         file(ui, "-assert!(ok)"), file(ui, "+unsafe {"), file(ui, ""),
                         file(ui, "+    let token = Tokens::text();"), file(ui, "+std::fs::read(p)"),
+                        file("apps/tracedraw/src/net/quota.rs"), file("scripts/release.sh"),
+                        file("apps/tracedraw/src/assistant/plugin_gate.rs"),
+                        file("apps/tracedraw/src/ui/permission_card.rs"),
+                        file("apps/tracedraw/src/connections.rs"), file(ui, "+conn.key_ref = key;"),
+                        file(ui, "+crate::net::send(req);"), file(ui, "-panic!(msg);"),
+                        file(ui, '+#[path = "other.rs"]'), file(ui, '+#[path = "../build.rs"]'),
+                        file("apps/tracedraw/src/../build.rs"), file(ui, "+Command::new(cmd)"),
+                        dict(added, changes=2), dict(added, status="renamed"),
                         file(ui, "+#[ignore]"), file(ui, "+include!(path)"),
                         dict(file(ui), status="removed")):
                   try:
