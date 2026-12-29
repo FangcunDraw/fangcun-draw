@@ -1129,7 +1129,7 @@ pub(crate) fn has_transparency(img: &image::RgbaImage) -> bool {
 }
 
 /// A picture the service made.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct GenImage {
     pub png: Vec<u8>,
     pub width: u32,

@@ -86,6 +86,7 @@ mod tests {
             png: vec![7],
             width: 1,
             height: 1,
+            ..Default::default()
         });
         let ctx = crate::theme::ui_context();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
