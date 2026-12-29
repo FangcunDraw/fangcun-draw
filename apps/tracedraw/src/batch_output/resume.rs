@@ -200,6 +200,17 @@ pub(super) fn save(
                     return publish(dir, &file, &bytes);
                 }
             } else if pdf {
+                // Another run of this recipe may have finished while we encoded.
+                // Its PDF can have a different date and ID. Verify the published
+                // bytes against its receipt before creating another checkpoint.
+                if present(&receipt_path, false)? {
+                    if !present(&output, false)? {
+                        return Err(io::Error::new(io::ErrorKind::AlreadyExists, receipt));
+                    }
+                    let actual = file_hash(&output, true)?;
+                    check_receipt(&actual)?;
+                    return Ok(actual);
+                }
                 // PDF dates and IDs vary across runs. Keep the exact bytes before
                 // issuing a v1 receipt. Never adopt an orphan, even if identical.
                 let name = checkpoint(&digest);
@@ -405,6 +416,58 @@ mod tests {
             assert_eq!(report.lines().count(), 3);
             assert!(report.contains(&format!("{digest},ok")));
             save(&dir, "sample", 2, kind, |_, _| unreachable!()).unwrap();
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_pdf_completed_during_encoding_is_verified_without_a_second_checkpoint() {
+        let root = std::env::temp_dir().join(format!("p08-pdf-overlap-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let first = b"%PDF-1.7\n/CreationDate (D:20261224000000Z)\n%%EOF";
+        let later = b"%PDF-1.7\n/CreationDate (D:20261225000000Z)\n%%EOF";
+        let digest = format!("{:x}", Sha256::digest(first));
+        for (kind, name) in [("pdf", "record-0001.pdf"), ("sheets", "sheets.pdf")] {
+            let dir = root.join(kind);
+            fs::create_dir(&dir).unwrap();
+            // Finish the other writer between the initial scan and publication.
+            save(&dir, "sample", 1, kind, |_, _| {
+                save(&dir, "sample", 1, kind, |_, _| Ok(first.to_vec()))?;
+                Ok(later.to_vec())
+            }).unwrap();
+            let state = dir.join(".batch-resume-v1");
+            assert_eq!(fs::read(dir.join(name)).unwrap(), first);
+            assert_eq!(fs::read_to_string(state.join(format!("{name}.sha256"))).unwrap(), digest);
+            assert_eq!(fs::read_dir(&state).unwrap().count(), 2, "recipe and receipt");
+            assert!(!dir.join("batch-failed-0001.csv").exists());
+            let report = fs::read_to_string(dir.join("batch.csv")).unwrap();
+            assert!(report.contains(&format!("{name},sample,{digest},ok")));
+            save(&dir, "sample", 1, kind, |_, _| unreachable!()).unwrap();
+
+            // A receipt alone, or one for different bytes, cannot stand in for a file.
+            for mismatch in [false, true] {
+                let conflict = dir.join(format!("conflict-{mismatch}"));
+                fs::create_dir(&conflict).unwrap();
+                let state = conflict.join(".batch-resume-v1");
+                let receipt = state.join(format!("{name}.sha256"));
+                let output = conflict.join(name);
+                let result = save(&conflict, "sample", 1, kind, |_, _| {
+                    fs::write(&receipt, &digest)?;
+                    if mismatch {
+                        fs::write(&output, later)?;
+                    }
+                    Ok(later.to_vec())
+                });
+                assert!(result.is_err());
+                assert_eq!(fs::read_to_string(receipt).unwrap(), digest);
+                assert_eq!(fs::read_dir(state).unwrap().count(), 2);
+                assert!(!conflict.join("batch.csv").exists());
+                if mismatch {
+                    assert_eq!(fs::read(output).unwrap(), later);
+                } else {
+                    assert!(!output.exists());
+                }
+            }
         }
         fs::remove_dir_all(root).unwrap();
     }
