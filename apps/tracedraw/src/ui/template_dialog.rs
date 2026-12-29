@@ -110,9 +110,9 @@ fn open(app: &mut App, st: &TemplateState, i: usize) -> bool {
     let Some(t) = st.list.get(i) else {
         return false;
     };
-    let name = app.next_untitled_name();
-    match templates::document(t, &name) {
-        Some(doc) => {
+    match templates::document(t, "") {
+        Some(mut doc) => {
+            doc.title = app.next_untitled_name();
             app.open_document(doc, None);
             app.show_welcome = false;
             true
@@ -135,12 +135,17 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TemplateState, close: &mut 
     let window = crate::ui::chrome::window(title).fits_each_content();
     window.show(ctx, |ui| {
         ui.set_width(width);
+        // Enter also clicks the focused button or checkbox. Only the search
+        // field, the grid and the unfocused dialog use Open as the default.
+        let focus = ui.memory(|m| m.focused());
+        let mut enter_opens = focus.is_none();
         // Search and the two lists.
         ui.horizontal_wrapped(|ui| {
-            ui.add_sized(
+            let search = ui.add_sized(
                 [width.min(380.0), 24.0],
                 egui::TextEdit::singleline(&mut st.search).hint_text(tr("tpl.search")),
             );
+            enter_opens |= focus == Some(search.id);
             let sources = [
                 (None, tr("tpl.all_templates")),
                 (Some(false), tr("tpl.built_in")),
@@ -198,6 +203,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TemplateState, close: &mut 
                                 for &i in &shown {
                                     if let Some(picked) = cell(ui, ctx, st, i, true) {
                                         st.selected = Some(i);
+                                        enter_opens = true;
                                         if picked {
                                             open_now = Some(i);
                                         }
@@ -285,12 +291,15 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TemplateState, close: &mut 
                 open_now = st.selected;
             }
         });
-        if st.selected.is_some() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if enter_opens && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             open_now = st.selected;
         }
     });
     if previous != (st.mine, st.category) {
         app.settings.template_filter = (st.mine, st.category.map(|c| c.key().to_owned()));
+    }
+    if *close {
+        return;
     }
     if let Some(i) = open_now {
         if open(app, st, i) {
@@ -492,6 +501,83 @@ mod tests {
         st.mine = None;
         st.search = "card".into();
         assert!(st.shown().len() < all && !st.shown().is_empty());
+    }
+
+    #[test]
+    fn enter_respects_the_focused_picker_control() {
+        for key in [Some("tpl.show_details"), Some("dialog.cancel"), None] {
+            let ctx = crate::theme::ui_context();
+            ctx.enable_accesskit();
+            let mut app = App::headless();
+            let before = app.docs.len();
+            let mut st = TemplateState::new();
+            st.list.truncate(1);
+            st.selected = Some(0);
+            let mut close = false;
+            let mut frame = |events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000., 900.),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    dialog(&mut app, ui.ctx(), &mut st, &mut close)
+                });
+                out.textures_delta.clear();
+                out.platform_output.accesskit_update.unwrap()
+            };
+            frame(vec![]);
+            let tree = frame(vec![]);
+            if let Some(key) = key {
+                let label = tr(key);
+                let target = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.label() == Some(label.as_str()))
+                    .expect("picker control")
+                    .0;
+                let focused = frame(vec![egui::Event::AccessKitActionRequest(
+                    egui::accesskit::ActionRequest {
+                        action: egui::accesskit::Action::Focus,
+                        target_node: target,
+                        target_tree: egui::accesskit::TreeId::ROOT,
+                        data: None,
+                    },
+                )]);
+                assert_eq!(focused.focus, target);
+            }
+            frame(vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            assert_eq!(st.selected, Some(0));
+            assert_eq!(st.details, key != Some("tpl.show_details"));
+            assert_eq!(close, key != Some("tpl.show_details"));
+            assert_eq!(app.docs.len(), before + usize::from(key.is_none()));
+        }
+    }
+
+    #[test]
+    fn an_unreadable_template_keeps_the_next_drawing_name() {
+        let mut app = App::headless();
+        let before = app.docs.len();
+        let next = app.peek_untitled_name();
+        let mut st = TemplateState::new();
+        let valid = st.list[0].source.clone();
+        st.list[0].source = Source::BuiltIn(usize::MAX);
+        assert!(!open(&mut app, &st, 0));
+        assert_eq!(app.docs.len(), before);
+        assert_eq!(app.peek_untitled_name(), next);
+        st.list[0].source = valid;
+        assert!(open(&mut app, &st, 0));
+        assert_eq!(app.doc().title, next);
+        assert_ne!(app.peek_untitled_name(), next);
     }
 
     #[test]
