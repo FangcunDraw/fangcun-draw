@@ -3228,7 +3228,9 @@ mod render_tests {
         let ctx = crate::theme::ui_context();
         let found = buttons(&ctx, app, width, Vec::new())
             .into_iter()
-            .find(|(text, _)| text == label);
+            // Accessibility nodes need not arrive in visual row order.
+            .filter(|(text, _)| text == label)
+            .min_by(|a, b| a.1.top().total_cmp(&b.1.top()));
         let Some((_, rect)) = found else {
             return false;
         };
