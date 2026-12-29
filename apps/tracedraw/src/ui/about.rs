@@ -132,6 +132,12 @@ fn fact(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui)) {
     ui.end_row();
 }
 
+/// Link to the project publishing this build. The package metadata
+/// still credits the upstream project.
+fn source_repository() -> &'static str {
+    crate::updates::RELEASES_PAGE.trim_end_matches("/releases")
+}
+
 /// Draw the About box; sets `close` when it should close.
 pub fn about_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
     let icon = brand::icon(ctx);
@@ -168,7 +174,7 @@ pub fn about_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
                     ui.label(tr("dialog.about_license_value"));
                 });
                 fact(ui, &tr("dialog.about_source_label"), |ui| {
-                    let repo = env!("CARGO_PKG_REPOSITORY");
+                    let repo = source_repository();
                     if ui
                         .link(repo)
                         .rich_tip(crate::ui::tips::pair(
@@ -216,6 +222,11 @@ pub fn about_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn about_links_to_the_source_of_fangcun_draw() {
+        assert_eq!(source_repository(), "https://github.com/FangcunDraw/fangcun-draw");
+    }
 
     #[test]
     fn the_about_box_draws_on_the_welcome_screen() {
