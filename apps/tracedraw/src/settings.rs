@@ -3550,6 +3550,8 @@ impl Default for ToolPrefs {
 #[serde(default)]
 pub struct ViewPrefs {
     pub grid: bool,
+    /// Show the grid's axis controls when the grid is visible.
+    pub grid_axis_controls: bool,
     pub guides: bool,
     pub page_border: bool,
     /// The page's shadow, apart from its border (#1906).
@@ -3577,6 +3579,7 @@ impl Default for ViewPrefs {
     fn default() -> Self {
         ViewPrefs {
             grid: false,
+            grid_axis_controls: false,
             guides: true,
             page_border: true,
             page_shadow: true,
