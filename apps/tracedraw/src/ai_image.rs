@@ -1443,6 +1443,8 @@ pub struct ImageSession {
     pub status: ImageStatus,
     /// Newest first.
     pub results: Vec<GenImage>,
+    /// Per drawing. Two starts can share a clock tick or produce identical pixels.
+    pub(crate) picture_batch: u64,
     pub(crate) generation_started: Option<web_time::Instant>,
     pub(crate) queue_summary: String,
     /// The candidate previewed in Results. Previewing never changes the drawing.
@@ -1545,6 +1547,7 @@ impl Default for ImageSession {
             info: false,
             status: ImageStatus::default(),
             results: Vec::new(),
+            picture_batch: 0,
             generation_started: None,
             queue_summary: String::new(),
             result_index: 0,

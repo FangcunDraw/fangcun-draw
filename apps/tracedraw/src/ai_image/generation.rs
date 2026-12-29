@@ -75,6 +75,7 @@ impl App {
     pub(super) fn begin_picture_rounds(&mut self, requests: usize, rounds: u8, per_round: u8) {
         crate::ai_gallery::history::record(self);
         self.ai_image_begin(requests);
+        self.ai_image.picture_batch = self.ai_image.picture_batch.wrapping_add(1);
         self.ai_image.generation_started = Some(web_time::Instant::now());
         let prompt = if self.ai_image.mode == Mode::Remix {
             &self.ai_image.remix_prompt
@@ -134,6 +135,19 @@ impl App {
 mod tests {
     use super::super::{ImageStatus, LinkJob, PendingLink};
     use super::*;
+
+    #[test]
+    fn only_new_picture_batches_change_the_result_identity() {
+        let mut app = App::headless();
+        let before = app.ai_image.picture_batch;
+        app.begin_picture_rounds(3, 3, 1);
+        let started = app.ai_image.picture_batch;
+        assert_ne!(started, before);
+        app.ai_image_begin(1);
+        assert_eq!(app.ai_image.picture_batch, started);
+        app.begin_pictures(1, 1);
+        assert_ne!(app.ai_image.picture_batch, started);
+    }
 
     #[test]
     fn only_picture_requests_capture_queue_prompts() {

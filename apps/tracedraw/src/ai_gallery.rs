@@ -90,6 +90,8 @@ pub struct Gallery {
     /// The parameters of the order that is on its way (none when no
     /// order is running).
     order: Option<GenParams>,
+    /// Identity of the picture batch seen on the last sync.
+    picture_batch: u64,
     /// A mark of each picture in the list, to tell one list of
     /// pictures from another.
     marks: Vec<u64>,
@@ -110,6 +112,7 @@ impl Default for Gallery {
         Gallery {
             batch: GenParams::default(),
             order: None,
+            picture_batch: 0,
             marks: Vec::new(),
             restored: Vec::new(),
             compare: None,
@@ -156,7 +159,11 @@ impl Gallery {
             // panel as it is now.
             self.order = Some(panel_params(app));
         }
-        if marks != self.marks {
+        // A locked seed can reproduce the entire list between syncs.
+        // An order rejected before generation starts still owns no pictures.
+        let new_order = self.order.is_some() && self.picture_batch != app.ai_image.picture_batch;
+        self.picture_batch = app.ai_image.picture_batch;
+        if marks != self.marks || new_order {
             let was_empty = self.marks.is_empty();
             self.restored.clear();
             self.marks = marks;
@@ -595,6 +602,39 @@ mod tests {
         app.ai_image.results = vec![picture(10), picture(30)];
         g.sync(&app);
         assert_eq!(g.batch.prompt, "a cat");
+    }
+
+    #[test]
+    fn identical_pictures_use_the_new_orders_prompt_only_after_generation_starts() {
+        let mut app = App::headless();
+        let mut g = Gallery::default();
+        let params = |prompt: &str| GenParams {
+            prompt: prompt.into(),
+            ..Default::default()
+        };
+        app.ai_image.picture_batch = 1;
+        g.begin_order(params("first"));
+        app.ai_image.results = vec![picture(10)];
+        g.sync(&app);
+        let copy = picture(10);
+        g.restored(&copy, params("restored"));
+        app.ai_image.results.push(copy);
+
+        // Validation rejected this order. Both original prompts still apply.
+        g.begin_order(params("rejected"));
+        g.sync(&app);
+        assert_eq!(g.params_for(0).prompt, "first");
+        assert_eq!(g.params_for(1).prompt, "restored");
+
+        // No empty grid was drawn between orders. Every picture matches.
+        g.begin_order(params("second"));
+        app.ai_image.picture_batch = 2;
+        app.ai_image.results = vec![picture(10), picture(10)];
+        g.sync(&app);
+        app.ai_image.prompt = "edited".into();
+        g.sync(&app);
+        assert_eq!(g.params_for(0).prompt, "second");
+        assert_eq!(g.params_for(1).prompt, "second");
     }
 
     /// The pictures of one order that come one after another all carry

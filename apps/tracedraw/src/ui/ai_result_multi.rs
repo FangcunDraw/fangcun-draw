@@ -83,7 +83,9 @@ pub(super) fn panel(
         })
         .collect();
     let visible: Vec<_> = pictures.iter().map(|(i, t)| (*i, t.id())).collect();
-    let signature = key.with(&visible);
+    // A locked seed can reuse every texture after a new generation, even
+    // when the grid was hidden while the previous results were cleared.
+    let signature = key.with((app.ai_image.picture_batch, &visible));
     if ui.data(|d| d.get_temp::<Id>(key)) != Some(signature) {
         ui.data_mut(|d| {
             d.insert_temp(key, signature);
@@ -527,6 +529,47 @@ mod tests {
             out.textures_delta.clear();
             app.ai_image.results.swap(0, 2);
         }
+    }
+
+    #[test]
+    fn identical_pictures_in_a_new_batch_require_a_fresh_selection_and_confirmation() {
+        use crate::ai_image::ResultFilter;
+        let mut app = sample();
+        app.ai_image.picture_batch = 1;
+        let ctx = crate::theme::ui_context();
+        let key = id(&app);
+        let confirm = key.with("discard_confirm");
+        let frame = |app: &mut App| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                super::super::results(app, ui);
+            });
+            out.textures_delta.clear();
+        };
+        ctx.data_mut(|d| d.insert_temp(key, true));
+        frame(&mut app);
+        let set = BTreeSet::from([0usize, 2]);
+        ctx.data_mut(|d| {
+            d.insert_temp(key, set.clone());
+            d.insert_temp(confirm, set.clone());
+        });
+        frame(&mut app);
+        let read = |id| ctx.data(|d| d.get_temp::<BTreeSet<usize>>(id));
+        assert_eq!(read(key), Some(set.clone()));
+        assert_eq!(read(confirm), Some(set));
+
+        // Failed hides the grid. The next run returns the very same PNGs.
+        app.ai_image.result_filter = ResultFilter::Failed;
+        let pictures = std::mem::take(&mut app.ai_image.results);
+        app.ai_image.picture_batch = 2;
+        frame(&mut app);
+        app.ai_image.results = pictures;
+        frame(&mut app);
+        app.ai_image.result_filter = ResultFilter::All;
+        frame(&mut app);
+        assert_eq!(read(key), Some(BTreeSet::new()));
+        assert_eq!(read(confirm), None);
+        assert_eq!(app.ai_image.results.len(), 3);
+        assert!(app.ai_image.sent.is_empty());
     }
 
     #[test]
