@@ -1,0 +1,178 @@
+//! Active-page trim size and document-wide bleed in Document Options.
+use crate::app::{App, Units};
+use crate::i18n::tr;
+use crate::ui::{
+    dialogs,
+    field::NumField,
+    keynav::ComboBox,
+    panel_style,
+    tips::{pair, RichTip},
+};
+use egui::Ui;
+use tracedraw_core::{geometry::Size, Command};
+
+fn converted(units: Units, value: f64, minimum: f64) -> Option<f64> {
+    let mm = units.to_mm(value);
+    mm.is_finite().then_some(mm.max(minimum))
+}
+
+fn dimension(
+    ui: &mut Ui,
+    units: Units,
+    label: &str,
+    tip: &str,
+    mm: f64,
+    minimum: f64,
+) -> Option<f64> {
+    let mut value = units.from_mm(mm);
+    let caption = ui.label(tr(label));
+    let response = ui
+        .add_sized(
+            [ui.available_width().min(150.0), 22.0],
+            NumField::new(&mut value)
+                .speed(0.1)
+                .max_decimals(6)
+                .suffix(format!(" {}", units.short())),
+        )
+        .labelled_by(caption.id)
+        .rich_tip(pair(label, tip));
+    response
+        .changed()
+        .then(|| converted(units, value, minimum))
+        .flatten()
+}
+
+fn resize(app: &mut App, size: Size) {
+    if size != app.page_size() {
+        app.resize_pages_about_centre(&[app.page], size, "Page Size");
+    }
+}
+
+fn set_bleed(app: &mut App, bleed: f64) {
+    if bleed != app.doc().metadata.bleed {
+        let mut metadata = app.doc().metadata.clone();
+        metadata.bleed = bleed;
+        app.run(Command::SetMetadata { metadata });
+    }
+}
+
+pub(super) fn card(app: &mut App, ui: &mut Ui) {
+    panel_style::panel_card().show(ui, |ui| {
+        panel_style::section_title(ui, &tr("options.trim_spec"));
+        let mut size = app.page_size();
+        let saved = &app.settings.page_sizes;
+        let current = dialogs::paper_name(size, saved).unwrap_or_else(|| tr("options.custom_size"));
+        let caption = ui.label(tr("options.size"));
+        ComboBox::from_id_salt("trim_preset")
+            .selected_text(current.clone())
+            .width(ui.available_width().min(230.0))
+            .truncate()
+            .show_ui(ui, |ui| {
+                if let Some((_, paper)) = dialogs::paper_preset_menu(ui, &current, saved) {
+                    size = if size.width > size.height {
+                        Size::new(paper.width.max(paper.height), paper.width.min(paper.height))
+                    } else {
+                        paper
+                    };
+                }
+            })
+            .response
+            .labelled_by(caption.id)
+            .rich_tip(pair("options.size", "options.size_tip"));
+        if let Some(w) = dimension(
+            ui,
+            app.units,
+            "dialog.width",
+            "dialog.page_width_desc",
+            size.width,
+            1.0,
+        ) {
+            size.width = w;
+        }
+        if let Some(h) = dimension(
+            ui,
+            app.units,
+            "dialog.height",
+            "dialog.page_height_desc",
+            size.height,
+            1.0,
+        ) {
+            size.height = h;
+        }
+        resize(app, size);
+        ui.checkbox(&mut app.show_page_border, tr("options.show_page_border"))
+            .rich_tip(pair(
+                "options.show_page_border",
+                "options.show_page_border_tip",
+            ));
+        ui.separator();
+        if let Some(b) = dimension(
+            ui,
+            app.units,
+            "options.bleed",
+            "options.bleed_tip",
+            app.doc().metadata.bleed,
+            0.0,
+        ) {
+            set_bleed(app, b);
+        }
+        ui.checkbox(&mut app.show_bleed, tr("options.show_bleed"))
+            .rich_tip(pair("options.show_bleed", "options.show_bleed_tip"));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn print_units_and_independent_undo_steps() {
+        assert_eq!(converted(Units::Inches, 1.0, 1.0), Some(25.4));
+        assert_eq!(converted(Units::Millimeters, -1.0, 1.0), Some(1.0));
+        assert_eq!(converted(Units::Millimeters, -1.0, 0.0), Some(0.0));
+        assert_eq!(converted(Units::Inches, f64::INFINITY, 0.0), None);
+        let mut app = App::headless();
+        let old = app.page_size();
+        let bleed = app.doc().metadata.bleed;
+        let size = Size::new(101.6, 152.4);
+        assert_ne!(old, size);
+        assert_eq!(
+            dialogs::paper_name(Size::new(210.0, 297.0), &[]).as_deref(),
+            Some("A4")
+        );
+        resize(&mut app, size);
+        let new_bleed = converted(Units::Centimeters, 0.35, 0.0).unwrap();
+        assert!((new_bleed - 3.5).abs() < 1e-9);
+        set_bleed(&mut app, new_bleed);
+        assert_eq!(app.doc().metadata.bleed, new_bleed);
+        app.undo();
+        assert_eq!(app.doc().metadata.bleed, bleed);
+        assert_eq!(app.page_size(), size);
+        app.undo();
+        assert_eq!(app.page_size(), old);
+    }
+
+    #[test]
+    fn narrow_card_renders_without_editing() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts_bundled(&ctx);
+        let mut app = App::headless();
+        let revision = app.engine.revision();
+        for width in [180.0, 240.0, 340.0] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 700.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                card(&mut app, ui);
+                assert!(ui.min_rect().width() <= width + 1.0);
+            });
+            out.textures_delta.clear();
+            assert!(!out.shapes.is_empty());
+            assert_eq!(app.engine.revision(), revision);
+        }
+    }
+}

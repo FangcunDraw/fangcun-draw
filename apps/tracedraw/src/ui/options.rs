@@ -8763,38 +8763,10 @@ fn background_page(app: &mut App, ui: &mut Ui) {
     ));
 }
 
-fn bleed_page(app: &mut App, ui: &mut Ui) {
-    let mut md = app.doc().metadata.clone();
-    grid("bleed").show(ui, |ui| {
-        row_label(ui, &tr("options.bleed"));
-        crate::ui::tips::tip_over(
-            ui,
-            crate::ui::tips::pair("options.bleed", "options.bleed_tip"),
-            |ui| {
-                let mut b = app.units.from_mm(md.bleed);
-                if ui
-                    .add_sized(
-                        [100.0, 22.0],
-                        crate::ui::field::NumField::new(&mut b)
-                            .speed(0.1)
-                            .max_decimals(3)
-                            .suffix(format!(" {}", app.units.short())),
-                    )
-                    .changed()
-                {
-                    md.bleed = app.units.to_mm(b).max(0.0);
-                    app.run(Command::SetMetadata { metadata: md });
-                };
-            },
-        );
+mod page_spec;
 
-        ui.end_row();
-    });
-    ui.checkbox(&mut app.show_bleed, tr("options.show_bleed"))
-        .rich_tip(crate::ui::tips::pair(
-            "options.show_bleed",
-            "options.show_bleed_tip",
-        ));
+fn bleed_page(app: &mut App, ui: &mut Ui) {
+    page_spec::card(app, ui);
     // Over the drawing instead of under it (#4527).
     ui.checkbox(&mut app.settings.bleed_above, tr("menu.view.bleed_above"))
         .rich_tip(crate::ui::tips::pair(

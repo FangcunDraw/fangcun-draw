@@ -3989,6 +3989,7 @@ options.baseline_start = "從頂端開始："
 options.bitmap = "點陣圖"
 options.bitmap_tracing = "點陣圖描繪"
 options.bleed = "出血："
+options.trim_spec = "目前頁面裁切尺寸與文件出血"
 options.bleed_page = "出血"
 options.browse = "瀏覽..."
 options.bitmap_editor = "點陣圖編輯器（「編輯點陣圖」在其中開啟影像）：" # mt
