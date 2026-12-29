@@ -2,6 +2,7 @@
 //! Never carry object IDs, expanded variables or approval across tabs.
 use super::{choose, App, Scope};
 use crate::i18n::tr;
+use crate::ui::btn_icons::Ib;
 use crate::ui::tips::RichTip;
 use std::collections::{HashSet, VecDeque};
 
@@ -130,7 +131,7 @@ pub(super) fn controls(app: &mut App, ui: &mut egui::Ui, blocked: bool) {
                 app.drawing_title(index)
             );
             if ui
-                .add_enabled(ready, egui::Button::new(label).wrap())
+                .add_enabled(ready, Ib::with_text("assistant.input_submit", label))
                 .rich_tip(tr("assistant.scope_review_hint"))
                 .clicked()
             {
@@ -139,7 +140,7 @@ pub(super) fn controls(app: &mut App, ui: &mut egui::Ui, blocked: bool) {
             }
         }
         if ui
-            .add(egui::Button::new(tr("assistant.scope_end")).wrap())
+            .add(Ib::with_text("assistant.preview_cancel", tr("assistant.scope_end")))
             .rich_tip(tr("assistant.scope_end"))
             .clicked()
         {
