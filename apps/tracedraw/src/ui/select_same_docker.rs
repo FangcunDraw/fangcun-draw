@@ -108,7 +108,11 @@ fn record(response: &Response, key: &'static str) {
 
 /// Draw in the docker's scroll area. Matching only runs on an explicit click.
 pub fn select_same(app: &mut App, ui: &mut Ui) {
-    ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+    // Keep the column widths and click targets fixed as the rows spread out.
+    let row_gap =
+        super::panel_style::row_gap() * app.settings.panels.density.control_multiplier() as f32;
+    let spacing = egui::vec2(8.0, row_gap);
+    ui.spacing_mut().item_spacing = spacing;
     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
     let references = app.selection.len();
     let smart_id = ui.id().with("select.smart");
@@ -179,7 +183,7 @@ pub fn select_same(app: &mut App, ui: &mut Ui) {
             .num_columns(2)
             .min_col_width(column_width)
             .max_col_width(column_width)
-            .spacing(egui::vec2(8.0, 4.0))
+            .spacing(spacing)
             .show(ui, |ui| {
                 check(ui, &mut options.fill, "same.fill", column_width);
                 check(ui, &mut options.kind, "same.kind", column_width);
@@ -642,6 +646,34 @@ mod tests {
         );
         draw(&ctx, &mut other, 300.0, vec![button(false)]);
         assert_eq!(other.selection, previous);
+    }
+
+    #[test]
+    fn density_changes_the_attribute_gaps_in_one_and_two_columns() {
+        use crate::panel_density::Density;
+
+        crate::i18n::with_thread_language("en", || {
+            let mut app = App::headless();
+            for (width, next) in [(180.0, "same.kind"), (360.0, "same.stroke_color")] {
+                let ctx = crate::theme::ui_context();
+                for (density, gap) in [
+                    (Density::Compact, 2.0),
+                    (Density::Standard, 4.0),
+                    (Density::Comfortable, 6.0),
+                ] {
+                    app.settings.panels.density = density;
+                    let bounds = draw(&ctx, &mut app, width, Vec::new());
+                    let fill = control(&ctx, "same.fill").0;
+                    let below = control(&ctx, next).0;
+                    assert!(bounds.right() <= width + 1.0, "{width}: {bounds:?}");
+                    assert!((fill.height() - 32.0).abs() <= 0.5);
+                    assert!(
+                        (below.top() - fill.bottom() - gap).abs() <= 0.5,
+                        "{width}, {density:?}: {fill:?}, {below:?}"
+                    );
+                }
+            }
+        });
     }
 
     #[test]
