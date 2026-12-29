@@ -301,6 +301,9 @@ impl GridGeom {
     pub fn snap_line(&self, p: Point, tol: f64) -> Option<Point> {
         let (u, v) = self.to_uv(p);
         let sin = self.skew_sine();
+        // On skew axes, changing u alone also moves along the line.
+        // Keep the component parallel to that line by adjusting v, and vice versa.
+        let cos = self.axes[0].dir.dot(self.axes[1].dir);
         let mut best: Option<(f64, Point)> = None;
         let mut take = |d: f64, q: Point| {
             if d <= tol && best.is_none_or(|b| d < b.0) {
@@ -308,10 +311,10 @@ impl GridGeom {
             }
         };
         if let Some(nu) = self.axes[0].nearest(u, true) {
-            take((u - nu).abs() * sin, self.from_uv(nu, v));
+            take((u - nu).abs() * sin, self.from_uv(nu, v + (u - nu) * cos));
         }
         if let Some(nv) = self.axes[1].nearest(v, true) {
-            take((v - nv).abs() * sin, self.from_uv(u, nv));
+            take((v - nv).abs() * sin, self.from_uv(u + (v - nv) * cos, nv));
         }
         if self.third {
             // Lines u/s0 - v/s1 = k through the cell corners.
@@ -508,6 +511,53 @@ mod tests {
         assert_eq!(geo.snap_axis_value(0.1, true, 1.0), None);
         let (u, v) = geo.to_uv(up);
         assert!((u - 10.0).abs() < 1e-9 && (v - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn oblique_grid_snaps_perpendicularly_within_the_live_screen_radius() {
+        let mut app = crate::app::App::headless();
+        let mut metadata = app.doc().metadata.clone();
+        let (_, grid) = crate::ui::grid_docker::builtin_presets()
+            .into_iter()
+            .find(|(_, grid)| grid.kind == GridKind::Oblique)
+            .expect("oblique preset");
+        metadata.grid = grid;
+        app.run(tracedraw_core::Command::SetMetadata { metadata });
+        app.snap.grid = true;
+        app.view.zoom = 4.0;
+        let geo = app.grid_geom();
+        // Each point is 1.2 mm along an axis but only 0.849 mm from its line.
+        for (p, along) in [
+            (geo.from_uv(11.2, -2.0), geo.axes[1].dir),
+            (geo.from_uv(14.0, -6.2), geo.axes[0].dir),
+        ] {
+            app.settings.snap.threshold_px = 3.0;
+            assert!(app.angled_grid_snap(p).is_none());
+            app.settings.snap.threshold_px = 4.0;
+            let delta = app.angled_grid_snap(p).expect("line in range") - p;
+            assert!(delta.dot(along).abs() < 1e-9);
+            assert!((delta.hypot() - 1.2 * std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-9);
+            assert!(delta.hypot() * f64::from(app.view.zoom) <= app.settings.snap.threshold_px);
+        }
+    }
+
+    #[test]
+    fn reversed_skew_axes_preserve_perpendicular_and_third_line_snaps() {
+        let geo = geom(&GridSettings {
+            mode: GridMode::Advanced,
+            kind: GridKind::Custom,
+            angle_x: 0.0,
+            angle_y: -135.0,
+            third_axis: true,
+            ..Default::default()
+        });
+        let p = geo.from_uv(-1.2, 4.0);
+        let q = geo.snap_line(p, 1.0).expect("first family");
+        assert!(geo.to_uv(q).0.abs() < 1e-9);
+        assert!((q - p).dot(geo.axes[1].dir).abs() < 1e-9);
+        let p = geo.from_uv(3.0, 3.1);
+        let (u, v) = geo.to_uv(geo.snap_line(p, 0.2).expect("third direction"));
+        assert!((u - v).abs() < 1e-9);
     }
 
     #[test]
