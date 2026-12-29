@@ -6315,6 +6315,7 @@ impl App {
     }
 
     pub fn keyboard(&mut self, ctx: &egui::Context) {
+        crate::ui::assistant_docker::escape::release(ctx);
         // The pen's pressure, which the raw input hook read from this
         // frame's touch events, before the tools see the pointer (#850).
         self.pen_pressure = crate::pen::pressure(ctx);
@@ -6522,8 +6523,9 @@ impl App {
                 return;
             }
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                // The dialog owns this press, even if closing reveals a preview.
+                ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
                 if matches!(self.dialog, crate::ui::dialogs::Dialog::ConfirmClose) {
-                    ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
                     self.dialog = crate::ui::dialogs::Dialog::None;
                     self.answer_close_question(crate::unsaved_changes_guard::Choice::Cancel);
                     return;
@@ -6534,7 +6536,6 @@ impl App {
                 // does. The key is taken, or the dialog come back closed
                 // on the same Esc (#4289).
                 if let Some(back) = self.dialog_return.take() {
-                    ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
                     self.dialog = *back;
                 }
                 // Esc is Cancel for the options dialogs.
@@ -7331,6 +7332,11 @@ impl App {
         // Esc with a crop area waiting only clears it.
         if pressed(Key::Escape, Modifiers::NONE)
             && !egui::Popup::is_any_open(ctx)
+            && !crate::ui::assistant_docker::escape::reserve(
+                self,
+                ctx,
+                first_pressed(Key::Escape, Modifiers::NONE),
+            )
             && self.crop_area.take().is_none()
         {
             // A curve being drawn is finished as it stands, the segment
