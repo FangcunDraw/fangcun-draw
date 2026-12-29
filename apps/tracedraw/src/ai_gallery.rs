@@ -12,6 +12,7 @@
 //! and nothing is billed until the user presses Generate.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use crate::ai_image::{
     Aspect, GenImage, ImageGenMode, ImageProvider, ImageResolution, Mode, SourceImage, VectorEngine,
@@ -95,7 +96,10 @@ pub struct Gallery {
     /// A mark of each picture in the list, to tell one list of
     /// pictures from another.
     marks: Vec<u64>,
-    restored: Vec<Option<GenParams>>,
+    // Derived pictures share their source's parameters, including any large reference.
+    restored: Vec<Option<Arc<GenParams>>>,
+    /// Follow the source of a pending upscale through discards, even for identical PNGs.
+    pub(crate) upscale_source: Option<usize>,
     /// The picture the one shown is compared with.
     pub compare: Option<usize>,
     /// The enlarged window is open.
@@ -115,6 +119,7 @@ impl Default for Gallery {
             picture_batch: 0,
             marks: Vec::new(),
             restored: Vec::new(),
+            upscale_source: None,
             compare: None,
             enlarged: false,
             zoom: 1.0,
@@ -128,14 +133,23 @@ impl Gallery {
     pub(crate) fn params_for(&self, index: usize) -> GenParams {
         self.restored
             .get(index)
-            .and_then(Option::as_ref)
+            .and_then(Option::as_deref)
             .unwrap_or(&self.batch)
             .clone()
     }
 
     pub(crate) fn restored(&mut self, image: &GenImage, params: GenParams) {
+        self.append(image, Some(Arc::new(params)));
+    }
+
+    pub(crate) fn upscaled(&mut self, image: &GenImage, source: usize) {
+        let params = self.restored.get(source).cloned().flatten();
+        self.append(image, params);
+    }
+
+    fn append(&mut self, image: &GenImage, params: Option<Arc<GenParams>>) {
         self.restored.resize(self.marks.len(), None);
-        self.restored.push(Some(params));
+        self.restored.push(params);
         self.marks.push(picture_mark(image));
         self.compare = None;
     }
@@ -161,9 +175,12 @@ impl Gallery {
         }
         // A locked seed can reproduce the entire list between syncs.
         // An order rejected before generation starts still owns no pictures.
-        let new_order = self.order.is_some() && self.picture_batch != app.ai_image.picture_batch;
+        let new_batch = self.picture_batch != app.ai_image.picture_batch;
+        let changed = marks != self.marks;
         self.picture_batch = app.ai_image.picture_batch;
-        if marks != self.marks || new_order {
+        if changed || (new_batch && self.order.is_some()) {
+            // A/B previews advance the batch without replacing the gallery.
+            self.upscale_source = None;
             let was_empty = self.marks.is_empty();
             self.restored.clear();
             self.marks = marks;
@@ -248,10 +265,12 @@ impl Gallery {
                 self.restored.remove(thrown);
             }
         }
-        match self.compare {
-            Some(c) if c == thrown => self.compare = None,
-            Some(c) if c > thrown => self.compare = Some(c - 1),
-            _ => {}
+        for slot in [&mut self.compare, &mut self.upscale_source] {
+            match *slot {
+                Some(i) if i == thrown => *slot = None,
+                Some(i) if i > thrown => *slot = Some(i - 1),
+                _ => {}
+            }
         }
         index_after_discard(shown, thrown, count)
     }
@@ -483,6 +502,23 @@ mod tests {
         });
         throw_away(&mut app, 0);
         assert_eq!(gallery(|g| g.params_for(0).prompt), "first");
+    }
+
+    #[test]
+    fn upscaled_picture_shares_and_keeps_the_restored_parameters() {
+        let mut g = Gallery::default();
+        let params = GenParams {
+            prompt: "restored".into(),
+            ..Default::default()
+        };
+        g.restored(&picture(1), params);
+        g.upscaled(&picture(2), 0);
+        assert!(Arc::ptr_eq(
+            g.restored[0].as_ref().unwrap(),
+            g.restored[1].as_ref().unwrap()
+        ));
+        assert_eq!(g.discard(0, 1, 2), Some(0));
+        assert_eq!(g.params_for(0).prompt, "restored");
     }
 
     fn picture(size: u32) -> GenImage {
