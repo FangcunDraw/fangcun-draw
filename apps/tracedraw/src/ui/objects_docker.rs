@@ -107,7 +107,7 @@ struct Actions {
     /// Every object row of the list, top to bottom (laid out or not), for
     /// Shift+click's range (#2483).
     row_order: Vec<ShapeId>,
-    /// Every layer row drawn, top to bottom as they show, for
+    /// Every listed layer, including rows out of sight, top to bottom for
     /// Shift+click's range (#3966).
     layer_order: Vec<LayerId>,
     /// The selection as a set: each row asks whether its object is
@@ -1054,9 +1054,13 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
             if page_open {
                 act.row_page = Some(page.id);
                 let count = page.layers.len();
+                let mut skip = RowSkip::layers(app, ui, &act, count);
                 for (i, layer) in sorting::rows(&page.layers, order)
                     .filter(|(_, l)| matches(l))
                 {
+                    if skip.as_mut().is_some_and(|run| run.skip_layer(ui, &mut act, layer.id)) {
+                        continue;
+                    }
                     let place = Place {
                         index: i,
                         count,
@@ -1065,6 +1069,9 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
                         page: Some(page.id),
                     };
                     layer_rows(app, ui, layer, colors.get(&layer.id).copied(), place, active, &mut act);
+                }
+                if let Some(mut run) = skip {
+                    run.flush(ui);
                 }
                 // The page's own guidelines (#1928).
                 if !filtering {
@@ -1095,9 +1102,13 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
         }
         if master_open && (!filtering || master_hit) {
             let count = doc.master.len();
+            let mut skip = RowSkip::layers(app, ui, &act, count);
             for (i, layer) in sorting::rows(&doc.master, order)
                 .filter(|(_, l)| l.page_range.is_none() && matches(l))
             {
+                if skip.as_mut().is_some_and(|run| run.skip_layer(ui, &mut act, layer.id)) {
+                    continue;
+                }
                 let place = Place {
                     index: i,
                     count,
@@ -1106,6 +1117,9 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
                     page: None,
                 };
                 layer_rows(app, ui, layer, colors.get(&layer.id).copied(), place, active, &mut act);
+            }
+            if let Some(mut run) = skip {
+                run.flush(ui);
             }
             if !filtering {
                 let objects = doc.master.iter().find(|l| l.guides);
@@ -1148,9 +1162,13 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
                     });
                 }
                 let count = doc.master.len();
+                let mut skip = RowSkip::layers(app, ui, &act, count);
                 for (i, layer) in sorting::rows(&doc.master, order)
                     .filter(|(_, l)| l.page_range.is_some() && matches(l))
                 {
+                    if skip.as_mut().is_some_and(|run| run.skip_layer(ui, &mut act, layer.id)) {
+                        continue;
+                    }
                     layer_rows(
                         app,
                         ui,
@@ -1166,6 +1184,9 @@ pub fn objects(app: &mut App, ui: &mut Ui) -> Option<egui::Id> {
                         active,
                         &mut act,
                     );
+                }
+                if let Some(mut run) = skip {
+                    run.flush(ui);
                 }
             }
         }
@@ -1811,7 +1832,7 @@ fn layer_rows(
     }
 }
 
-/// Layers with at least this many objects lay out runs of rows out of
+/// Lists with at least this many entries lay out runs of rows out of
 /// sight together (#4521).
 const SKIP_RUNS_FROM: usize = 200;
 
@@ -1825,8 +1846,8 @@ thread_local! {
     static NO_SKIP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A run of object rows out of sight, laid out together when a row in
-/// sight (or the layer's end) comes (#4521).
+/// A run of equal-height rows out of sight, laid out together when a
+/// row in sight (or the end of the list) comes (#4521).
 struct RowSkip {
     /// A row's height and the space from one row's top to the next.
     height: f32,
@@ -1838,8 +1859,39 @@ struct RowSkip {
 }
 
 impl RowSkip {
+    /// In Layers Only every layer consumes one row and one automatic ID.
+    /// Keep the full widget tree for editing, focus, drags and accessibility.
+    fn layers(app: &App, ui: &Ui, act: &Actions, count: usize) -> Option<Self> {
+        #[cfg(test)]
+        if NO_SKIP.with(|n| n.get()) {
+            return None;
+        }
+        if !app.settings.objects_layers_only
+            || count < SKIP_RUNS_FROM
+            || act.scroll_to.is_some()
+            || !act.drag_open.is_empty()
+            // A row registers ROW_DRAG on the first drag frame and keeps
+            // it through release. Scrolling can skip rows on later frames.
+            || ui.ctx().drag_started_id().is_some()
+            || ui.data(|d| d.get_temp::<RowDrag>(egui::Id::new(ROW_DRAG)).is_some())
+            || inline_rename_target(ui.ctx()).is_some()
+            || egui::Popup::is_any_open(ui.ctx())
+            || ui.input(|i| i.key_pressed(egui::Key::Tab))
+            || ui.memory(|m| m.options.screen_reader || m.focused().is_some())
+            || ui.ctx()
+                .accesskit_node_builder(egui::accesskit_root_id(), |_| ())
+                .is_some()
+        {
+            return None;
+        }
+        Some(Self::fixed(ui, ROW_H))
+    }
+
     fn new(ui: &Ui, thumb_size: f32) -> Self {
-        let height = (thumb_size + 6.0).max(ROW_H);
+        Self::fixed(ui, (thumb_size + 6.0).max(ROW_H))
+    }
+
+    fn fixed(ui: &Ui, height: f32) -> Self {
         let step = height + ui.spacing().item_spacing.y;
         let clip = ui.clip_rect();
         Self {
@@ -1853,11 +1905,24 @@ impl RowSkip {
     /// Whether the row of `s` lies out of sight and opens nothing, so it
     /// waits with the run instead of being laid out on its own.
     fn skips(&mut self, ui: &Ui, app: &App, s: &Shape) -> bool {
-        let top = ui.cursor().top() + self.pending as f32 * self.step;
-        let out = top + self.height < self.shown.0 || top > self.shown.1;
         let opens = matches!(s.kind, ShapeKind::Group { .. } | ShapeKind::ClipFrame { .. })
             && app.objects_open_groups.contains(&s.id);
-        if out && !opens {
+        !opens && self.skip_hidden(ui)
+    }
+
+    /// Keep skipped layers in the same order as those added by layer_rows.
+    fn skip_layer(&mut self, ui: &mut Ui, act: &mut Actions, id: LayerId) -> bool {
+        if self.skip_hidden(ui) {
+            act.layer_order.push(id);
+            return true;
+        }
+        self.flush(ui);
+        false
+    }
+
+    fn skip_hidden(&mut self, ui: &Ui) -> bool {
+        let top = ui.cursor().top() + self.pending as f32 * self.step;
+        if top + self.height < self.shown.0 || top > self.shown.1 {
             self.pending += 1;
             true
         } else {
@@ -7309,6 +7374,99 @@ pub(crate) mod tests {
             assert_eq!(each, runs, "the same rows, places and ids at {offset}");
             assert_eq!(h_each, h_runs, "the list as tall at {offset}");
         }
+    }
+
+    #[test]
+    fn layers_only_keeps_the_order_height_and_ids_of_ten_thousand_rows() {
+        let mut app = App::headless();
+        app.settings.objects_layers_only = true;
+        app.objects_master_closed = true;
+        app.objects_ranges_closed = true;
+        let frame = |app: &mut App, offset: f32, reader: bool| {
+            let mut result = None;
+            with_ui(|ui| {
+                ui.memory_mut(|m| m.options.screen_reader = reader);
+                ui.data_mut(|d| {
+                    d.insert_temp(egui::Id::new("objects_layer_order"), sorting::Order::Name)
+                });
+                let out = egui::ScrollArea::vertical()
+                    .max_height(500.)
+                    .auto_shrink([false, false])
+                    .vertical_scroll_offset(offset)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        // Both ends stay in the batch selection even when out of sight.
+                        assert!(objects(app, ui).is_some());
+                        ui.next_auto_id()
+                    });
+                let key = egui::Id::new("objects_layer_rows_drawn");
+                let drawn = ui
+                    .data(|d| d.get_temp::<Vec<(LayerId, Rect)>>(key))
+                    .expect("layer drop targets");
+                result = Some((
+                    app.objects_layer_rows.clone(),
+                    out.content_size.y,
+                    out.inner,
+                    drawn.len(),
+                ));
+            });
+            result.expect("list")
+        };
+        for count in [250, 10_000] {
+            let mut doc = app.doc().clone();
+            doc.pages[0].layers = (0..count)
+                .map(|i| Layer::new(LayerId(10_000 + i), format!("Layer {i:05}")))
+                .collect();
+            app.engine.replace(doc);
+            app.selected_layers = vec![LayerId(10_000), LayerId(10_000 + count - 1)];
+            let mut layout = None;
+            for first in [0, count / 2, count - 20] {
+                let offset = first as f32 * ROW_H;
+                let (rows, height, next, drawn) = frame(&mut app, offset, false);
+                assert!(drawn < 32, "only the window and nearby rows, got {drawn}");
+                assert!(rows.iter().any(|(id, _)| *id == LayerId(10_000 + first)));
+                for pair in rows.windows(2) {
+                    assert_eq!(pair[1].0.raw(), pair[0].0.raw() + 1);
+                    assert_eq!(pair[1].1.top() - pair[0].1.top(), ROW_H);
+                }
+                assert!(height >= count as f32 * ROW_H);
+                assert_eq!(*layout.get_or_insert((height, next)), (height, next));
+                if count == 250 {
+                    let (all, full_height, full_next, full_drawn) = frame(&mut app, offset, true);
+                    assert_eq!(full_drawn, count as usize);
+                    assert_eq!((rows, height, next), (all, full_height, full_next));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn layers_only_shift_click_reaches_an_offscreen_anchor() {
+        let mut app = App::headless();
+        let mut doc = app.doc().clone();
+        let ids: Vec<_> = (0..250).map(|i| LayerId(10_000 + i)).collect();
+        doc.pages[0].layers = ids.iter().rev().map(|&id| Layer::new(id, "Layer")).collect();
+        app.engine.replace(doc);
+        app.settings.objects_layers_only = true;
+        app.selected_layers = vec![ids[249]];
+        let ctx = crate::theme::ui_context();
+        frame(&ctx, &mut app, 400., vec![]);
+        let rect = ctx
+            .read_response(egui::Id::new(("objects_layer", ids[2].raw())).with("eye"))
+            .expect("visible layer")
+            .rect;
+        let pos = Pos2::new(rect.right() + 130., rect.center().y);
+        let shift = egui::Modifiers::SHIFT;
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: shift,
+        };
+        for event in [egui::Event::PointerMoved(pos), click(true), click(false)] {
+            frame(&ctx, &mut app, 400., vec![egui::Event::ModifiersChanged(shift), event]);
+        }
+        assert_eq!(app.selected_layers, ids[2..]);
     }
 
     /// A collapsed layer marks that it holds the selection, a group
