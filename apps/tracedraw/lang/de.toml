@@ -13956,6 +13956,7 @@ math.err_args = "{name} hat die falsche Anzahl von Werten bekommen." # mt
 math.err_long = "Die Formel ist zu lang oder zu tief verschachtelt." # mt
 grid.show = "Raster anzeigen" # mt
 grid.show_tip = "Zeichnet das Dokumentraster über das Zeichenfenster." # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "Am Raster ausrichten" # mt
 grid.snap_tip = "Punkte, Kanten und Objekte, die gezeichnet oder verschoben werden, rasten an den Rasterlinien, ihren Unterteilungen und bei einem schrägen Raster an ihren Kreuzungen ein." # mt
 grid.axis_controls = "Achsensteuerung anzeigen" # mt

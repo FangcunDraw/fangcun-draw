@@ -13949,6 +13949,7 @@ math.err_args = "{name} ricevis malĝustan nombron da valoroj." # mt
 math.err_long = "La formulo estas tro longa aŭ tro ingita." # mt
 grid.show = "Montri kradon" # mt
 grid.show_tip = "Desegnas la dokumentan kradon super la desegna fenestro." # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "Kapti al krado" # mt
 grid.snap_tip = "Punktoj, randoj kaj objektoj desegnataj aŭ movataj kaptiĝas al la kradlinioj, iliaj subdividoj kaj, ĉe oblikva krado, al iliaj kruciĝoj." # mt
 grid.axis_controls = "Montri aksajn regilojn" # mt

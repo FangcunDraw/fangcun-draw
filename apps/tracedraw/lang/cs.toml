@@ -13956,6 +13956,7 @@ math.err_args = "{name} dostala špatný počet hodnot." # mt
 math.err_long = "Vzorec je příliš dlouhý nebo příliš vnořený." # mt
 grid.show = "Zobrazit mřížku" # mt
 grid.show_tip = "Kreslí mřížku dokumentu přes kreslicí okno." # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "Přichytávat k mřížce" # mt
 grid.snap_tip = "Body, hrany a objekty, které se kreslí nebo přesouvají, se přichytávají k čarám mřížky, jejich dělení a u šikmé mřížky k jejich průsečíkům." # mt
 grid.axis_controls = "Zobrazit ovládání os" # mt

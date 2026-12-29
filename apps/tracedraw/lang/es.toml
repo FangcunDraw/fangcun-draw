@@ -13956,6 +13956,7 @@ math.err_args = "{name} recibió un número incorrecto de valores." # mt
 math.err_long = "La fórmula es demasiado larga o tiene demasiados paréntesis anidados." # mt
 grid.show = "Mostrar cuadrícula" # mt
 grid.show_tip = "Dibuja la cuadrícula del documento sobre la ventana de dibujo." # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "Ajustar a la cuadrícula" # mt
 grid.snap_tip = "Los puntos, bordes y objetos que se dibujan o mueven se ajustan a las líneas de la cuadrícula, a sus subdivisiones y, en una cuadrícula inclinada, a sus cruces." # mt
 grid.axis_controls = "Mostrar controles de ejes" # mt

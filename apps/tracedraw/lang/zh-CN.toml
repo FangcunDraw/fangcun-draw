@@ -13956,6 +13956,7 @@ math.err_args = "{name} 的值个数不正确。" # mt
 math.err_long = "公式太长或嵌套太深。" # mt
 grid.show = "显示网格" # mt
 grid.show_tip = "在绘图窗口上绘制文档网格。" # mt
+grid.snap_card = "网格与吸附"
 grid.snap = "贴齐网格" # mt
 grid.snap_tip = "正在绘制或移动的点、边和对象会贴齐网格线及其细分线，在倾斜网格上还会贴齐交点。" # mt
 grid.axis_controls = "显示轴控件" # mt

@@ -13956,6 +13956,7 @@ math.err_args = "{name} の値の数が正しくありません。" # mt
 math.err_long = "数式が長すぎるか、入れ子が深すぎます。" # mt
 grid.show = "グリッドを表示" # mt
 grid.show_tip = "描画ウィンドウにドキュメントのグリッドを描きます。" # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "グリッドにスナップ" # mt
 grid.snap_tip = "描画中や移動中の点、辺、オブジェクトがグリッド線とその分割線、斜めのグリッドではその交点にスナップします。" # mt
 grid.axis_controls = "軸コントロールを表示" # mt

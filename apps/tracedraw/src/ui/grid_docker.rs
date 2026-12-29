@@ -191,6 +191,9 @@ fn default_dot() -> Color {
     Color::rgb8(0x8C, 0x8C, 0x8C)
 }
 
+#[path = "grid_snap_card.rs"]
+mod snap_card;
+
 /// The Grid panel.
 pub fn grid_panel(app: &mut App, ui: &mut Ui) {
     crate::ui::docker_form::begin_page(ui);
@@ -199,19 +202,7 @@ pub fn grid_panel(app: &mut App, ui: &mut Ui) {
     let units = app.units;
     let mut g = meta.grid;
 
-    // Visibility, snapping and the axis controls.
-    ui.checkbox(&mut app.show_grid, tr("grid.show"))
-        .rich_tip(pair("grid.show", "grid.show_tip"));
-    ui.checkbox(&mut app.snap.grid, tr("grid.snap"))
-        .rich_tip(pair("grid.snap", "grid.snap_tip"));
-    if ui
-        .checkbox(&mut app.grid_axis_controls, tr("grid.axis_controls"))
-        .rich_tip(pair("grid.axis_controls", "grid.axis_controls_tip"))
-        .changed()
-        && app.grid_axis_controls
-    {
-        app.show_grid = true;
-    }
+    snap_card::show(app, ui);
 
     // Presets: built in, then the user's own.
     section(ui, Some(&tr("grid.preset")));
@@ -295,62 +286,10 @@ pub fn grid_panel(app: &mut App, ui: &mut Ui) {
         }
     });
 
-    // The mode.
-    section(ui, Some(&tr("grid.mode")));
-    ui.horizontal_wrapped(|ui| {
-        for m in GridMode::ALL {
-            let key = mode_key(m);
-            if ui
-                .selectable_label(g.mode == m, tr(key))
-                .rich_tip(pair(key, &format!("{key}_tip")))
-                .clicked()
-            {
-                g.mode = m;
-            }
-        }
+    crate::ui::panel_style::panel_card().show(ui, |ui| {
+        crate::ui::docker_form::fit_sliders(ui);
+        spacing_controls(ui, units, &mut g, f64::from(app.view.zoom));
     });
-    match g.mode {
-        GridMode::Automatic => {
-            let (s, d) =
-                crate::grid_geom::auto_spacing(f64::from(app.view.zoom), units.world_mm());
-            let fmt = |mm: f64| {
-                let v = units.world_from_mm(mm);
-                format!("{} {}", trim_number(v), units.short())
-            };
-            ui.label(
-                egui::RichText::new(trf(
-                    "grid.auto_info",
-                    &[
-                        ("size", &fmt(s)),
-                        ("n", &d.to_string()),
-                        ("sub", &fmt(s / f64::from(d))),
-                    ],
-                ))
-                .color(crate::theme::Tokens::text_dim()),
-            )
-            .rich_tip(pair("grid.mode_automatic", "grid.mode_automatic_tip"));
-        }
-        GridMode::Basic => {
-            row(ui, &tr("grid.spacing_h"), |ui| {
-                if let Some(v) = distance(ui, units, g.spacing_x, &pair("grid.spacing_h", "grid.spacing_tip"), 0.001) {
-                    set_spacing(&mut g, 0, v);
-                }
-            });
-            row(ui, &tr("grid.spacing_v"), |ui| {
-                if let Some(v) = distance(ui, units, g.spacing_y, &pair("grid.spacing_v", "grid.spacing_tip"), 0.001) {
-                    set_spacing(&mut g, 1, v);
-                }
-            });
-            row(ui, &tr("grid.divisions"), |ui| {
-                count(ui, &mut g.divisions_x, &pair("grid.divisions", "grid.divisions_tip"));
-            });
-            indented(ui, |ui| {
-                ui.checkbox(&mut g.fixed_ratio, tr("grid.fixed_ratio"))
-                    .rich_tip(pair("grid.fixed_ratio", "grid.fixed_ratio_tip"));
-            });
-        }
-        GridMode::Advanced => advanced(ui, units, &mut g),
-    }
 
     // The origin.
     section(ui, Some(&tr("grid.origin")));
@@ -437,6 +376,64 @@ pub fn grid_panel(app: &mut App, ui: &mut Ui) {
         app.show_grid = true;
         meta.grid = g;
         app.run(Command::SetMetadata { metadata: meta });
+    }
+}
+
+fn spacing_controls(ui: &mut Ui, units: Units, g: &mut GridSettings, zoom: f64) {
+    section(ui, Some(&tr("grid.mode")));
+    ui.horizontal_wrapped(|ui| {
+        for m in GridMode::ALL {
+            let key = mode_key(m);
+            if ui
+                .selectable_label(g.mode == m, tr(key))
+                .rich_tip(pair(key, &format!("{key}_tip")))
+                .clicked()
+            {
+                g.mode = m;
+            }
+        }
+    });
+    match g.mode {
+        GridMode::Automatic => {
+            let (s, d) =
+                crate::grid_geom::auto_spacing(zoom, units.world_mm());
+            let fmt = |mm: f64| {
+                let v = units.world_from_mm(mm);
+                format!("{} {}", trim_number(v), units.short())
+            };
+            ui.label(
+                egui::RichText::new(trf(
+                    "grid.auto_info",
+                    &[
+                        ("size", &fmt(s)),
+                        ("n", &d.to_string()),
+                        ("sub", &fmt(s / f64::from(d))),
+                    ],
+                ))
+                .color(crate::theme::Tokens::text_dim()),
+            )
+            .rich_tip(pair("grid.mode_automatic", "grid.mode_automatic_tip"));
+        }
+        GridMode::Basic => {
+            row(ui, &tr("grid.spacing_h"), |ui| {
+                if let Some(v) = distance(ui, units, g.spacing_x, &pair("grid.spacing_h", "grid.spacing_tip"), 0.001) {
+                    set_spacing(g, 0, v);
+                }
+            });
+            row(ui, &tr("grid.spacing_v"), |ui| {
+                if let Some(v) = distance(ui, units, g.spacing_y, &pair("grid.spacing_v", "grid.spacing_tip"), 0.001) {
+                    set_spacing(g, 1, v);
+                }
+            });
+            row(ui, &tr("grid.divisions"), |ui| {
+                count(ui, &mut g.divisions_x, &pair("grid.divisions", "grid.divisions_tip"));
+            });
+            indented(ui, |ui| {
+                ui.checkbox(&mut g.fixed_ratio, tr("grid.fixed_ratio"))
+                    .rich_tip(pair("grid.fixed_ratio", "grid.fixed_ratio_tip"));
+            });
+        }
+        GridMode::Advanced => advanced(ui, units, g),
     }
 }
 

@@ -13956,6 +13956,7 @@ math.err_args = "{name} kreeg het verkeerde aantal waarden." # mt
 math.err_long = "De formule is te lang of te diep genest." # mt
 grid.show = "Raster tonen" # mt
 grid.show_tip = "Tekent het documentraster over het tekenvenster." # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "Uitlijnen op raster" # mt
 grid.snap_tip = "Punten, randen en objecten die getekend of verplaatst worden, klikken vast aan de rasterlijnen, hun onderverdelingen en, bij een schuin raster, hun kruispunten." # mt
 grid.axis_controls = "Assenbediening tonen" # mt

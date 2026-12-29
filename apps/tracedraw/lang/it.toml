@@ -13956,6 +13956,7 @@ math.err_args = "{name} ha ricevuto un numero sbagliato di valori." # mt
 math.err_long = "La formula è troppo lunga o troppo annidata." # mt
 grid.show = "Mostra griglia" # mt
 grid.show_tip = "Disegna la griglia del documento sulla finestra di disegno." # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "Aggancia alla griglia" # mt
 grid.snap_tip = "Punti, bordi e oggetti disegnati o spostati si agganciano alle linee della griglia, alle loro suddivisioni e, su una griglia inclinata, ai loro incroci." # mt
 grid.axis_controls = "Mostra controlli degli assi" # mt

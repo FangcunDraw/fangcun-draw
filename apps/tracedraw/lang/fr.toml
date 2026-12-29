@@ -13956,6 +13956,7 @@ math.err_args = "{name} a reçu un mauvais nombre de valeurs." # mt
 math.err_long = "La formule est trop longue ou trop imbriquée." # mt
 grid.show = "Afficher la grille" # mt
 grid.show_tip = "Dessine la grille du document sur la fenêtre de dessin." # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "Magnétisme de la grille" # mt
 grid.snap_tip = "Les points, bords et objets dessinés ou déplacés s'accrochent aux lignes de la grille, à leurs subdivisions et, sur une grille inclinée, à leurs croisements." # mt
 grid.axis_controls = "Afficher les contrôles d'axes" # mt

@@ -13956,6 +13956,7 @@ math.err_args = "{name} dostał złą liczbę wartości." # mt
 math.err_long = "Wzór jest za długi lub zbyt zagnieżdżony." # mt
 grid.show = "Pokaż siatkę" # mt
 grid.show_tip = "Rysuje siatkę dokumentu nad oknem rysunku." # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "Przyciągaj do siatki" # mt
 grid.snap_tip = "Punkty, krawędzie i obiekty rysowane lub przesuwane przyciągają się do linii siatki, ich podziałów oraz, w siatce ukośnej, do ich przecięć." # mt
 grid.axis_controls = "Pokaż sterowanie osiami" # mt

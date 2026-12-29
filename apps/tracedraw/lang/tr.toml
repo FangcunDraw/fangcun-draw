@@ -13956,6 +13956,7 @@ math.err_args = "{name} yanlış sayıda değer aldı." # mt
 math.err_long = "Formül çok uzun veya çok iç içe." # mt
 grid.show = "Izgarayı göster" # mt
 grid.show_tip = "Belge ızgarasını çizim penceresinin üzerine çizer." # mt
+grid.snap_card = "Grid and snapping"
 grid.snap = "Izgaraya yapış" # mt
 grid.snap_tip = "Çizilen veya taşınan noktalar, kenarlar ve nesneler ızgara çizgilerine, alt bölümlerine ve eğik bir ızgarada kesişimlerine yapışır." # mt
 grid.axis_controls = "Eksen denetimlerini göster" # mt
