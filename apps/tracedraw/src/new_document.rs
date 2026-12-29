@@ -326,6 +326,21 @@ impl NewDocState {
         self.match_page_size(saved);
     }
 
+    fn set_resolution(&mut self, dpi: f64, saved: &[crate::settings::PageSizePreset]) {
+        let pixels = self.units() == Units::Pixels;
+        let v = &mut self.settings.values;
+        let ratio = v.dpi / dpi;
+        v.dpi = dpi;
+        if pixels {
+            // Keep the pixel dimensions and match the new physical size.
+            v.width_mm *= ratio;
+            v.height_mm *= ratio;
+            self.match_page_size(saved);
+        } else {
+            self.settings.refresh_preset();
+        }
+    }
+
     fn apply_preset(&mut self, name: &str) {
         if let Some(values) = self.settings.preset_values(name) {
             self.settings.values = values;
@@ -388,10 +403,22 @@ fn size_cards(
 
 /// Draw the dialog; `close` is set when it should go away.
 pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, close: &mut bool) {
+    dialog_with_help(app, ctx, st, close, App::open_dialog_help);
+}
+
+fn dialog_with_help(
+    app: &mut App,
+    ctx: &Context,
+    st: &mut NewDocState,
+    close: &mut bool,
+    open_help: impl FnOnce(&mut App),
+) {
     use crate::ui::chrome::{self, FIELD_H, ROW_PITCH};
     // Pixel sizes in the dialog are at the dialog's resolution.
     let outer_dpi = crate::app::pixel_dpi();
     crate::app::set_pixel_dpi(st.settings.values.dpi);
+    // A menu or Save Preset can close on this very Enter.
+    let enter_in_form = st.saving_preset.is_none() && !egui::Popup::is_any_open(ctx);
     let mut ok = false;
     let saved_sizes = app.settings.page_sizes.clone();
     let extra = if st.color_settings_open {
@@ -643,7 +670,7 @@ pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, c
                 .rich_tip(tr("menu.help.product_help"))
                 .clicked()
             {
-                app.open_dialog_help();
+                open_help(app);
             }
             ui.scope_builder(
                 egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
@@ -663,7 +690,15 @@ pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, c
             if chrome::button_at(ui, field(366.0, y, 100.0), &tr("dialog.cancel")).clicked() {
                 *close = true;
             }
-            if crate::ui::dialogs::enter_pressed(ui) && st.saving_preset.is_none() {
+            // Enter confirms from an edit or with no focus. A button or
+            // checkbox handles Enter itself, including the OK button above.
+            if enter_in_form
+                && st.saving_preset.is_none()
+                && crate::ui::dialogs::enter_pressed(ui)
+                && ui
+                    .memory(|m| m.focused())
+                    .is_none_or(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some())
+            {
                 ok = true;
             }
         },
@@ -672,7 +707,7 @@ pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, c
         *close = true;
     }
     crate::app::set_pixel_dpi(outer_dpi);
-    if ok {
+    if ok && !*close {
         *close = true;
         create(app, st);
         app.save_settings();
@@ -835,9 +870,10 @@ fn dimensions(
         chrome::number_edit_id("newdoc_width"),
         chrome::number_edit_id("newdoc_height"),
     );
-    // Asked for until it holds: a window's first frame only measures it.
+    // Retry after the window's sizing pass. Once Width held focus, let
+    // controls drawn before it (including Save Preset's OK) take it.
     if st.focus_width {
-        if ui.memory(|m| m.has_focus(width_box)) {
+        if ui.memory(|m| m.has_focus(width_box) || m.had_focus_last_frame(width_box)) {
             st.focus_width = false;
         } else {
             ui.memory_mut(|m| m.request_focus(width_box));
@@ -986,14 +1022,8 @@ fn dimensions(
         &tr("newdoc.dpi"),
     );
     if dpi != v.dpi && dpi > 0.0 {
-        // In pixels the page keeps its pixel size at the new resolution.
-        if units == Units::Pixels {
-            v.width_mm *= v.dpi / dpi;
-            v.height_mm *= v.dpi / dpi;
-        }
-        v.dpi = dpi;
+        st.set_resolution(dpi, saved);
         crate::app::set_pixel_dpi(dpi);
-        st.settings.refresh_preset();
     }
 }
 
@@ -1353,6 +1383,33 @@ mod tests {
     }
 
     #[test]
+    fn pixel_resolution_matches_the_paper_used_for_creation_and_history() {
+        let mut app = App::headless();
+        let mut st = NewDocState::from_settings(&NewDocSettings::default(), "Card".into());
+        let saved = [crate::settings::PageSizePreset {
+            name: "Card".into(),
+            width_mm: 157.5,
+            height_mm: 222.75,
+        }];
+        st.settings.values.units = Units::Pixels.id().into();
+        st.recall_size([297., 210.], &saved);
+        assert_eq!(st.settings.values.page_size, "A4");
+        st.set_resolution(400., &saved);
+        assert_eq!(st.settings.values.page_size, "Card");
+        create(&mut app, &st);
+        assert_eq!(app.doc().metadata.resolution_dpi, 400.);
+        assert_eq!(app.page_size().width, 222.75);
+        assert_eq!(app.page_size().height, 157.5);
+        assert_eq!(app.settings.new_document.recent_sizes, vec![[222.75, 157.5]]);
+        st.set_resolution(300., &saved);
+        assert_eq!(st.settings.values.page_size, "A4");
+        st.settings.values.units = Units::Millimeters.id().into();
+        st.set_resolution(400., &saved);
+        assert_eq!(st.settings.values.width_mm, 297.);
+        assert_eq!(st.settings.values.page_size, "A4");
+    }
+
+    #[test]
     fn wizard_remembers_created_sizes_without_overwriting_other_fields() {
         let mut app = App::headless();
         let old: NewDocSettings = serde_json::from_str("{}").unwrap();
@@ -1380,6 +1437,136 @@ mod tests {
         assert_eq!(app.doc().metadata.bleed, 3.5);
         assert_eq!(app.page_size().width, 124.);
         assert_eq!(app.page_size().height, 90.);
+    }
+
+    // Press Enter on a real widget without launching the system browser.
+    fn press_enter(app: &mut App, st: &mut NewDocState, label: Option<&str>) -> (bool, bool) {
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let focus_width = st.focus_width;
+        let mut help = false;
+        let mut close = false;
+        let mut frame = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400., 900.),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                dialog_with_help(app, ui.ctx(), st, &mut close, |_| help = true)
+            });
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        frame(vec![]);
+        let tree = frame(vec![]);
+        if let Some(label) = label {
+            use egui::accesskit::Role;
+            if focus_width {
+                let width = crate::ui::chrome::number_edit_id("newdoc_width");
+                assert_eq!(tree.focus, width.accesskit_id());
+            }
+            // Save Preset has its own OK button above the dialog's.
+            let target = tree
+                .nodes
+                .iter()
+                .filter(|(_, n)| {
+                    matches!(n.role(), Role::Button | Role::CheckBox) && n.label() == Some(label)
+                })
+                .filter_map(|(id, n)| Some((*id, n.bounds()?.y0)))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .expect("dialog control")
+                .0;
+            let focused = frame(vec![egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::Focus,
+                    target_node: target,
+                    target_tree: egui::accesskit::TreeId::ROOT,
+                    data: None,
+                },
+            )]);
+            assert_eq!(focused.focus, target);
+        } else if focus_width {
+            let width = crate::ui::chrome::number_edit_id("newdoc_width");
+            assert!(ctx.memory(|m| m.has_focus(width)));
+            frame(vec![egui::Event::Text("187".into())]);
+        } else {
+            assert!(ctx.memory(|m| m.focused().is_none()));
+        }
+        frame(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        (close, help)
+    }
+
+    #[test]
+    fn enter_on_cancel_does_not_open_a_document_or_record_its_size() {
+        let mut app = App::headless();
+        let before = app.docs.len();
+        let mut st = NewDocState::from_settings(&app.settings.new_document, "Draft".into());
+        let cancel = tr("dialog.cancel");
+        assert_eq!(press_enter(&mut app, &mut st, Some(&cancel)), (true, false));
+        assert_eq!(app.docs.len(), before);
+        assert!(app.settings.new_document.recent_sizes.is_empty());
+    }
+
+    #[test]
+    fn enter_activates_help_history_or_the_checkbox_without_creating() {
+        let mut app = App::headless();
+        let before = app.docs.len();
+        let mut st = NewDocState::from_settings(&app.settings.new_document, "Draft".into());
+        st.settings.remember_size(Size::new(180., 130.));
+        assert_eq!(press_enter(&mut app, &mut st, Some("?")), (false, true));
+        let recent = "180.00 × 130.00 mm";
+        assert_eq!(press_enter(&mut app, &mut st, Some(recent)), (false, false));
+        assert_eq!(st.settings.values.width_mm, 180.);
+        assert_eq!(st.settings.values.height_mm, 130.);
+        let toggle = tr("newdoc.dont_show");
+        assert_eq!(press_enter(&mut app, &mut st, Some(&toggle)), (false, false));
+        assert!(st.dont_show);
+        assert!(app.settings.show_new_document_dialog);
+        assert_eq!(app.docs.len(), before);
+        assert!(app.settings.new_document.recent_sizes.is_empty());
+    }
+
+    #[test]
+    fn enter_saves_only_the_preset_when_its_own_ok_has_focus() {
+        let mut app = App::headless();
+        let before = app.docs.len();
+        let mut st = NewDocState::from_settings(&app.settings.new_document, "Draft".into());
+        st.saving_preset = Some("Print".into());
+        let ok = tr("dialog.ok");
+        assert_eq!(press_enter(&mut app, &mut st, Some(&ok)), (false, false));
+        assert!(st.saving_preset.is_none());
+        assert_eq!(st.settings.preset, "Print");
+        assert!(st.settings.saved_presets.iter().any(|p| p.name == "Print"));
+        assert_eq!(app.docs.len(), before);
+        assert!(app.settings.new_document.recent_sizes.is_empty());
+    }
+
+    #[test]
+    fn enter_still_creates_from_width_no_focus_and_the_dialog_ok() {
+        let ok = tr("dialog.ok");
+        for (focus_width, label) in [(true, None), (false, None), (false, Some(ok.as_str()))] {
+            let mut app = App::headless();
+            let before = app.docs.len();
+            let mut st = NewDocState::from_settings(&app.settings.new_document, "Draft".into());
+            st.settings.values.units = Units::Millimeters.id().into();
+            st.focus_width = focus_width;
+            assert_eq!(press_enter(&mut app, &mut st, label), (true, false));
+            assert_eq!(app.docs.len(), before + 1);
+            assert_eq!(app.doc().title, "Draft");
+            if focus_width {
+                assert_eq!(app.page_size().width, 187.);
+            }
+        }
     }
 
     #[test]
