@@ -2564,6 +2564,9 @@ pub fn show(app: &mut App, ctx: &Context) {
     crate::ui::pdf_import_dialog::page_pictures_window(app, ctx);
     crate::saving::window(app, ctx);
     crate::exporting::window(app, ctx);
+    if app.print_job.is_some() || !app.print_jobs_before.is_empty() {
+        crate::batch_output::progress_window(app, ctx);
+    }
     crate::exporting::opening_notice(app, ctx);
     // A shape of My shapes asks for its name (#2360).
     crate::ui::toolbar::my_shape_name_dialog(app, ctx);
