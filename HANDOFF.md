@@ -2,7 +2,7 @@
 
 ## E49 第 10 轮进度报告
 
-已整理[离线报告](docs/fangcun/reports/progress-10.html)，按主分支 `b0d449f` 的任务表统计，并记录网页版建稿、绘制和撤销的实测截图。报告待提交和验收。桌面版及离线运行尚未实测。任务讨论见 [#215](https://github.com/mxl2498/fangcun-draw/issues/215)。
+[第 10 轮离线报告](docs/fangcun/reports/progress-10.html)已通过 [#267](https://github.com/FangcunDraw/fangcun-draw/pull/267) 合入主分支。[#745](https://github.com/FangcunDraw/fangcun-draw/pull/745) 已校正统计基线，报告按 `b0d449f` 的任务表统计，未改动任务状态。报告附有网页版新建 A4 文档、绘制矩形和撤销的实测截图。桌面预览版安装、离线运行和导出仍待验收，进展见 [#215](https://github.com/FangcunDraw/fangcun-draw/issues/215)。
 
 ## 接手入口
 
