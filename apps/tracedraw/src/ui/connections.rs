@@ -295,13 +295,13 @@ fn overview(app: &mut App, ui: &mut Ui) -> (usize, Option<Jump>) {
         ui.set_width(ui.available_width());
         jump = connection_status::show(app, ui, ready);
         let panel = &app.assistant_capabilities;
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         ui.label(
             egui::RichText::new(tr("conn.overview_registry"))
                 .strong()
                 .size(11.0),
         );
-        ui.add_space(2.0);
+        ui.add_space(panel_style::row_gap());
         ui.horizontal_wrapped(|ui| {
             for entry in examples().0.values() {
                 let text = format!("{} · v{} · {}×", entry.service, entry.version, entry.scale);
@@ -312,15 +312,15 @@ fn overview(app: &mut App, ui: &mut Ui) -> (usize, Option<Jump>) {
                 );
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         accent_divider(ui);
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         ui.label(
             egui::RichText::new(tr("conn.overview_last"))
                 .strong()
                 .size(11.0),
         );
-        ui.add_space(2.0);
+        ui.add_space(panel_style::row_gap());
         ui.horizontal_wrapped(|ui| {
             for cap in CheckCapability::ALL {
                 let outcome = panel.outcome(cap);
@@ -357,15 +357,15 @@ fn yuan(fen: u64) -> String {
 /// Keep the estimate next to the session counts. Only the separate
 /// lifetime counters travel with the settings on this device.
 fn usage_meter(app: &mut App, ui: &mut Ui) {
-    ui.add_space(6.0);
+    ui.add_space(panel_style::row_gap());
     accent_divider(ui);
-    ui.add_space(6.0);
+    ui.add_space(panel_style::row_gap());
     ui.label(
         egui::RichText::new(tr("conn.usage_title"))
             .strong()
             .size(11.0),
     );
-    ui.add_space(2.0);
+    ui.add_space(panel_style::row_gap());
     let session = app.ai_image.usage;
     let usage = session.counts;
     let display = DisplayFormat::current();
@@ -658,7 +658,7 @@ fn capability_preview(app: &App, ui: &mut Ui) {
         Err(key) => notice(ui, &tr(key), BannerVariant::Note),
     };
     for entry in registry.0.values() {
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         tile().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
@@ -791,9 +791,9 @@ fn group(
                 );
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         accent_divider(ui);
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         tile().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.scope(|ui| {
@@ -837,9 +837,9 @@ fn group(
                 });
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         bookmark_tile(ui, channel, conn, &mut bookmark_action);
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         tile().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.scope(|ui| {
@@ -866,11 +866,11 @@ fn group(
                 key_status(ui, conn, key_input);
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         egui::CollapsingHeader::new(tr("conn.advanced"))
             .id_salt(("connection_advanced", channel))
             .show(ui, |ui| advanced_tile(ui, conn));
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         if !supported {
             return;
         }
@@ -1018,7 +1018,7 @@ fn field(ui: &mut Ui, label_key: &str, add: impl FnOnce(&mut Ui)) {
             .color(Tokens::text_dim()),
     );
     add(ui);
-    ui.add_space(5.0);
+    ui.add_space(panel_style::row_gap());
 }
 
 fn advanced_tile(ui: &mut Ui, conn: &mut Connection) {
