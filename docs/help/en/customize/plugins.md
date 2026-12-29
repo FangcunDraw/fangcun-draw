@@ -9,11 +9,16 @@ menu. Plugins can be shared as `.js` files.
 ## To install a plugin {#install}
 
 1. Choose [[menu.tools > menu.tools.plugins > menu.tools.plugin_install]].
-2. Pick the plugin's `.js` file. Its commands appear under
-   [[menu.tools > menu.tools.plugins]], each plugin in a submenu of its
-   own (a plugin of one command shows that command alone).
+2. Pick the plugin's `.js` file. When the plugin is on, look under
+   [[menu.tools > menu.tools.plugins]] for its commands and canvas tools.
+   A plugin with several regular commands groups them in a submenu.
 
-Installing a plugin with the name of one already installed replaces it.
+For layer commands, right-click a layer in the [[docker.objects]] panel
+and open [[menu.tools.plugins]].
+
+Installing a plugin with the same name replaces the script and keeps its
+on/off setting. If the commands are missing after an update, check
+**[[dialog.plugins_on]]** in the [Plugin Manager](#manager).
 
 A plugin's commands can have keyboard shortcuts: find them by name in
 [[menu.tools > menu.tools.options > menu.tools.options_customization]] and give
@@ -23,9 +28,9 @@ them keys like any other command.
 
 1. Choose [[menu.tools > menu.tools.plugins > menu.tools.plugin_new]]. The
    [[docker.scripts]] panel opens with an example plugin of two commands.
-2. Change its name, description and commands. Each command has a `name`
-   and a `run()` function, which works with the drawing as any script
-   does (see [Scripts and automation](scripts.md)).
+2. Change the plugin's name and description. Give each example command
+   a `name` and write its `run()` function to work with the drawing
+   (see [Scripts and automation](scripts.md)).
 3. Click [[docker.install_plugin]].
 
 A plugin defines one object, `TraceDrawPlugin`:
@@ -48,12 +53,19 @@ the status bar says why and what it did before the error is kept.
 ## The Plugin Manager {#manager}
 
 [[menu.tools > menu.tools.plugins > menu.tools.plugin_manager]] lists the
-installed plugins with their descriptions and commands.
+installed plugins. Open **[[plugin.manager_details]]** to see a plugin's
+description, commands and management actions. The badges describe what the script
+can do when run. Only install scripts you trust. Script plugins have no
+permission manifest and do not declare network access. You cannot grant
+or revoke permissions by clicking a badge.
 
 - **[[dialog.plugins_on]]** Turned off, a plugin stays installed but its
   commands leave the menu.
 - **[[dialog.plugins_edit]]** Opens the plugin in the [[docker.scripts]]
   panel, to change it and install it again.
-- **[[dialog.plugins_remove]]** Uninstalls it.
+- **[[plugin.manager_reload]]** Reads the script again when its original
+  file is available. The on/off setting stays the same.
+- **[[dialog.plugins_remove]]** Turn off **[[dialog.plugins_on]]** first.
+  Then open **[[plugin.manager_details]]** and choose **[[dialog.plugins_remove]]**.
 
 Plugins are kept with your preferences.
