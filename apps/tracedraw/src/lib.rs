@@ -28,6 +28,7 @@ mod ai_panel_chrome;
 mod ai_photo;
 mod ai_progress;
 mod ai_reference_order;
+mod ai_recycle;
 mod ai_result_actions;
 mod ai_result_favorites;
 mod ai_result_marks;

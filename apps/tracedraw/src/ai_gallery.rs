@@ -14,8 +14,7 @@
 use std::cell::RefCell;
 
 use crate::ai_image::{
-    Aspect, GenImage, ImageGenMode, ImageProvider, ImageResolution, Mode, SourceImage,
-    VectorEngine,
+    Aspect, GenImage, ImageGenMode, ImageProvider, ImageResolution, Mode, SourceImage, VectorEngine,
 };
 use crate::app::App;
 
@@ -92,6 +91,7 @@ pub struct Gallery {
     /// A mark of each picture in the list, to tell one list of
     /// pictures from another.
     marks: Vec<u64>,
+    restored: Vec<Option<GenParams>>,
     /// The picture the one shown is compared with.
     pub compare: Option<usize>,
     /// The enlarged window is open.
@@ -109,6 +109,7 @@ impl Default for Gallery {
             batch: GenParams::default(),
             order: None,
             marks: Vec::new(),
+            restored: Vec::new(),
             compare: None,
             enlarged: false,
             zoom: 1.0,
@@ -118,6 +119,22 @@ impl Default for Gallery {
 }
 
 impl Gallery {
+    // Identical PNGs may come from different orders.
+    pub(crate) fn params_for(&self, index: usize) -> GenParams {
+        self.restored
+            .get(index)
+            .and_then(Option::as_ref)
+            .unwrap_or(&self.batch)
+            .clone()
+    }
+
+    pub(crate) fn restored(&mut self, image: &GenImage, params: GenParams) {
+        self.restored.resize(self.marks.len(), None);
+        self.restored.push(Some(params));
+        self.marks.push(picture_mark(image));
+        self.compare = None;
+    }
+
     /// An order starts: its parameters are kept for the pictures that
     /// come, so they can be made again the same way.
     pub fn begin_order(&mut self, params: GenParams) {
@@ -139,6 +156,7 @@ impl Gallery {
         }
         if marks != self.marks {
             let was_empty = self.marks.is_empty();
+            self.restored.clear();
             self.marks = marks;
             self.compare = None;
             if !empty {
@@ -217,6 +235,9 @@ impl Gallery {
         // take it for a new one.
         if thrown < self.marks.len() {
             self.marks.remove(thrown);
+            if thrown < self.restored.len() {
+                self.restored.remove(thrown);
+            }
         }
         match self.compare {
             Some(c) if c == thrown => self.compare = None,
@@ -266,7 +287,11 @@ pub fn index_after_discard(shown: usize, thrown: usize, count: usize) -> Option<
 /// The picture before and the one after the one shown.
 pub fn neighbours(shown: usize, count: usize) -> (Option<usize>, Option<usize>) {
     let before = shown.checked_sub(1).filter(|i| *i < count);
-    let after = if shown + 1 < count { Some(shown + 1) } else { None };
+    let after = if shown + 1 < count {
+        Some(shown + 1)
+    } else {
+        None
+    };
     (before, after)
 }
 
@@ -358,8 +383,12 @@ pub fn throw_away(app: &mut App, index: usize) -> Option<usize> {
         return None;
     }
     let shown = app.ai_image.result_index;
-    let after = gallery_mut(|g| g.discard(index, shown, count));
-    app.ai_image.results.remove(index);
+    let (params, after) = gallery_mut(|g| {
+        g.sync(app);
+        (g.params_for(index), g.discard(index, shown, count))
+    });
+    let image = app.ai_image.results.remove(index);
+    app.ai_result_marks.bin.push(image, params);
     app.ai_image.result_index = after.unwrap_or(0);
     after
 }
@@ -391,6 +420,61 @@ pub fn gallery_mut<T>(edit: impl FnOnce(&mut Gallery) -> T) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discard_restore_and_limit_are_local_to_the_drawing() {
+        use crate::ai_image::MAX_RESULTS;
+        use crate::ai_recycle::LIMIT;
+        let mut app = App::headless();
+        let revision = app.engine.revision();
+        for i in 0..=LIMIT {
+            app.ai_image.results.push(picture(i as u32));
+            throw_away(&mut app, 0);
+        }
+        assert_eq!(app.ai_result_marks.bin.items.len(), LIMIT);
+        assert_eq!(
+            app.ai_result_marks.bin.items.back().unwrap().image,
+            picture(1)
+        );
+        assert!(!app.restore_image(LIMIT));
+        assert!(app.restore_image(0));
+        assert_eq!(app.ai_image.results, vec![picture(LIMIT as u32)]);
+        assert_eq!(app.engine.revision(), revision);
+        app.ai_image.usage.counts.requests = 3;
+        app.ai_image.prompt = "drawing one".into();
+        app.new_document();
+        assert!(app.ai_result_marks.bin.items.is_empty());
+        assert!(app.ai_image.results.is_empty());
+        assert!(app.ai_image.prompt.is_empty());
+        assert_eq!(app.ai_image.usage.counts.requests, 3);
+        app.ai_image.usage.counts.requests += 1;
+        app.switch_document(0);
+        assert_eq!(app.ai_image.prompt, "drawing one");
+        assert_eq!(app.ai_image.results, vec![picture(LIMIT as u32)]);
+        app.ai_image.results.resize(MAX_RESULTS, picture(9));
+        assert!(!app.restore_image(0));
+        assert_eq!(app.ai_result_marks.bin.items.len(), LIMIT - 1);
+        assert_eq!(app.ai_image.usage.counts.requests, 4);
+        app.close_active_document();
+        assert_eq!(app.ai_image.usage.counts.requests, 4);
+        assert!(app.ai_result_marks.bin.items.is_empty());
+    }
+    #[test]
+    fn restored_duplicates_keep_their_own_prompts() {
+        let mut app = App::headless();
+        app.ai_image.prompt = "first".into();
+        app.ai_image.results.push(picture(1));
+        throw_away(&mut app, 0);
+        app.ai_image.prompt = "second".into();
+        app.ai_image.results.push(picture(1));
+        assert!(app.restore_image(0));
+        gallery(|g| {
+            assert_eq!(g.params_for(0).prompt, "second");
+            assert_eq!(g.params_for(1).prompt, "first");
+        });
+        throw_away(&mut app, 0);
+        assert_eq!(gallery(|g| g.params_for(0).prompt), "first");
+    }
 
     fn picture(size: u32) -> GenImage {
         GenImage {
@@ -688,7 +772,10 @@ mod tests {
         fill_panel(&mut app, &custom);
         assert!(app.ai.key == "custom-example" && app.settings.ai.remember_key);
         fill_panel(&mut app, &built_in);
-        assert_eq!(app.settings.ai.image_support(), crate::ai::ImageSupport::OpenAi);
+        assert_eq!(
+            app.settings.ai.image_support(),
+            crate::ai::ImageSupport::OpenAi
+        );
         assert!(app.ai.key.is_empty() && !app.settings.ai.remember_key);
         assert!(app.ai.sent.is_empty() && app.ai_image.sent.is_empty());
     }
@@ -745,7 +832,10 @@ mod tests {
         let mut app = App::headless();
         app.ai_image.results.push(picture(10));
         app.ai_image.result_index = 0;
-        assert!(throw_away(&mut app, 5).is_none(), "there is no such picture");
+        assert!(
+            throw_away(&mut app, 5).is_none(),
+            "there is no such picture"
+        );
         assert_eq!(app.ai_image.results.len(), 1, "the picture stays");
         assert_eq!(app.ai_image.result_index, 0, "the picked one stays");
     }

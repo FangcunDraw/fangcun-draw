@@ -715,7 +715,16 @@ mod tests {
             app.generate_from_panel();
             match change {
                 0 => app.ai_image_cancel(),
-                1 => app.new_document(),
+                1 => {
+                    let original = app.engine.instance();
+                    app.new_document();
+                    assert_ne!(app.engine.instance(), original);
+                    assert!(!app.poll_ai_image());
+                    assert!(app.ai_image.sent.is_empty());
+                    assert!(!app.ai_image.busy());
+                    app.switch_document(0);
+                    assert_eq!(app.engine.instance(), original);
+                }
                 2 => app.ai.key = "different".into(),
                 3 => app.settings.ai.endpoint = "https://example.org/v1".into(),
                 _ => app.set_ai_enabled(false),
