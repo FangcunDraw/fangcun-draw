@@ -3,6 +3,7 @@ use super::{notice_frame, tr, trf, App, ImageStatus, RichText, RichTip, Tokens, 
 use crate::ai_progress::{Progress, ProgressState};
 use crate::ui::btn_icons::{self, Ib};
 use egui::{vec2, Rect, Sense, Stroke, StrokeKind};
+use std::time::Duration;
 
 const SLOT_HEIGHT: f32 = 44.0;
 const SEGMENT_HEIGHT: f32 = 6.0;
@@ -12,6 +13,60 @@ mod generation_queue;
 
 pub(super) fn queue(app: &mut App, ui: &mut Ui) {
     generation_queue::show(app, ui);
+}
+
+// Only the queued frame follows a fully received round. If the panel missed
+// that frame, time already spent in the next round is not a usable sample.
+fn time_left(
+    sample: &mut Option<(egui::Id, Duration)>,
+    generation: egui::Id,
+    (current, rounds, queued): (u8, u8, bool),
+    elapsed: Duration,
+) -> Option<Duration> {
+    if current < 2 || current > rounds {
+        return None;
+    }
+    let key = generation.with((current, rounds));
+    let measured = match *sample {
+        Some((id, time)) if id == key => time,
+        _ if queued => {
+            *sample = Some((key, elapsed));
+            elapsed
+        }
+        _ => return None,
+    };
+    let done = u32::from(current - 1);
+    // Ignore clock reversals and averages beyond the five-minute request timeout.
+    if measured > elapsed || measured > Duration::from_secs(300) * done {
+        return None;
+    }
+    let finish = measured * u32::from(rounds) / done;
+    let left = finish.checked_sub(elapsed)?;
+    (!left.is_zero()).then_some(left)
+}
+
+fn round_eta(
+    app: &App,
+    ui: &Ui,
+    run: &Progress,
+    round: (u8, u8, bool),
+    now: web_time::Instant,
+) -> Option<String> {
+    if round.0 < 2
+        || run.state() != ProgressState::Running
+        || app.settings.ai.mock
+        || !app.ai_image.errors.is_empty()
+        || app.ai_image.retry_note().is_some()
+    {
+        return None;
+    }
+    let start = app.ai_image.generation_started?;
+    let elapsed = now.saturating_duration_since(start);
+    let id = egui::Id::new(("aigen_round_eta", app.engine.instance()));
+    let left = ui.data_mut(|d| {
+        time_left(d.get_temp_mut_or_default(id), id.with(start), round, elapsed)
+    })?;
+    Some(crate::ui::update_progress::left_text(left.as_secs_f64()))
 }
 
 pub(super) fn show(app: &mut App, ui: &mut Ui) {
@@ -45,11 +100,18 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
                     ui.label(count);
                 });
             }
-            if let Some((current, rounds, _)) = round.filter(|(_, total, _)| *total > 1) {
-                ui.add(egui::Label::new(trf("aigen.round_current", &[
-                    ("current", &current.to_string()),
-                    ("rounds", &rounds.to_string()),
-                ])).wrap());
+            if let Some(round @ (current, rounds, _)) = round.filter(|(_, total, _)| *total > 1) {
+                let mut label = trf(
+                    "aigen.round_current",
+                    &[
+                        ("current", &current.to_string()),
+                        ("rounds", &rounds.to_string()),
+                    ],
+                );
+                if let Some(eta) = round_eta(app, ui, run, round, web_time::Instant::now()) {
+                    label = format!("{label} · {eta}");
+                }
+                ui.add(egui::Label::new(label).wrap());
             }
             pictures(ui, run);
         } else {
@@ -140,6 +202,69 @@ fn pictures(ui: &mut Ui, run: &Progress) {
 mod tests {
     use super::*;
     use egui::{Event, Pos2};
+
+    #[test]
+    fn eta_counts_down_from_completed_rounds_only() {
+        let mut sample = None;
+        let generation = egui::Id::new("run");
+        let mut eta = |round, ms| {
+            time_left(&mut sample, generation, round, Duration::from_millis(ms))
+                .map(|left| left.as_millis())
+        };
+        assert_eq!(eta((1, 3, false), 9_000), None);
+        assert_eq!(eta((2, 3, true), 10_000), Some(20_000));
+        assert_eq!(eta((2, 3, true), 11_000), Some(19_000));
+        assert_eq!(eta((2, 3, false), 16_200), Some(13_800));
+        assert_eq!(eta((3, 3, true), 24_000), Some(12_000));
+        assert_eq!(eta((3, 3, false), 35_900), Some(100));
+        assert_eq!(eta((3, 3, false), 36_000), None);
+        assert_eq!(eta((3, 3, false), 40_000), None);
+    }
+
+    #[test]
+    fn eta_skips_missing_stale_or_implausible_samples() {
+        let mut sample = None;
+        let mut eta = |run, round, secs| {
+            time_left(&mut sample, egui::Id::new(run), round, Duration::from_secs(secs))
+        };
+        assert_eq!(eta(1, (1, 1, false), 5), None);
+        assert_eq!(eta(1, (2, 4, false), 6), None);
+        assert_eq!(eta(1, (2, 4, true), 10), Some(Duration::from_secs(30)));
+        assert_eq!(eta(1, (2, 4, false), 9), None);
+        assert_eq!(eta(1, (2, 2, false), 11), None);
+        assert_eq!(eta(1, (3, 4, false), 24), None);
+        assert_eq!(eta(2, (2, 4, false), 11), None);
+        assert_eq!(eta(2, (2, 4, true), u64::MAX), None);
+        assert_eq!(eta(3, (2, 4, true), 0), None);
+        assert_eq!(eta(4, (2, 4, true), 301), None);
+    }
+
+    #[test]
+    fn picture_progress_uses_shared_eta_labels_until_cancelled() {
+        use crate::ai_progress::ProgressConfig;
+        let mut app = App::headless();
+        app.settings.ai.mock = false;
+        let start = web_time::Instant::now();
+        app.ai_image.generation_started = Some(start);
+        let ctx = crate::theme::ui_context();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let eta = |run: &Progress, queued, seconds| {
+                let round = (run.current_round() as u8, run.config().rounds() as u8, queued);
+                round_eta(&app, ui, run, round, start + Duration::from_secs(seconds))
+            };
+            let mut run = Progress::new(ProgressConfig::new(2, 2).expect("two rounds"));
+            assert!(run.start());
+            assert!(run.record_success());
+            assert_eq!(eta(&run, false, 30), None);
+            assert!(run.record_success());
+            assert_eq!(eta(&run, true, 61), Some(trf("updates.left_seconds", &[("n", "65")])));
+            assert_eq!(eta(&run, false, 119), Some(trf("updates.left_seconds", &[("n", "3")])));
+            assert!(run.cancel());
+            assert_eq!(eta(&run, false, 119), None);
+        });
+        out.textures_delta.clear();
+        assert!(app.ai_image.sent.is_empty());
+    }
 
     fn frame(
         ctx: &egui::Context,
