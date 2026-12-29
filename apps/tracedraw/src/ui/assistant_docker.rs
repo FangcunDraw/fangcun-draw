@@ -18,6 +18,7 @@ use egui::Ui;
 
 pub(crate) mod comparison;
 pub(super) mod diagnosis;
+pub(crate) mod escape;
 mod history;
 mod sessions;
 mod shortcuts;
@@ -50,6 +51,9 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
     ui.add_space(10.0);
     crate::assistant::reminder::show(app, ui);
     panel_card(app, ui);
+    if app.assistant_panel.is_folded(SectionId::Instruction) && escape::reserved(app, ui.ctx()) {
+        escape::folded(app, ui);
+    }
     ui.add_space(10.0);
     section(
         app,
@@ -690,11 +694,15 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
 
     let box_id = egui::Id::new("assistant_instruction_box");
     let has_focus_now = ui.memory(|memory| memory.has_focus(box_id));
+    let owns_escape = escape::reserved(app, ui.ctx());
     let composing = if has_focus_now {
         ui.input(|input| app.assistant_panel.ime.observe(&input.events))
     } else {
+        let was_composing = owns_escape
+            && app.assistant_panel.was_focused
+            && app.assistant_panel.ime.is_composing();
         app.assistant_panel.ime.reset();
-        false
+        was_composing
     };
     let overlay_open = app
         .assistant_panel
@@ -715,7 +723,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
     };
     // Esc makes egui surrender the focus before the widgets run, so the
     // box remembers that it had the keyboard in the previous frame.
-    let action = if has_focus_now || app.assistant_panel.was_focused {
+    let action = if has_focus_now || app.assistant_panel.was_focused || owns_escape {
         panel_input::take_box_action(ui, context, has_focus_now)
     } else {
         BoxAction::None
@@ -747,6 +755,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
             .hint_text(tr("assistant.input_hint"));
         let output = edit.show(ui);
         let response = output.response;
+        escape::remember(app, &response, "assistant_instruction_box");
         suggestions.show(app, ui, &response, output.cursor_range);
         let has_focus = response.has_focus();
         if app.assistant_panel.was_focused && !has_focus {
@@ -854,28 +863,14 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
             }
         }
 
-        if stop_clicked || action == BoxAction::CancelRequest {
-            if current_request.is_some_and(|id| app.assistant_requests.cancel(id)) {
-                app.assistant_panel.notice = Some(panel_input::Notice::Cancelled);
-                panel_input::restore_canvas_focus(ui.ctx(), box_id);
-            }
+        let action = if stop_clicked {
+            BoxAction::CancelRequest
+        } else {
+            action
+        };
+        escape::handle(app, ui.ctx(), current_request, action);
+        if action == BoxAction::CancelRequest {
             return;
-        }
-        match action {
-            BoxAction::CloseOverlay => {
-                if let Some(clarification) = app.assistant_panel.clarification.as_mut() {
-                    clarification.overlay_open = false;
-                }
-                // egui surrendered the focus on Esc; keep typing in the box so
-                // the next Esc can cancel the pending request.
-                ui.memory_mut(|memory| memory.request_focus(box_id));
-                app.assistant_panel.was_focused = true;
-            }
-            BoxAction::CancelPreview => {
-                panel_input::cancel_pending(app);
-                panel_input::restore_canvas_focus(ui.ctx(), box_id);
-            }
-            _ => {}
         }
         if cancel_clicked {
             app.assistant_panel.clarification = None;
@@ -1526,16 +1521,15 @@ fn move_form(app: &mut App, ui: &mut Ui) {
                 .stroke(egui::Stroke::new(1.0, Tokens::control_border()))
                 .corner_radius(8.0)
                 .inner_margin(egui::Margin::symmetric(9, 6));
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut app.assistant_move.distance_text)
-                        .desired_width(76.0)
-                        .font(egui::FontId::proportional(14.0))
-                        .frame(field)
-                        .hint_text("3.00"),
-                )
-                .changed()
-            {
+            let distance = ui.add(
+                egui::TextEdit::singleline(&mut app.assistant_move.distance_text)
+                    .desired_width(76.0)
+                    .font(egui::FontId::proportional(14.0))
+                    .frame(field)
+                    .hint_text("3.00"),
+            );
+            escape::remember(app, &distance, "assistant.move_distance");
+            if distance.changed() {
                 input_changed = true;
             }
             ui.label(
@@ -1610,11 +1604,17 @@ fn move_form(app: &mut App, ui: &mut Ui) {
             }
         }
         ui.add_space(6.0);
-        if secondary_button(ui, ready, preview_key, tr(preview_key), 32.0).clicked() {
+        let preview = secondary_button(ui, ready, preview_key, tr(preview_key), 32.0);
+        escape::remember(app, &preview, preview_key);
+        if preview.clicked() {
             if let Ok(distance) = parsed {
                 let built = crate::assistant::preview::build(app, direction, distance);
                 app.assistant_preview = built.ok();
                 crate::assistant::panel_input::remember_move_preview(app);
+                if app.assistant_preview.is_some() {
+                    // Pointer activation need not give the button keyboard focus.
+                    preview.request_focus();
+                }
             }
         }
     });
