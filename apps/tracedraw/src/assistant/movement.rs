@@ -4,12 +4,11 @@
 //! -> `Command::TransformShapes` chain as the arrow keys (see
 //! `docs/fangcun/a03-command-map.md`).
 //!
-//! Page coordinates are millimetres with the origin at the top left:
-//! right and down are positive, left and up negative. A negative distance
-//! reverses the chosen direction, and moving past the top or left edge
-//! keeps the resulting negative coordinates as they are (nothing is
-//! clamped). Every move is one undo step, and the target guard (A06)
-//! decides whether the selection may be moved at all.
+//! Page coordinates start at the bottom left and increase to the right
+//! and up. Only the view flips Y for the screen. A negative distance
+//! reverses the chosen direction. Moving past the bottom or left edge
+//! keeps the negative coordinates. Each move is one undo step and
+//! respects the target guard (A06).
 
 use crate::app::App;
 use crate::assistant::guard::{check_app, GuardPolicy};
@@ -48,12 +47,11 @@ impl MoveDirection {
         }
     }
 
-    /// The unit vector of the direction in page coordinates (right and
-    /// down positive).
+    /// The unit vector in page coordinates, as used by the arrow keys.
     pub fn unit(self) -> (f64, f64) {
         match self {
-            MoveDirection::Up => (0.0, -1.0),
-            MoveDirection::Down => (0.0, 1.0),
+            MoveDirection::Up => (0.0, 1.0),
+            MoveDirection::Down => (0.0, -1.0),
             MoveDirection::Left => (-1.0, 0.0),
             MoveDirection::Right => (1.0, 0.0),
         }
@@ -174,16 +172,16 @@ mod tests {
 
     #[test]
     fn the_four_directions_map_to_signed_page_offsets() {
-        assert_eq!(displacement(MoveDirection::Up, 3.0), (0.0, -3.0));
-        assert_eq!(displacement(MoveDirection::Down, 3.0), (0.0, 3.0));
+        assert_eq!(displacement(MoveDirection::Up, 3.0), (0.0, 3.0));
+        assert_eq!(displacement(MoveDirection::Down, 3.0), (0.0, -3.0));
         assert_eq!(displacement(MoveDirection::Left, 2.5), (-2.5, 0.0));
         assert_eq!(displacement(MoveDirection::Right, 2.5), (2.5, 0.0));
     }
 
     #[test]
     fn a_negative_distance_reverses_the_direction() {
-        assert_eq!(displacement(MoveDirection::Up, -3.0), (0.0, 3.0));
-        assert_eq!(displacement(MoveDirection::Down, -1.5), (0.0, -1.5));
+        assert_eq!(displacement(MoveDirection::Up, -3.0), (0.0, -3.0));
+        assert_eq!(displacement(MoveDirection::Down, -1.5), (0.0, 1.5));
         assert_eq!(displacement(MoveDirection::Left, -2.0), (2.0, 0.0));
         assert_eq!(displacement(MoveDirection::Right, -0.25), (-0.25, 0.0));
         assert_eq!(
@@ -220,7 +218,7 @@ mod tests {
             direction: MoveDirection::Up,
             distance_text: "3".to_string(),
         };
-        assert_eq!(form.plan(), Ok((0.0, -3.0)));
+        assert_eq!(form.plan(), Ok((0.0, 3.0)));
         let empty = MoveForm::default();
         assert_eq!(empty.direction, MoveDirection::Up);
         assert_eq!(empty.plan(), Err(MoveError::Empty));
@@ -230,10 +228,10 @@ mod tests {
     fn precision_stays_within_one_hundredth_of_a_millimetre() {
         let start = (30.0_f64, 40.0_f64);
         for (direction, distance, expect) in [
-            (MoveDirection::Up, 3.0, (30.0, 37.0)),
+            (MoveDirection::Up, 3.0, (30.0, 43.0)),
             (MoveDirection::Right, 2.35, (32.35, 40.0)),
             (MoveDirection::Left, 0.1, (29.9, 40.0)),
-            (MoveDirection::Down, -1.25, (30.0, 38.75)),
+            (MoveDirection::Down, -1.25, (30.0, 41.25)),
         ] {
             let (dx, dy) = plan(direction, distance).expect("valid plan");
             let moved = (start.0 + dx, start.1 + dy);
@@ -323,9 +321,9 @@ mod app_tests {
                 moved_box,
                 Rect::new(
                     before_box.x0,
-                    before_box.y0 - 3.0,
+                    before_box.y0 + 3.0,
                     before_box.x1,
-                    before_box.y1 - 3.0
+                    before_box.y1 + 3.0
                 )
             ),
             "{before_box:?} -> {moved_box:?}"
@@ -357,7 +355,7 @@ mod app_tests {
 
         apply(&mut app, MoveDirection::Down, 4.0).expect("down");
         let b = bounds(&app, id);
-        assert!(close(b.y0, 14.0) && close(b.y1, 34.0), "{b:?}");
+        assert!(close(b.y0, 6.0) && close(b.y1, 26.0), "{b:?}");
 
         apply(&mut app, MoveDirection::Left, 5.0).expect("left");
         let b = bounds(&app, id);
@@ -365,7 +363,7 @@ mod app_tests {
 
         apply(&mut app, MoveDirection::Up, 1.5).expect("up");
         let b = bounds(&app, id);
-        assert!(close(b.y0, 12.5) && close(b.y1, 32.5), "{b:?}");
+        assert!(close(b.y0, 7.5) && close(b.y1, 27.5), "{b:?}");
     }
 
     #[test]
@@ -375,7 +373,7 @@ mod app_tests {
         app.select(vec![id]);
 
         apply(&mut app, MoveDirection::Left, 4.0).expect("left");
-        apply(&mut app, MoveDirection::Up, 2.5).expect("up");
+        apply(&mut app, MoveDirection::Down, 2.5).expect("down");
         let b = bounds(&app, id);
         assert!(close(b.x0, -3.0) && close(b.x1, 1.0), "{b:?}");
         assert!(close(b.y0, -1.5) && close(b.y1, 2.5), "{b:?}");
@@ -388,7 +386,7 @@ mod app_tests {
         app.select(vec![id]);
         apply(&mut app, MoveDirection::Up, -3.0).expect("reversed up");
         let b = bounds(&app, id);
-        assert!(close(b.y0, 13.0) && close(b.y1, 33.0), "{b:?}");
+        assert!(close(b.y0, 7.0) && close(b.y1, 27.0), "{b:?}");
     }
 
     #[test]

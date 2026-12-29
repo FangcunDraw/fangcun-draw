@@ -216,7 +216,7 @@ mod tests {
         app.undo();
         assert_eq!(
             app.doc().find_shape(id).unwrap().bounds(),
-            Rect::new(10., 7., 40., 27.)
+            Rect::new(10., 13., 40., 33.)
         );
         app.undo();
         assert_eq!(app.doc().find_shape(id).unwrap().bounds(), original);

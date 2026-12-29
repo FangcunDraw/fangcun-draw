@@ -549,11 +549,11 @@ mod tests {
             }
         );
         assert_eq!(first.ids, vec![text_id]);
-        assert!(close(first.dx, 0.0) && close(first.dy, -3.0));
+        assert!(close(first.dx, 0.0) && close(first.dy, 3.0));
         assert!(close(first.factor, 1.0));
         assert!(same_rect(first.before, initial));
         assert!(
-            close(first.after.y0, initial.y0 - 3.0),
+            close(first.after.y0, initial.y0 + 3.0),
             "{} -> {}",
             initial.y0,
             first.after.y0
@@ -624,7 +624,7 @@ mod tests {
         assert!(close(preview.steps[1].font_after.expect("font"), 28.8));
         // The font step's box is the text's box, not the whole selection.
         let text_before = page_bounds(&app, text_id);
-        assert!(close(preview.steps[1].before.y0, text_before.y0 - 3.0));
+        assert!(close(preview.steps[1].before.y0, text_before.y0 + 3.0));
         let height_before = preview.steps[1].before.y1 - preview.steps[1].before.y0;
         let height_after = preview.steps[1].after.y1 - preview.steps[1].after.y0;
         assert!(
@@ -637,7 +637,7 @@ mod tests {
         assert!(close(font_size(&app, text_id), 28.8));
         assert!(same_rect(
             page_bounds(&app, rect_id),
-            Rect::new(10.0, 7.0, 40.0, 27.0)
+            Rect::new(10.0, 13.0, 40.0, 33.0)
         ));
         let union = page_bounds(&app, rect_id).union(page_bounds(&app, text_id));
         assert!(same_rect(union, expected_after));

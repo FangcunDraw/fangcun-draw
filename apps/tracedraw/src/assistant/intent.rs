@@ -12,10 +12,8 @@
 //! - units: mm and 毫米, cm and 厘米 / 公分 (converted to millimetres
 //!   once, here), and percentages with % or ％.
 //!
-//! Page coordinates are millimetres with the origin at the top left, so
-//! 上移 and 左移 produce negative offsets and 下移 and 右移 positive ones
-//! (see `docs/fangcun/a03-command-map.md`). A negative distance reverses
-//! the direction, as in the A07 form.
+//! As in the A07 form, the movement module converts directions to page
+//! millimetres. A negative distance reverses the direction.
 
 use crate::assistant::movement::{MoveDirection, MAX_DISTANCE_MM};
 

@@ -266,6 +266,10 @@ mod tests {
         let preview = app.assistant_sequence.as_ref().expect("sequence");
         assert!(preview.is_valid(&app));
         assert_eq!(preview.len(), 2);
+        let movement = &preview.steps[0];
+        let before = app.view.rect_to_screen(movement.before);
+        let after = app.view.rect_to_screen(movement.after);
+        assert!((before.top() - after.top() - 3.0 * app.view.zoom).abs() < 0.01);
         assert!(!app.assistant_panel.is_folded(SectionId::Sequence));
         let batch = app.assistant_panel.last_batch.as_ref().expect("follow-up");
         assert_eq!(batch.ids, vec![id]);
@@ -287,7 +291,7 @@ mod tests {
             ApplyOutcome::Applied { steps: 2, count: 1 }
         );
         assert!(app.assistant_sequence.is_none());
-        check_title(&app, id, 37.0, 28.8);
+        check_title(&app, id, 43.0, 28.8);
         assert_eq!(app.engine.undo_len(), undo + 1);
         app.undo();
         check_title(&app, id, 40.0, 24.0);
@@ -306,7 +310,7 @@ mod tests {
         assert!(workflow_blocked(&app).is_some());
         assert!(stage_workflow(&mut app, card).is_err());
         assert!(app.assistant_sequence.is_none());
-        assert_eq!(app.assistant_preview.as_ref().expect("move").dy, -5.0);
+        assert_eq!(app.assistant_preview.as_ref().expect("move").dy, 5.0);
         panel_input::cancel_pending(&mut app);
 
         stage_workflow(&mut app, card).expect("sequence");
@@ -425,7 +429,7 @@ mod tests {
             panel_input::apply_current(&mut app),
             ApplyOutcome::Applied { steps: 1, count: 1 }
         );
-        check_title(&app, id, 44.5, 24.0);
+        check_title(&app, id, 35.5, 24.0);
         app.undo();
         check_title(&app, id, 40.0, 24.0);
 

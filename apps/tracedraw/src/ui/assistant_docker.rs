@@ -2199,7 +2199,7 @@ mod render_tests {
                 "missing {direction:?} in {drawn:?}"
             );
         }
-        assert!(drawn.iter().any(|t| t.contains("-3.00")), "{drawn:?}");
+        assert!(drawn.iter().any(|t| t.contains("+3.00")), "{drawn:?}");
         assert!(
             drawn.iter().any(|t| *t == tr("assistant.move_apply")),
             "{drawn:?}"
@@ -2289,11 +2289,11 @@ mod render_tests {
             drawn.iter().any(|t| *t == apply_text),
             "missing {apply_text} in {drawn:?}"
         );
-        // After view: the moved box (y 7.00, height 20.00) is named.
+        // After view: the moved box (y 13.00, height 20.00) is named.
         assert!(
             drawn
                 .iter()
-                .any(|t| t.contains("7.00") && t.contains("20.00")),
+                .any(|t| t.contains("13.00") && t.contains("20.00")),
             "{drawn:?}"
         );
         // Switching to the before view shows the original box (y 10.00).
