@@ -3026,18 +3026,12 @@ impl App {
         self.ai_place_image_at(img, rect, transform, vector);
     }
 
-    /// A drop supplies its final rectangle before the first undoable change.
-    pub(crate) fn ai_place_image_at(
-        &mut self,
+    fn image_shape(
+        id: ShapeId,
         img: &GenImage,
         rect: Rect,
         transform: tracedraw_core::Affine,
-        vector: bool,
-    ) {
-        let Some(layer) = self.active_layer() else {
-            return;
-        };
-        let id = self.engine.new_shape_id();
+    ) -> Shape {
         let mut shape = Shape::new(
             id,
             ShapeKind::Bitmap {
@@ -3052,6 +3046,69 @@ impl App {
         shape.fill = tracedraw_core::Fill::None;
         shape.stroke = None;
         shape.name = Some(tr("aiimg.object_name"));
+        shape
+    }
+
+    pub(crate) fn place_results(&mut self, indices: &[usize]) -> bool {
+        let Some(layer) = self.active_layer() else {
+            return false;
+        };
+        if indices.is_empty() {
+            return false;
+        }
+        let page = self.page_size();
+        let cell = page.width / indices.len() as f64;
+        let mut commands = Vec::new();
+        let mut ids = Vec::new();
+        for (position, &index) in indices.iter().enumerate() {
+            let Some(img) = self.ai_image.results.get(index) else {
+                return false;
+            };
+            if img.width == 0 || img.height == 0 {
+                return false;
+            }
+            let size = img.placement_size(page);
+            let scale = (cell * 0.95 / size.width).min(1.0);
+            let w = size.width * scale;
+            let h = size.height * scale;
+            let x = (position as f64 + 0.5) * cell - w / 2.;
+            let y = (page.height - h) / 2.;
+            let id = self.engine.new_shape_id();
+            let shape = Self::image_shape(
+                id,
+                img,
+                Rect::new(x, y, x + w, y + h),
+                tracedraw_core::Affine::IDENTITY,
+            );
+            commands.push(Command::AddShape { layer, shape });
+            ids.push(id);
+        }
+        if let Err(error) = self.engine.run_batch(LABEL_GENERATE, &commands) {
+            self.ai_image.errors.push(error.to_string());
+            return false;
+        }
+        self.ai_image.made += ids.len();
+        self.select(ids);
+        self.status = trf(
+            "status.ai_image_placed",
+            &[("n", &self.ai_image.made.to_string())],
+        );
+        true
+    }
+
+    /// A drop supplies its final rectangle before the first undoable change.
+    pub(crate) fn ai_place_image_at(
+        &mut self,
+        img: &GenImage,
+        rect: Rect,
+        transform: tracedraw_core::Affine,
+        vector: bool,
+    ) {
+        let Some(layer) = self.active_layer() else {
+            return;
+        };
+        let id = self.engine.new_shape_id();
+        let shape = Self::image_shape(id, img, rect, transform);
         if let Err(e) = self
             .engine
             .run_batch(LABEL_GENERATE, &[Command::AddShape { layer, shape }])

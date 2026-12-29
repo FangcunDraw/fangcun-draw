@@ -1180,6 +1180,8 @@ mod edit_tools;
 
 #[path = "ai_result_cards.rs"]
 mod result_cards;
+#[path = "ai_result_multi.rs"]
+mod result_multi;
 #[path = "ai_result_upscale.rs"]
 mod result_upscale;
 
@@ -1392,6 +1394,7 @@ fn results(app: &mut App, ui: &mut Ui) {
     app.ai_image.result_index = shown;
     // What the user asked for in this frame, acted on below the panel
     // (the panel itself is drawn from the state).
+    let mut batch = None;
     let mut card = None;
     let mut saved_edit = None;
     let mut compare_with = None;
@@ -1413,6 +1416,9 @@ fn results(app: &mut App, ui: &mut Ui) {
             }
             let order = result_order(app);
             if favorites || filter.shows_pictures() {
+                if count > 0 && result_multi::panel(app, ui, &order, &mut batch) {
+                    return;
+                }
                 let compare = crate::ai_gallery::gallery(|g| g.compare);
                 let mut live = std::collections::HashSet::new();
                 if !favorites {
@@ -1447,6 +1453,19 @@ fn results(app: &mut App, ui: &mut Ui) {
                     .size(11.0),
             );
         });
+    if let Some((action, indices)) = batch {
+        if result_multi::apply(app, action, &indices) {
+            result_multi::finish(app, ui);
+        }
+        ui.ctx().request_repaint();
+        return;
+    }
+    if result_multi::active(app, ui)
+        && count > 0
+        && (app.ai_result_marks.only_favorites || app.ai_image.result_filter.shows_pictures())
+    {
+        return;
+    }
     if let Some((id, edit)) = saved_edit {
         app.mark_result(&id, edit);
         ui.ctx().request_repaint();
