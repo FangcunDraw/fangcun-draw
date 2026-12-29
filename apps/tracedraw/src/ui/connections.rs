@@ -837,7 +837,9 @@ fn group(
             });
         });
         ui.add_space(6.0);
-        advanced_tile(ui, conn);
+        egui::CollapsingHeader::new(tr("conn.advanced"))
+            .id_salt(("connection_advanced", channel))
+            .show(ui, |ui| advanced_tile(ui, conn));
         ui.add_space(6.0);
         if !supported {
             return;
@@ -992,7 +994,6 @@ fn field(ui: &mut Ui, label_key: &str, add: impl FnOnce(&mut Ui)) {
 fn advanced_tile(ui: &mut Ui, conn: &mut Connection) {
     use crate::assistant::provider::{MAX_CONCURRENCY, MAX_TIMEOUT_SECS};
     tile().show(ui, |ui| {
-        ui.strong(tr("conn.advanced"));
         field(ui, "conn.timeout_secs", |ui| {
             ui.add(egui::DragValue::new(&mut conn.timeout_secs).range(1..=MAX_TIMEOUT_SECS));
         });
@@ -1080,7 +1081,7 @@ mod render_tests {
         for width in [180.0, 240.0, 340.0] {
             let ctx = crate::theme::ui_context();
             let mut conn = Connection::default();
-            let _ = ctx.run_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -1094,6 +1095,7 @@ mod render_tests {
                     assert!(ui.min_rect().right() <= right + 1.0);
                 },
             );
+            output.textures_delta.clear();
             assert_eq!(conn, Connection::default());
         }
     }
