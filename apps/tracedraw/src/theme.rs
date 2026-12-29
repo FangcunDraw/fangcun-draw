@@ -72,6 +72,36 @@ impl Theme {
         (self.palette().field, self.palette().border)
     }
 
+    /// Sample this palette without changing the active interface theme.
+    pub(crate) fn paint_preview(self, painter: &egui::Painter, rect: egui::Rect) {
+        use egui::{pos2, vec2, Rect, Stroke, StrokeKind};
+        let p = self.palette();
+        let area = |x, y, w, h| Rect::from_min_size(rect.min + vec2(x, y), vec2(w, h));
+        painter.rect_filled(rect, 2., p.panel);
+        painter.rect_filled(area(1., 1., 46., 6.), 0., p.menu_bar);
+        painter.rect_filled(area(8., 7., 39., 22.), 0., p.desktop);
+        for x in [4., 14., 24.] {
+            painter.rect_filled(area(x, 3., 7., 2.), 0., p.text);
+        }
+        painter.rect_filled(area(2., 9., 5., 5.), 1., p.tool_active);
+        for y in [18., 24.] {
+            painter.circle_filled(pos2(rect.left() + 4.5, rect.top() + y), 1.5, p.icon);
+        }
+        painter.rect(
+            area(21., 10., 12., 16.),
+            0.,
+            Tokens::PAGE,
+            Stroke::new(1., p.page_border),
+            StrokeKind::Inside,
+        );
+        painter.rect_stroke(
+            rect,
+            2.,
+            Stroke::new(1., p.control_border),
+            StrokeKind::Inside,
+        );
+    }
+
     fn palette(self) -> &'static Palette {
         match self {
             Theme::Light => &LIGHT,
