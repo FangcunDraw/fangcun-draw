@@ -454,7 +454,7 @@ var
 begin
   if not IsAdminInstallMode then
     exit;
-  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E6E3B5C-4C1E-4F7B-9D7A-2B9D5C1A0E11}_is1';
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2B71-4D5A-4E9B-A6C2-7B1E9F0D5A34}_is1';
   if not RegQueryStringValue(HKLM32, Key, 'UninstallString', Uninstaller) then
     exit;
   Uninstaller := RemoveQuotes(Uninstaller);
