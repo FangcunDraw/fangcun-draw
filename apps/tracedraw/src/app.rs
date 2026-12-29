@@ -12576,22 +12576,25 @@ impl App {
     /// After writing the drawing to `path`: its state, the status line and
     /// the recent files.
     fn saved_to(&mut self, path: PathBuf, result: Result<(), String>) {
-        self.save_status(&path, &result);
-        if result.is_ok() {
-            self.engine.mark_saved();
-            if self.is_lossy_cdr_source(&path) {
-                self.cdr_lossy_source = None;
+        match &result {
+            Ok(()) => {
+                self.engine.mark_saved();
+                if self.is_lossy_cdr_source(&path) {
+                    self.cdr_lossy_source = None;
+                }
+                self.file = Some(path.clone());
+                // A file that was not there to be held is now.
+                self.file_holds.written(&path);
+                // The drawing is the saved file's now, not the one it was
+                // read from.
+                self.opened_from = None;
+                self.save_status(&path, &result);
+                self.settings.touch_recent(&path);
+                self.settings.save();
+                self.store_thumbnail(&path);
+                crate::thumbnails::tell_explorer_changed(&path);
             }
-            self.file = Some(path.clone());
-            // A file that was not there to be held is now.
-            self.file_holds.written(&path);
-            // The drawing is the saved file's now, not the one it was
-            // read from.
-            self.opened_from = None;
-            self.settings.touch_recent(&path);
-            self.settings.save();
-            self.store_thumbnail(&path);
-            crate::thumbnails::tell_explorer_changed(&path);
+            Err(_) => self.save_status(&path, &result),
         }
     }
 
