@@ -70,6 +70,8 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         |app, ui| preset_section(app, ui),
     );
     ui.add_space(10.0);
+    let staged = workflows::show(app, ui, badges.ready);
+    ui.add_space(10.0);
     command_editor::show(app, ui);
     ui.add_space(10.0);
     section(
@@ -89,6 +91,10 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         move_form(app, ui)
     });
     ui.add_space(10.0);
+    if staged {
+        ui.scroll_to_cursor(Some(egui::Align::TOP));
+        ui.ctx().request_repaint();
+    }
     section(
         app,
         ui,
@@ -890,6 +896,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
 }
 
 mod command_editor;
+mod workflows;
 
 /// Quick instruction presets (E11, #181): the built-in common
 /// instructions, the user's saved presets filtered by category, saving
@@ -1576,7 +1583,8 @@ fn move_form(app: &mut App, ui: &mut Ui) {
             }
         }
 
-        let ready = parsed.is_ok() && report.can_apply();
+        // A direct move or another preview would discard the pending checklist.
+        let ready = app.assistant_sequence.is_none() && parsed.is_ok() && report.can_apply();
         if crate::assistant::teaching::show(app, ui, ready) {
             return;
         }
@@ -3202,6 +3210,46 @@ mod render_tests {
         buttons(&ctx, app, width, vec![press(true)]);
         buttons(&ctx, app, width, vec![press(false)]);
         true
+    }
+
+    #[test]
+    fn workflow_buttons_review_then_apply_as_one_undoable_change() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![tracedraw_core::TextSpan::new("Title", "Arial", 24.0)],
+                origin: tracedraw_core::Point::new(30.0, 40.0),
+                frame: None,
+                align: Default::default(),
+                para: Default::default(),
+                on_path: None,
+            })
+            .expect("text");
+        app.select(vec![id]);
+        app.assistant_panel.folded_sections.fold_all();
+        let revision = app.engine.revision();
+        let undo = app.engine.undo_len();
+        assert!(press_button(
+            &mut app,
+            340.0,
+            &tr("assistant.workflow_preview")
+        ));
+        let preview = app.assistant_sequence.as_ref().expect("review");
+        assert_eq!(preview.len(), 2);
+        assert!(preview.is_valid(&app));
+        let drawn = texts(&mut app, 340.0);
+        for key in ["assistant.sequence_section", "assistant.preview_cancel"] {
+            assert!(drawn.iter().any(|text| *text == tr(key)), "{drawn:?}");
+        }
+        let apply = crate::i18n::trf("assistant.preview_apply", &[("n", "1")]);
+        assert!(drawn.contains(&apply));
+        assert_eq!(app.engine.revision(), revision);
+        assert!(press_button(&mut app, 340.0, &apply));
+        assert!(app.assistant_sequence.is_none());
+        assert_eq!(app.engine.undo_len(), undo + 1);
+        let step = crate::assistant::history::target(&app).expect("card in history");
+        assert!(crate::assistant::history::undo(&mut app, step));
+        assert_eq!(app.engine.undo_len(), undo);
     }
 
     /// E11: the fields of the name and the category are of the preset
