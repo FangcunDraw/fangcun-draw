@@ -116,7 +116,7 @@ fn latest(app: &App) -> String {
     }
 }
 
-pub(super) fn summary(app: &mut App, ui: &mut Ui) {
+pub(super) fn summary(app: &mut App, ui: &mut Ui) -> bool {
     let state = connection(app);
     if app.assistant_capabilities.running().is_some() {
         ui.ctx()
@@ -168,6 +168,7 @@ pub(super) fn summary(app: &mut App, ui: &mut Ui) {
             )
             .rich_tip(&result);
         });
+    matches!(state.status, PillStatus::Ok | PillStatus::Busy)
 }
 
 pub(super) fn settings_button(ui: &mut Ui) -> bool {

@@ -513,6 +513,7 @@ mod hero;
 fn hero_card(app: &mut App, ui: &mut Ui) -> bool {
     use crate::assistant::guard::{check_app, GuardPolicy};
 
+    let mut connected_or_busy = false;
     let mut open = false;
     let (title, page_no, selected, locked) = context(app);
     let report = check_app(app, &GuardPolicy::default());
@@ -565,7 +566,7 @@ fn hero_card(app: &mut App, ui: &mut Ui) -> bool {
                 open = hero::settings_button(ui);
             });
             ui.add_space(10.0);
-            hero::summary(app, ui);
+            connected_or_busy = hero::summary(app, ui);
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
@@ -583,8 +584,11 @@ fn hero_card(app: &mut App, ui: &mut Ui) -> bool {
             };
             hero_status(ui, ready, &badge);
         });
-    open
+    let setup = start_paths::show(app, ui, connected_or_busy);
+    open || setup
 }
+
+mod start_paths;
 
 /// One rounded chip of the hero: a dim label and its bold value.
 fn hero_chip(ui: &mut Ui, label: &str, value: &str) {
