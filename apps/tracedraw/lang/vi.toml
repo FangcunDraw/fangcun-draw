@@ -15804,3 +15804,7 @@ gallery_debug.ok = "Saved"
 gallery_debug.busy = "Syncing"
 gallery_debug.warn = "Low space"
 gallery_debug.error = "Open failed"
+
+save_state.changed = "Unsaved changes"
+save_state.last = "Last saved at {time}"
+save_state.backup = "Next automatic backup in {time}"

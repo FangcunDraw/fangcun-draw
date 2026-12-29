@@ -15809,3 +15809,7 @@ gallery_debug.ok = "已儲存"
 gallery_debug.busy = "同步中"
 gallery_debug.warn = "空間不足"
 gallery_debug.error = "開啟失敗"
+
+save_state.changed = "有未儲存的變更"
+save_state.last = "上次儲存於 {time}"
+save_state.backup = "距下次自動備份 {time}"

@@ -562,7 +562,7 @@ impl App {
                     let name = r.file_name();
                     let repo = r.repo_name();
                     self.remote = Some(r);
-                    self.engine.mark_saved();
+                    self.record_document_save();
                     self.github.status.clear();
                     self.status = trf("github.saved", &[("name", &name), ("repo", &repo)]);
                     if matches!(self.dialog, crate::ui::dialogs::Dialog::GithubSave(_)) {

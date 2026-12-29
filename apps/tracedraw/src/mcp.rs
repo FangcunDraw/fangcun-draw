@@ -223,7 +223,7 @@ pub fn call_tool(app: &mut App, name: &str, args: &Value) -> Result<String, Stri
                 .map_err(|e| e.to_string())
             };
             r?;
-            app.engine.mark_saved();
+            app.record_document_save();
             app.file = Some(path.clone());
             if is_cdr {
                 app.cdr_version = Some(version);
