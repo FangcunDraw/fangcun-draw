@@ -17,6 +17,7 @@ use connection_status::Jump;
 mod connection_status;
 use crate::i18n::{tr, trf};
 use crate::theme::Tokens;
+use crate::ui::panel_style;
 use crate::ui::panel_components::{BannerVariant, HintBanner, PillStatus, SectionCard, StatusPill};
 use egui::{Color32, Id, Ui};
 
@@ -66,7 +67,7 @@ fn tile() -> egui::Frame {
         .fill(Tokens::control_fill())
         .stroke(egui::Stroke::new(1.0, Tokens::border()))
         .corner_radius(7.0)
-        .inner_margin(egui::Margin::same(9))
+        .inner_margin(egui::Margin::same(panel_style::section_gap() as i8))
 }
 
 /// Keep severity explicit even when high contrast gives two states the same ink.
@@ -226,9 +227,9 @@ fn collapsible_card(
 /// The collapsible connection manager at the bottom of the assistant
 /// panel: closed at first so the panel stays short.
 pub fn section(app: &mut App, ui: &mut Ui) {
-    ui.add_space(8.0);
+    ui.add_space(panel_style::section_gap());
     ui.separator();
-    ui.add_space(6.0);
+    ui.add_space(panel_style::row_gap());
     let (ready, jump) = overview(app, ui);
     let id = ui.make_persistent_id("connections_section");
     let target_id = id.with("repair");
@@ -241,7 +242,7 @@ pub fn section(app: &mut App, ui: &mut Ui) {
         ui.data_mut(|data| data.insert_temp(target_id, target));
         ui.ctx().request_repaint();
     }
-    ui.add_space(8.0);
+    ui.add_space(panel_style::section_gap());
     let total = Channel::ALL.len();
     let ink = if ready == total {
         ok_ink()
@@ -438,17 +439,17 @@ fn body_at(app: &mut App, ui: &mut Ui, jump: Option<Jump>) {
     if jump == Some(Jump::Enable) {
         ui.scroll_to_cursor(Some(egui::Align::TOP));
     }
-    ui.add_space(6.0);
+    ui.add_space(panel_style::section_gap());
     card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if crate::ui::ai_ui::enable_switch(app, ui) {
             app.autosave_settings(Some(ui.ctx()));
         }
         if !app.ai_features_on() {
-            ui.add_space(4.0);
+            ui.add_space(panel_style::row_gap());
             notice(ui, &tr("aiui.banner_off"), BannerVariant::Error);
         }
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         // Shared AI service presets are separate from these two check channels.
         if ui
             .add(crate::ui::btn_icons::Ib::with_text("aiui.set_up", tr("aipreset.shared")))
@@ -467,10 +468,10 @@ fn body_at(app: &mut App, ui: &mut Ui, jump: Option<Jump>) {
     let mut keys: (String, String) = ui
         .data(|d| d.get_temp::<(String, String)>(Id::new(SESSION_KEYS)))
         .unwrap_or_default();
-    ui.add_space(8.0);
+    ui.add_space(panel_style::section_gap());
     crate::assistant::upscale_compare::panel::section(app, ui);
     for (index, channel) in Channel::ALL.into_iter().enumerate() {
-        ui.add_space(8.0);
+        ui.add_space(panel_style::section_gap());
         let input = if index == 0 { &mut keys.0 } else { &mut keys.1 };
         let key_changed = group(app, ui, channel, input, jump);
         if key_changed || previous.channel(channel) != app.settings.connections.channel(channel) {
@@ -482,7 +483,7 @@ fn body_at(app: &mut App, ui: &mut Ui, jump: Option<Jump>) {
             ui.ctx().request_repaint();
         }
     }
-    ui.add_space(8.0);
+    ui.add_space(panel_style::section_gap());
     crate::assistant::upscale_budget::panel::section(app, ui, || selected_resolution(app), |key| examples().0.get(key).map(|e| (e.input, e.version, e.scale, e.max_pixels)));
     if jump == Some(Jump::Checks) {
         ui.scroll_to_cursor(Some(egui::Align::TOP));
@@ -491,7 +492,7 @@ fn body_at(app: &mut App, ui: &mut Ui, jump: Option<Jump>) {
     let history = &mut app.settings.connections.history;
     history.collect(&mut app.assistant_capabilities.recent);
     history.show(ui);
-    ui.add_space(8.0);
+    ui.add_space(panel_style::section_gap());
     collapsible_card(
         ui,
         "service_capabilities",

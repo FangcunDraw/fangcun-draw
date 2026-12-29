@@ -12,6 +12,7 @@ use crate::app::{App, DockerTab};
 use crate::assistant::sections::{self, Badge, BadgeState, BadgeTone, SectionId};
 use crate::i18n::tr;
 use crate::theme::Tokens;
+use crate::ui::panel_style;
 use crate::ui::panel_components::{BannerVariant, HintBanner, PillStatus, SectionCard, StatusPill, TagChip};
 use crate::ui::tips::RichTip;
 use egui::Ui;
@@ -43,18 +44,18 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         );
         return;
     }
-    ui.add_space(4.0);
+    ui.add_space(panel_style::row_gap());
     crate::ui::coach::ensure_started(app);
     let open_connections = hero_card(app, ui);
     // Read badges after the header has collected any pending check result.
     let badges = badge_state(app);
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     crate::assistant::reminder::show(app, ui);
     panel_card(app, ui);
     if app.assistant_panel.is_folded(SectionId::Instruction) && escape::reserved(app, ui.ctx()) {
         escape::folded(app, ui);
     }
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     section(
         app,
         ui,
@@ -64,7 +65,7 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         |app, ui| instruction_section(app, ui),
     );
     crate::ui::coach::show_after(app, ui, "instruction");
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     section(
         app,
         ui,
@@ -73,11 +74,11 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         true,
         |app, ui| preset_section(app, ui),
     );
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     let staged = workflows::show(app, ui, badges.ready);
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     command_editor::show(app, ui);
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     section(
         app,
         ui,
@@ -86,15 +87,15 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         true,
         |app, ui| selection_card(app, ui),
     );
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     section(app, ui, SectionId::Guard, &badges, true, |app, ui| {
         guard_section(app, ui)
     });
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     section(app, ui, SectionId::Move, &badges, true, |app, ui| {
         move_form(app, ui)
     });
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     if staged {
         ui.scroll_to_cursor(Some(egui::Align::TOP));
         ui.ctx().request_repaint();
@@ -111,16 +112,16 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         preview_section(app, ui)
     });
     crate::ui::coach::show_after(app, ui, "preview");
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     section(app, ui, SectionId::History, &badges, true, |app, ui| {
         history::show(app, ui);
     });
     crate::ui::coach::show_after(app, ui, "history");
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     section(app, ui, SectionId::Proof, &badges, true, |app, ui| {
         proof_section(app, ui)
     });
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     if shortcuts::requested(app, ui) || open_connections {
         hero::open_settings(app, ui);
     }
@@ -134,9 +135,9 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         |app, ui| connections_card(app, ui),
     );
     crate::ui::coach::show_after(app, ui, "connections");
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     shortcuts::show(app, ui, &badges);
-    ui.add_space(10.0);
+    ui.add_space(panel_style::section_gap());
     crate::ui::coach::replay_button(app, ui);
 }
 
