@@ -157,7 +157,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                                         .size(11.0)
                                         .strong()
                                         .color(Color32::WHITE)
-                                        .background_color(Tokens::ACCENT),
+                                        .background_color(Tokens::accent()),
                                 );
                             });
                             ui.label(

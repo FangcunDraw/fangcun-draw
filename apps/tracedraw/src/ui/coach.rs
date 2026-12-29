@@ -152,7 +152,7 @@ pub fn replay_button(app: &mut App, ui: &mut Ui) {
 /// The bubble itself: a rounded card with an accent border, the step's
 /// text, and 「下一步」/「完成」 with 「跳过」 beside it.
 fn bubble(app: &mut App, ui: &mut Ui, step: &'static CoachStep) {
-    let accent = Tokens::ACCENT;
+    let accent = Tokens::accent();
     let state = CoachState::from_settings(&app.settings);
     let is_last = state.active() == Some(COACH_STEPS.len());
     let text = tr(step.text_key);
@@ -200,9 +200,9 @@ fn accent_button(ui: &mut Ui, key: &str, text: impl Into<String>) -> egui::Respo
     let label = RichText::new(text.into())
         .color(crate::theme::link_color())
         .font(crate::theme::bold(12.5));
-    let fill = tint(Tokens::ACCENT, 34);
-    let hover = tint(Tokens::ACCENT, 68);
-    let stroke = Stroke::new(1.25, Tokens::ACCENT);
+    let fill = tint(Tokens::accent(), 34);
+    let hover = tint(Tokens::accent(), 68);
+    let stroke = Stroke::new(1.25, Tokens::accent());
     ui.scope(|ui| {
         let widgets = &mut ui.visuals_mut().widgets;
         widgets.inactive.weak_bg_fill = fill;

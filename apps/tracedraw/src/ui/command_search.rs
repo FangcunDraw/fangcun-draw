@@ -898,7 +898,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                     egui::Align2::LEFT_BOTTOM,
                                     t.to_uppercase(),
                                     egui::FontId::proportional(10.5),
-                                    Tokens::ACCENT,
+                                    Tokens::accent(),
                                 );
                                 ui.painter().hline(
                                     rect.x_range(),
@@ -985,7 +985,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                             }));
                         if starred || star_resp.hovered() || chosen || resp.hovered() {
                             let c = if starred {
-                                Tokens::ACCENT
+                                Tokens::accent()
                             } else {
                                 Tokens::text_dim()
                             };

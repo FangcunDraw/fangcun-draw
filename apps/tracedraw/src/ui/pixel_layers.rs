@@ -379,7 +379,7 @@ fn paint_thumb(ui: &Ui, r: Rect, tex: Option<&egui::TextureHandle>, picked: bool
         );
     }
     let line = if picked {
-        egui::Stroke::new(2.0, Tokens::ACCENT)
+        egui::Stroke::new(2.0, Tokens::accent())
     } else {
         egui::Stroke::new(1.0, Tokens::border())
     };

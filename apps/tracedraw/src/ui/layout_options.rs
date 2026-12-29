@@ -1624,7 +1624,7 @@ fn guide_list(app: &mut App, ui: &mut Ui, kind: Option<GuideKind>, height: f32) 
                         ui.label(
                             egui::RichText::new(tr(gk.key()))
                                 .strong()
-                                .color(Tokens::ACCENT),
+                                .color(Tokens::accent()),
                         );
                     }
                     guide_row(app, ui, i, g, &shown, kind.is_none() && !grouped);

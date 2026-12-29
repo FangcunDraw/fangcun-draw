@@ -103,13 +103,14 @@ impl Theme {
     }
 
     fn palette(self) -> &'static Palette {
-        match self {
+        let base = match self {
             Theme::Light => &LIGHT,
             Theme::MediumLight => &MEDIUM_LIGHT,
             Theme::MediumDark => &MEDIUM_DARK,
             Theme::Dark => &DARK,
-            Theme::HighContrast => contrast_palette(),
-        }
+            Theme::HighContrast => return contrast_palette(),
+        };
+        accent::tint(self, base)
     }
 }
 
@@ -138,8 +139,8 @@ pub fn link_color() -> Color32 {
             let [r, g, b] = contrast_colors().hot_light;
             Color32::from_rgb(r, g, b)
         }
-        t if t.is_dark() => Color32::from_rgb(0x8C, 0x8A, 0xF8),
-        _ => Tokens::ACCENT,
+        t if t.is_dark() => accent::line(t),
+        _ => Tokens::accent(),
     }
 }
 
@@ -342,6 +343,7 @@ const fn rgb(v: u32) -> Color32 {
 }
 
 /// One theme's interface colours.
+#[derive(Clone, Copy)]
 struct Palette {
     panel: Color32,
     menu_bar: Color32,
@@ -555,6 +557,8 @@ const DARK: Palette = Palette {
 
 pub struct Tokens;
 
+pub(crate) mod accent;
+
 macro_rules! tokens {
     ($($(#[$doc:meta])* $name:ident),* $(,)?) => {
         impl Tokens {
@@ -634,7 +638,7 @@ tokens!(
 );
 
 impl Tokens {
-    /// Accents, the page and the selection stay the same in every theme.
+    /// Base colour for the default preset and canvas artwork.
     pub const ACCENT: Color32 = Color32::from_rgb(0x26, 0x1C, 0xE5);
     pub const PAGE: Color32 = Color32::WHITE;
     /// Screen offset of the page shadow, pixels.
@@ -709,13 +713,7 @@ fn icon_button_in(t: Theme, hovered: bool, on: bool) -> Option<(Color32, egui::S
         };
     }
     let dark = t.is_dark();
-    // The frame of a button that is on: the accent, a lighter blue
-    // where the accent would not read on a dark panel.
-    let on_line = if dark {
-        Color32::from_rgb(0x8C, 0x8A, 0xF8)
-    } else {
-        Tokens::ACCENT
-    };
+    let on_line = accent::line(t);
     let hover_fill = if dark {
         p.panel.lerp_to_gamma(p.selected_row, 0.6)
     } else {
@@ -924,8 +922,8 @@ pub fn visuals() -> Visuals {
     v.widgets.inactive.weak_bg_fill = Tokens::button();
     v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Tokens::control_border());
     v.widgets.inactive.fg_stroke.color = Tokens::text();
-    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, Tokens::ACCENT);
-    v.widgets.active.bg_stroke = egui::Stroke::new(1.0, Tokens::ACCENT);
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, Tokens::accent());
+    v.widgets.active.bg_stroke = egui::Stroke::new(1.0, Tokens::accent());
     v.widgets.hovered.bg_fill = Tokens::tool_hover();
     v.widgets.hovered.weak_bg_fill = Tokens::tool_hover();
     v.widgets.hovered.fg_stroke.color = Tokens::text();
@@ -941,13 +939,9 @@ pub fn visuals() -> Visuals {
     v.selection.stroke.color = if theme().is_dark() {
         Color32::WHITE
     } else {
-        Tokens::ACCENT
+        Tokens::accent()
     };
-    v.hyperlink_color = if theme().is_dark() {
-        Color32::from_rgb(0x8C, 0x8A, 0xF8)
-    } else {
-        Tokens::ACCENT
-    };
+    v.hyperlink_color = link_color();
     if theme() == Theme::HighContrast {
         // Text on the highlight in the desktop's highlight text colour,
         // links and focus in its hot-track colour.

@@ -423,7 +423,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> (bool, bool) {
                     let selected = state.jump == Some(item.id);
                     let mut frame = chrome::panel().corner_radius(5.);
                     if selected {
-                        frame = frame.stroke(egui::Stroke::new(1., Tokens::ACCENT));
+                        frame = frame.stroke(egui::Stroke::new(1., Tokens::accent()));
                     }
                     let card = frame.show(ui, |ui| {
                         ui.set_width(ui.available_width());

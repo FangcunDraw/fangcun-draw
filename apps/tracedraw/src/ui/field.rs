@@ -582,7 +582,7 @@ impl<N: Numeric> NumField<'_, N> {
                     egui::Shape::rect_filled(
                         filled,
                         1.0,
-                        crate::theme::Tokens::ACCENT.gamma_multiply(0.35),
+                        crate::theme::Tokens::accent().gamma_multiply(0.35),
                     ),
                 ]),
             );

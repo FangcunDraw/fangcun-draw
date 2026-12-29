@@ -904,7 +904,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut RecolorState, close: &mut b
                                         ui.painter().rect_stroke(
                                             r.rect.expand(2.0),
                                             3.0,
-                                            egui::Stroke::new(2.0, crate::theme::Tokens::ACCENT),
+                                            egui::Stroke::new(2.0, crate::theme::Tokens::accent()),
                                             egui::StrokeKind::Outside,
                                         );
                                     }

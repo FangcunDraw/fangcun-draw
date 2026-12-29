@@ -465,9 +465,9 @@ fn primary_button(
         let label = egui::RichText::new(text)
             .color(crate::theme::link_color())
             .font(crate::theme::bold(13.5));
-        let fill = with_alpha(Tokens::ACCENT, 34);
-        let hover = with_alpha(Tokens::ACCENT, 68);
-        let stroke = egui::Stroke::new(1.25, Tokens::ACCENT);
+        let fill = with_alpha(Tokens::accent(), 34);
+        let hover = with_alpha(Tokens::accent(), 68);
+        let stroke = egui::Stroke::new(1.25, Tokens::accent());
         ui.scope(|ui| {
             let widgets = &mut ui.visuals_mut().widgets;
             let hovered_fill = hover;
@@ -532,7 +532,7 @@ fn hero_card(app: &mut App, ui: &mut Ui) -> bool {
     let (title, page_no, selected, locked) = context(app);
     let report = check_app(app, &GuardPolicy::default());
     egui::Frame::new()
-        .fill(Tokens::ACCENT)
+        .fill(Tokens::accent())
         .stroke(egui::Stroke::new(
             1.0,
             with_alpha(egui::Color32::WHITE, 64),
@@ -728,7 +728,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
             .stroke(egui::Stroke::new(
                 if has_focus_now { 1.5 } else { 1.0 },
                 if has_focus_now {
-                    Tokens::ACCENT
+                    Tokens::accent()
                 } else {
                     Tokens::control_border()
                 },

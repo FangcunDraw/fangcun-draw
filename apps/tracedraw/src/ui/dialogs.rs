@@ -8094,7 +8094,7 @@ pub(crate) fn print_layout_fields(app: &App, ui: &mut Ui, st: &mut PrintState) {
                         cell,
                         0.0,
                         fill,
-                        egui::Stroke::new(1.0, Tokens::ACCENT),
+                        egui::Stroke::new(1.0, Tokens::accent()),
                         egui::StrokeKind::Inside,
                     );
                     if let Some(n) = c.page {
@@ -8306,14 +8306,14 @@ fn binding_choice(ui: &mut Ui, on: bool, perfect: bool, label: &str) -> egui::Re
     let (r, resp) = ui.allocate_exact_size(egui::vec2(96.0, 62.0), egui::Sense::click());
     let p = ui.painter();
     let fill = if on {
-        Tokens::ACCENT.gamma_multiply(0.18)
+        Tokens::accent().gamma_multiply(0.18)
     } else if resp.hovered() {
         Tokens::control_fill()
     } else {
         egui::Color32::TRANSPARENT
     };
     let border = if on {
-        Tokens::ACCENT
+        Tokens::accent()
     } else {
         Tokens::control_border()
     };
@@ -10914,7 +10914,7 @@ pub(crate) fn placement_button(ui: &mut Ui, which: usize, on: bool) -> egui::Res
         egui::Color32::TRANSPARENT
     };
     let edge = if on || resp.hovered() {
-        Tokens::ACCENT
+        Tokens::accent()
     } else {
         egui::Color32::from_gray(0xB0)
     };

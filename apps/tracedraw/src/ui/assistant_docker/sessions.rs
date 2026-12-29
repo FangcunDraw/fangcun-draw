@@ -217,7 +217,7 @@ fn action(ui: &mut Ui, rect: Rect, id: Id, icon: &str, label: &str, active: bool
         ui.painter().rect_filled(rect, 5., Tokens::tool_hover());
     }
     let ink = if hot || active {
-        Tokens::ACCENT
+        Tokens::accent()
     } else {
         Tokens::text_dim()
     };

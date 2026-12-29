@@ -575,6 +575,7 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     // at its drawing scale.
     crate::app::set_pixel_dpi(app.document_dpi());
     crate::app::set_drawing_scale(app.doc().metadata.rulers.world_per_page());
+    crate::theme::accent::apply(&ctx, app.settings.accent);
     // A phone's screen gets the phone layout (#1301).
     phone::update(&ctx);
     // Options > Tools > Curves: palm rejection on Android (#1832).

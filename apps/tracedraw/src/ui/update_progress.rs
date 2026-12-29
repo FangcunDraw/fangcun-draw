@@ -189,7 +189,7 @@ fn busy_bar(ui: &mut Ui, width: f32, height: f32) -> egui::Response {
         egui::pos2((x + block).min(rect.right()), rect.bottom()),
     );
     if moving.width() > 0.5 {
-        p.rect_filled(moving, r, Tokens::ACCENT);
+        p.rect_filled(moving, r, Tokens::accent());
     }
     resp
 }
@@ -259,7 +259,7 @@ pub fn status(ui: &mut Ui, phase: &Phase) {
                     .desired_width(width)
                     .desired_height(10.0)
                     .corner_radius(5.0)
-                    .fill(Tokens::ACCENT),
+                    .fill(Tokens::accent()),
             );
             dim(&mut ui, detail(p));
         }
@@ -332,7 +332,7 @@ pub fn push_button(ui: &mut Ui, text: &str, primary: bool, enabled: bool) -> boo
     };
     let mut button = egui::Button::new(label).min_size(vec2(100.0, BUTTON_H));
     if primary {
-        button = button.fill(Tokens::ACCENT);
+        button = button.fill(Tokens::accent());
     }
     let resp = ui.add_enabled(enabled, button);
     crate::ui::tips::named(resp, text).clicked()

@@ -690,7 +690,7 @@ fn paint_row(ui: &Ui, look: Look, rect: Rect, resp: &egui::Response) {
     match look {
         Look::Object { selected: true } | Look::Layer { active: false, selected: true } => {
             p.rect_filled(rect, 0.0, crate::theme::Tokens::selected_row());
-            p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(3., rect.height())), 0., Tokens::ACCENT);
+            p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(3., rect.height())), 0., Tokens::accent());
             p.rect_stroke(
                 rect,
                 0.0,
@@ -703,7 +703,7 @@ fn paint_row(ui: &Ui, look: Look, rect: Rect, resp: &egui::Response) {
             p.rect_filled(
                 Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())),
                 0.0,
-                Tokens::ACCENT,
+                Tokens::accent(),
             );
         }
         _ if resp.hovered() => {
@@ -724,7 +724,7 @@ fn hot(ui: &mut Ui, rect: Rect, x: f32, size: f32, id: egui::Id) -> (Rect, egui:
     let r = square(rect, x, size);
     let resp = ui.interact(r, id, Sense::click());
     if resp.hovered() || resp.has_focus() {
-        let ink = if resp.has_focus() { Tokens::text() } else { Tokens::ACCENT };
+        let ink = if resp.has_focus() { Tokens::text() } else { Tokens::accent() };
         ui.painter().rect_stroke(r, 3., Stroke::new(1., ink), egui::StrokeKind::Inside);
     }
     (r, resp)
@@ -1283,7 +1283,7 @@ fn layer_rows(
     if holds {
         let c = Pos2::new(rect.right() - 10.0, rect.center().y);
         let mark = Rect::from_center_size(c, Vec2::splat(7.0));
-        ui.painter().rect_filled(mark, 1.0, Tokens::ACCENT);
+        ui.painter().rect_filled(mark, 1.0, Tokens::accent());
         ui.painter().rect_stroke(
             mark,
             1.0,
@@ -1394,7 +1394,7 @@ fn layer_rows(
             ui.painter().rect_stroke(
                 rect.shrink(1.0),
                 2.0,
-                Stroke::new(2.0, Tokens::ACCENT),
+                Stroke::new(2.0, Tokens::accent()),
                 egui::epaint::StrokeKind::Inside,
             );
         }
@@ -4589,10 +4589,10 @@ pub(crate) fn canvas_drag_over(app: &App, rect: Rect) -> bool {
 }
 
 fn paint_drop_line(ui: &Ui, rect: Rect, y: f32) {
-    ui.painter().circle_filled(Pos2::new(rect.left() + 3., y), 3., Tokens::ACCENT);
+    ui.painter().circle_filled(Pos2::new(rect.left() + 3., y), 3., Tokens::accent());
     ui.painter().line_segment(
         [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
-        Stroke::new(2.0, Tokens::ACCENT),
+        Stroke::new(2.0, Tokens::accent()),
     );
 }
 
@@ -8816,7 +8816,7 @@ mod drag_tests {
     fn check_insert_line(out: &egui::FullOutput, rect: Rect, y: f32) {
         assert!(out.shapes.iter().any(|s| match &s.shape {
             egui::Shape::LineSegment { points, stroke } => {
-                stroke.color == Tokens::ACCENT
+                stroke.color == Tokens::accent()
                     && (stroke.width - 2.).abs() < 0.01
                     && points.iter().all(|p| (p.y - y).abs() < 0.6 && s.clip_rect.contains(*p))
                     && points[0].x > rect.left()

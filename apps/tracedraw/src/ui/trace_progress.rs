@@ -67,7 +67,7 @@ pub fn dialog(app: &mut App, ctx: &Context, close: &mut bool) {
                             .desired_width(BAR_W)
                             .desired_height(10.0)
                             .corner_radius(5.0)
-                            .fill(Tokens::ACCENT),
+                            .fill(Tokens::accent()),
                     );
                     let time = format!("{}:{:02}", secs / 60, secs % 60);
                     ui.label(

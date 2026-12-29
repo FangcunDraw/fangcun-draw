@@ -1310,8 +1310,8 @@ fn highlight_setting(app: &mut App, ui: &mut Ui, from: usize) {
         ui.painter().rect(
             frame,
             3.0,
-            Tokens::ACCENT.gamma_multiply(0.15),
-            egui::Stroke::new(2.0, Tokens::ACCENT),
+            Tokens::accent().gamma_multiply(0.15),
+            egui::Stroke::new(2.0, Tokens::accent()),
             egui::StrokeKind::Outside,
         );
     }
@@ -5002,6 +5002,12 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
 
         ui.end_row();
     });
+    let effective = crate::settings::effective_theme_with(&app.settings, sys);
+    crate::theme::accent::picker(
+        ui,
+        &mut app.settings.accent,
+        crate::theme::Theme::from_id(&effective),
+    );
 }
 
 /// Customization > Color Palette: the document palette, the swatches and
@@ -6243,7 +6249,7 @@ fn command_keys(app: &mut App, ui: &mut Ui, c: &CommandItem) {
                 "options.shortcut_in_use",
                 &[("keys", &label), ("others", &others)],
             ))
-            .color(Tokens::ACCENT),
+            .color(Tokens::accent()),
         );
         ui.horizontal(|ui| {
             if ui
@@ -6265,7 +6271,7 @@ fn command_keys(app: &mut App, ui: &mut Ui, c: &CommandItem) {
     }
     // What the last shortcut set took over.
     if let Some(note) = &app.shortcut_editor.note {
-        ui.label(egui::RichText::new(note).color(Tokens::ACCENT));
+        ui.label(egui::RichText::new(note).color(Tokens::accent()));
     }
 }
 
