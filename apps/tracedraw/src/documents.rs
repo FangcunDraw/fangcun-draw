@@ -364,7 +364,8 @@ impl App {
         // A new drawing starts in the units in use.
         let units = self.units;
         if self.has_document() {
-            // Park the active drawing in its slot.
+            // A parked drawing must never resume queued requests on return.
+            self.ai_image_cancel();
             self.park_active();
         }
         self.page = doc.pages.first().map(|p| p.id).unwrap_or(self.page);
@@ -524,6 +525,9 @@ impl App {
             return;
         }
         self.end_transient_editing();
+        if self.holder(i).is_some() {
+            self.ai_image_cancel();
+        }
         self.park_active();
         self.unpark(i);
         self.active_doc = i;
