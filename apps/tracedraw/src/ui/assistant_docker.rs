@@ -93,9 +93,14 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
         guard_section(app, ui)
     });
     ui.add_space(panel_style::section_gap());
+    let had_preview = app.assistant_preview.is_some();
     section(app, ui, SectionId::Move, &badges, true, |app, ui| {
         move_form(app, ui)
     });
+    let prepared = !had_preview && teaching_preview(app);
+    if prepared {
+        app.assistant_panel.folded_sections.unfold(SectionId::Preview);
+    }
     ui.add_space(panel_style::section_gap());
     if staged {
         ui.scroll_to_cursor(Some(egui::Align::TOP));
@@ -112,6 +117,14 @@ pub fn assistant(app: &mut App, ui: &mut Ui) {
     section(app, ui, SectionId::Preview, &badges, true, |app, ui| {
         preview_section(app, ui)
     });
+    // Prepare disappears on confirmation. Hand focus to the stable heading
+    // after it has handled this frame's keys, never to Apply or Cancel.
+    if prepared {
+        if let Some(heading) = ui.ctx().read_response(section_key(SectionId::Preview)) {
+            heading.request_focus();
+            heading.scroll_to_me(Some(egui::Align::Center));
+        }
+    }
     crate::ui::coach::show_after(app, ui, "preview");
     ui.add_space(panel_style::section_gap());
     section(app, ui, SectionId::History, &badges, true, |app, ui| {
@@ -348,6 +361,15 @@ fn collapsible_header(ui: &mut Ui, title: &str, badge: &Badge, open: bool) {
     });
 }
 
+fn section_key(id: SectionId) -> egui::Id {
+    egui::Id::new(("assistant_section", id))
+}
+
+fn teaching_preview(app: &App) -> bool {
+    app.assistant_preview.is_some()
+        && matches!(app.move_lesson, Some(crate::assistant::teaching::Lesson::Confirm))
+}
+
 /// One collapsible section of the panel: a heading card that carries
 /// the section's badge, and the block itself below it.
 ///
@@ -387,10 +409,13 @@ fn section_in(
     let mut toggled = false;
     card(ui, |ui| {
         ui.set_width(ui.available_width());
-        let key = egui::Id::new(("assistant_section", id));
-        toggled = SectionCard::disclosure(ui, key, &title, open, |ui, expanded| {
+        let heading = SectionCard::disclosure(ui, section_key(id), &title, open, |ui, expanded| {
             collapsible_header(ui, &title, &badge, expanded);
-        }).clicked();
+        });
+        if id == SectionId::Preview && teaching_preview(app) {
+            escape::remember(app, &heading, id.key());
+        }
+        toggled = heading.clicked();
         if open && in_card {
             ui.add_space(8.0);
             add(app, ui);
