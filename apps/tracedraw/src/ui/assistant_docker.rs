@@ -343,7 +343,7 @@ fn collapsible_header(ui: &mut Ui, title: &str, badge: &Badge, open: bool) {
     // and the chevron out of the panel.
     let title_room = (free - badge_room).max(24.0);
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 7.0;
+        ui.spacing_mut().item_spacing.x = panel_style::section_gap();
         SectionCard::title_bar(ui);
         // The title is drawn into a box of its own width and cut to
         // fit, so the badge and the chevron keep their room.
@@ -417,7 +417,7 @@ fn section_in(
         }
         toggled = heading.clicked();
         if open && in_card {
-            ui.add_space(8.0);
+            ui.add_space(panel_style::section_gap());
             add(app, ui);
         }
     });
@@ -445,7 +445,7 @@ fn note(ui: &mut Ui, text: impl Into<egui::WidgetText>) {
         .fill(Tokens::control_fill())
         .stroke(egui::Stroke::new(1.0, Tokens::border()))
         .corner_radius(8.0)
-        .inner_margin(egui::Margin::symmetric(9, 7))
+        .inner_margin(panel_style::card_inset())
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(egui::Label::new(text).wrap());
@@ -458,11 +458,11 @@ fn timeline_row(ui: &mut Ui, marker: egui::Color32, text: impl Into<egui::Widget
     egui::Frame::new()
         .fill(Tokens::control_fill())
         .corner_radius(8.0)
-        .inner_margin(egui::Margin::symmetric(9, 6))
+        .inner_margin(panel_style::row_inset())
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 7.0;
+                ui.spacing_mut().item_spacing.x = panel_style::section_gap();
                 dot(ui, marker);
                 ui.add(egui::Label::new(text).wrap());
             });
@@ -569,7 +569,7 @@ fn hero_card(app: &mut App, ui: &mut Ui) -> bool {
             with_alpha(egui::Color32::WHITE, 64),
         ))
         .corner_radius(12.0)
-        .inner_margin(egui::Margin::same(14))
+        .inner_margin(panel_style::hero_inset())
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -590,7 +590,7 @@ fn hero_card(app: &mut App, ui: &mut Ui) -> bool {
                 let text_width = ui.available_width() - ui.spacing().item_spacing.x - 30.0;
                 ui.vertical(|ui| {
                     ui.set_width(text_width.max(1.0));
-                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.spacing_mut().item_spacing.y = panel_style::row_gap();
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(tr("docker.assistant"))
@@ -610,17 +610,17 @@ fn hero_card(app: &mut App, ui: &mut Ui) -> bool {
                 });
                 open = hero::settings_button(ui);
             });
-            ui.add_space(10.0);
+            ui.add_space(panel_style::section_gap());
             connected_or_busy = hero::summary(app, ui);
-            ui.add_space(6.0);
+            ui.add_space(panel_style::row_gap());
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                ui.spacing_mut().item_spacing = egui::Vec2::splat(panel_style::row_gap());
                 hero_chip(ui, &tr("assistant.context_file"), &title);
                 hero_chip(ui, &tr("assistant.context_page"), &page_no);
                 hero_chip(ui, &tr("assistant.context_selected"), &selected);
                 hero_chip(ui, &tr("assistant.context_locked"), &locked);
             });
-            ui.add_space(9.0);
+            ui.add_space(panel_style::section_gap());
             let ready = report.can_apply();
             let badge = if ready || !app.selection.is_empty() {
                 report.headline()
@@ -646,9 +646,9 @@ fn hero_chip(ui: &mut Ui, label: &str, value: &str) {
                 with_alpha(egui::Color32::WHITE, 68),
             ))
             .corner_radius(12.0)
-            .inner_margin(egui::Margin::symmetric(9, 4))
+            .inner_margin(panel_style::row_inset())
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().item_spacing.x = panel_style::row_gap();
                 ui.horizontal(|ui| {
                     ui.add_sized(
                         [label_width, 14.0],
@@ -682,11 +682,11 @@ fn hero_status(ui: &mut Ui, ready: bool, text: &str) {
         .fill(Tokens::field())
         .stroke(egui::Stroke::new(1.0, with_alpha(marker, 140)))
         .corner_radius(9.0)
-        .inner_margin(egui::Margin::symmetric(10, 6))
+        .inner_margin(panel_style::row_inset())
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 7.0;
+                ui.spacing_mut().item_spacing.x = panel_style::section_gap();
                 dot(ui, marker);
                 ui.add(
                     egui::Label::new(
@@ -769,7 +769,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
                 },
             ))
             .corner_radius(10.0)
-            .inner_margin(egui::Margin::symmetric(9, 8));
+            .inner_margin(panel_style::card_inset());
         let edit = egui::TextEdit::multiline(&mut app.assistant_panel.input)
             .id(box_id)
             .desired_width(f32::INFINITY)
@@ -791,7 +791,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
         app.assistant_panel.was_focused = has_focus;
         let anchor = egui::pos2(response.rect.left(), response.rect.bottom() + 4.0);
 
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         let mut stop_clicked = false;
         let mut submit_clicked = false;
         let mut cancel_clicked = false;
@@ -801,12 +801,12 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
             valid_template && !composing && !app.assistant_panel.input.trim().is_empty();
         let submit_key = "assistant.input_submit";
         let cancel_key = "assistant.preview_cancel";
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         if primary_button(ui, can_submit, submit_key, tr(submit_key), 36.0).clicked() {
             submit_clicked = true;
         }
         if request_pending || preview_open || app.assistant_panel.clarification.is_some() {
-            ui.add_space(6.0);
+            ui.add_space(panel_style::row_gap());
             ui.horizontal_wrapped(|ui| {
                 if request_pending {
                     stop_clicked = ui
@@ -837,7 +837,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
             PanelStatus::Ready { .. } | PanelStatus::Applied { .. }
         );
         if !idle || !app.assistant_panel.input.contains(['{', '}']) {
-            ui.add_space(6.0);
+            ui.add_space(panel_style::row_gap());
             let text = match status {
                 PanelStatus::Applied { count } => crate::i18n::trf(
                     "assistant.status_applied",
@@ -886,7 +886,7 @@ fn instruction_section(app: &mut App, ui: &mut Ui) {
             if matches!(status, PanelStatus::Failed) {
                 diagnosis::local(ui, notice);
             } else if let Some(text) = panel_input::notice_text(notice) {
-                ui.add_space(6.0);
+                ui.add_space(panel_style::row_gap());
                 note(
                     ui,
                     egui::RichText::new(text)
@@ -1291,7 +1291,7 @@ fn variable_preview(app: &mut App, ui: &mut Ui) -> bool {
         );
     }
     if let Some(value) = value {
-        ui.add_space(4.0);
+        ui.add_space(panel_style::row_gap());
         note(ui, egui::RichText::new(value).color(Tokens::text()).size(12.5));
     }
     ready
@@ -1343,7 +1343,7 @@ fn clarification_ui(app: &mut App, ui: &mut Ui, anchor: egui::Pos2) {
                 });
             });
     } else {
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         HintBanner::show(
             ui,
             BannerVariant::Info,
@@ -1352,7 +1352,7 @@ fn clarification_ui(app: &mut App, ui: &mut Ui, anchor: egui::Pos2) {
                 .color(Tokens::info())
                 .size(11.5),
         );
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(
@@ -1419,7 +1419,7 @@ fn selection_card(app: &mut App, ui: &mut Ui) {
                 .fill(Tokens::control_fill())
                 .stroke(egui::Stroke::new(1.0, Tokens::border()))
                 .corner_radius(8.0)
-                .inner_margin(egui::Margin::symmetric(9, 7))
+                .inner_margin(panel_style::card_inset())
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     egui::Grid::new("assistant_objects")
@@ -1445,7 +1445,7 @@ fn selection_card(app: &mut App, ui: &mut Ui) {
                         });
                 });
         }
-        ui.add_space(8.0);
+        ui.add_space(panel_style::section_gap());
         let width = ui.available_width();
         let enabled = !app.selection.is_empty();
         let locate = ui.add_enabled(
@@ -1495,7 +1495,7 @@ fn guard_section(app: &App, ui: &mut Ui) {
             .filter(|o| !o.issues.is_empty())
             .collect();
         if !with_issues.is_empty() {
-            ui.add_space(6.0);
+            ui.add_space(panel_style::row_gap());
         }
         for object in with_issues.iter().take(8) {
             let messages: Vec<String> = object.issues.iter().map(|i| i.message()).collect();
@@ -1504,11 +1504,11 @@ fn guard_section(app: &App, ui: &mut Ui) {
                 .fill(with_alpha(warn, 22))
                 .stroke(egui::Stroke::new(1.0, with_alpha(warn, 84)))
                 .corner_radius(8.0)
-                .inner_margin(egui::Margin::symmetric(9, 6))
+                .inner_margin(panel_style::row_inset())
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 7.0;
+                        ui.spacing_mut().item_spacing.x = panel_style::section_gap();
                         dot(ui, warn);
                         ui.add(
                             egui::Label::new(
@@ -1520,11 +1520,11 @@ fn guard_section(app: &App, ui: &mut Ui) {
                         );
                     });
                 });
-            ui.add_space(4.0);
+            ui.add_space(panel_style::row_gap());
         }
         if with_issues.len() > 8 {
             let more = (with_issues.len() - 8).to_string();
-            ui.add_space(2.0);
+            ui.add_space(panel_style::row_gap());
             hint(
                 ui,
                 &crate::i18n::trf("assistant.guard_more", &[("n", &more)]),
@@ -1553,11 +1553,11 @@ fn move_form(app: &mut App, ui: &mut Ui) {
             .fill(Tokens::control_fill())
             .stroke(egui::Stroke::new(1.0, Tokens::border()))
             .corner_radius(10.0)
-            .inner_margin(egui::Margin::same(4))
+            .inner_margin(panel_style::compact_inset())
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                    ui.spacing_mut().item_spacing = egui::Vec2::splat(panel_style::row_gap());
                     for direction in MoveDirection::ALL {
                         let selected = app.assistant_move.direction == direction;
                         if ui
@@ -1577,7 +1577,7 @@ fn move_form(app: &mut App, ui: &mut Ui) {
                     }
                 });
             });
-        ui.add_space(8.0);
+        ui.add_space(panel_style::section_gap());
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new(tr("assistant.move_distance"))
@@ -1588,7 +1588,7 @@ fn move_form(app: &mut App, ui: &mut Ui) {
                 .fill(Tokens::field())
                 .stroke(egui::Stroke::new(1.0, Tokens::control_border()))
                 .corner_radius(8.0)
-                .inner_margin(egui::Margin::symmetric(9, 6));
+                .inner_margin(panel_style::row_inset());
             let distance = ui.add(
                 egui::TextEdit::singleline(&mut app.assistant_move.distance_text)
                     .desired_width(76.0)
@@ -1615,7 +1615,7 @@ fn move_form(app: &mut App, ui: &mut Ui) {
         let display = DisplayFormat::current();
         let report = check_app(app, &GuardPolicy::default());
         let direction = app.assistant_move.direction;
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         match parsed {
             Ok(distance) => {
                 let (dx, dy) = displacement(direction, distance);
@@ -1652,7 +1652,7 @@ fn move_form(app: &mut App, ui: &mut Ui) {
         if crate::assistant::teaching::show(app, ui, ready) {
             return;
         }
-        ui.add_space(8.0);
+        ui.add_space(panel_style::section_gap());
         let apply_key = "assistant.move_apply";
         let preview_key = "assistant.preview_btn";
         if primary_button(ui, ready, apply_key, tr(apply_key), 36.0).clicked() {
@@ -1667,7 +1667,7 @@ fn move_form(app: &mut App, ui: &mut Ui) {
                 }
             }
         }
-        ui.add_space(6.0);
+        ui.add_space(panel_style::row_gap());
         let preview = secondary_button(ui, ready, preview_key, tr(preview_key), 32.0);
         escape::remember(app, &preview, preview_key);
         if preview.clicked() {
@@ -1709,7 +1709,7 @@ fn proof_section(app: &mut App, ui: &mut Ui) {
     let hint_text = tr("assistant.proof_hint");
     body(ui, |ui| {
         hint(ui, &hint_text);
-        ui.add_space(8.0);
+        ui.add_space(panel_style::section_gap());
         let ready = app.drawing_shown() && !app.doc().pages.is_empty();
         let button_key = "assistant.proof_button";
         if primary_button(ui, ready, button_key, tr(button_key), 34.0).clicked() {
@@ -1744,7 +1744,7 @@ fn proof_section(app: &mut App, ui: &mut Ui) {
         let Some(outcome) = app.assistant_proof.as_ref() else {
             return;
         };
-        ui.add_space(8.0);
+        ui.add_space(panel_style::section_gap());
         match outcome {
             proof::ProofOutcome::Saved(saved) => {
                 HintBanner::show(
@@ -1756,7 +1756,7 @@ fn proof_section(app: &mut App, ui: &mut Ui) {
                         .size(12.0),
                 );
                 if let Some(note_text) = saved.original_note() {
-                    ui.add_space(6.0);
+                    ui.add_space(panel_style::row_gap());
                     if saved.original_unchanged() {
                         note(
                             ui,
