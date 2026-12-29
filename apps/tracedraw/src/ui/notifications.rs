@@ -452,20 +452,45 @@ mod tests {
     }
 
     fn frame(ctx: &Context, app: &mut App, width: f32, time: f64, events: Vec<Event>) -> egui::FullOutput {
-        let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 620.))),
+        frame_at_scale(ctx, app, width, 1., time, events).0
+    }
+
+    fn frame_at_scale(
+        ctx: &Context,
+        app: &mut App,
+        width: f32,
+        scale: f32,
+        time: f64,
+        events: Vec<Event>,
+    ) -> (egui::FullOutput, Option<(Rect, Rect)>) {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, 620.));
+        let mut input = RawInput {
+            screen_rect: Some(screen),
             time: Some(time),
             events,
             ..Default::default()
         };
+        // A zoom change rescales the previous viewport on the first pass.
+        // Supply the display scale on every frame so sizing and hit testing
+        // both use the requested logical bounds.
+        let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        viewport.native_pixels_per_point = Some(scale);
+        let mut buttons = None;
         let mut output = ctx.run_ui(input, |ui| {
+            assert_eq!(ui.ctx().content_rect(), screen);
+            assert_eq!(ui.ctx().pixels_per_point(), scale);
             let before = ui.available_rect_before_wrap();
             focus_shortcut(app, ui.ctx());
             show(app, ui.ctx(), false);
+            // Read this pass's rectangles before egui swaps the widget buffers.
+            let id = Notice::Backup.id();
+            buttons = ctx.read_response(id.with("action"))
+                .zip(ctx.read_response(id.with("dismiss")))
+                .map(|(action, dismiss)| (action.rect, dismiss.rect));
             assert_eq!(ui.available_rect_before_wrap(), before);
         });
         output.textures_delta.clear();
-        output
+        (output, buttons)
     }
 
     #[test]
@@ -519,30 +544,31 @@ mod tests {
             crate::i18n::with_thread_language(lang, || {
                 let ctx = theme::ui_context();
                 ctx.enable_accesskit();
-                ctx.set_pixels_per_point(scale);
+                let draw = |app: &mut App, time, events| {
+                    frame_at_scale(&ctx, app, 180., scale, time, events)
+                };
                 let mut app = App::headless();
                 app.notify_backup_saved();
-                frame(&ctx, &mut app, 180., 0., vec![]);
-                let out = frame(&ctx, &mut app, 180., 0.1, vec![]);
+                draw(&mut app, 0., vec![]);
+                let (out, buttons) = draw(&mut app, 0.1, vec![]);
                 assert_eq!(out.pixels_per_point, scale);
                 let tree = out.platform_output.accesskit_update.unwrap();
                 for name in ["toast.backup_settings", "toast.dismiss"] {
                     assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(tr(name).as_str())));
                 }
                 let id = Notice::Backup.id();
-                let action = ctx.read_response(id.with("action")).unwrap().rect;
-                let dismiss = ctx.read_response(id.with("dismiss")).unwrap().rect;
+                let (action, dismiss) = buttons.unwrap();
                 assert!(ctx.content_rect().contains_rect(action.union(dismiss)));
                 assert!(!action.intersects(dismiss));
                 assert_eq!(ctx.memory(|m| m.focused()), None);
                 if keyboard {
-                    frame(&ctx, &mut app, 180., 0.2, key(Key::N, Modifiers::COMMAND | Modifiers::ALT));
+                    draw(&mut app, 0.2, key(Key::N, Modifiers::COMMAND | Modifiers::ALT));
                     assert!(ctx.memory(|m| m.has_focus(id.with("action"))));
-                    frame(&ctx, &mut app, 180., 1., key(Key::Enter, Modifiers::NONE));
+                    draw(&mut app, 1., key(Key::Enter, Modifiers::NONE));
                 } else {
                     let pos = action.center();
                     for pressed in [true, false] {
-                        frame(&ctx, &mut app, 180., 0.2, vec![Event::PointerMoved(pos), Event::PointerButton {
+                        draw(&mut app, 0.2, vec![Event::PointerMoved(pos), Event::PointerButton {
                             pos, pressed, button: egui::PointerButton::Primary, modifiers: Modifiers::NONE,
                         }]);
                     }
