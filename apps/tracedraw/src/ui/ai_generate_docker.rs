@@ -242,7 +242,7 @@ fn prompt(app: &mut App, ui: &mut Ui, mode: Mode) {
         .fill(Tokens::panel())
         .stroke(egui::Stroke::new(1.0, Tokens::border()))
         .corner_radius(8.0)
-        .inner_margin(egui::Margin::same(6))
+        .inner_margin(panel_style::compact_inset())
         .begin(ui);
     let body = &mut card.content_ui;
     body.set_width(body.available_width());
@@ -470,7 +470,7 @@ fn model_row(app: &mut App, ui: &mut Ui, svg: bool) {
                             app.settings.ai.image_model = m.clone();
                             ui.close();
                         }
-                        ui.add_space(3.0);
+                        ui.add_space(panel_style::row_gap());
                     }
                 });
         });
@@ -765,7 +765,7 @@ fn reference_materials(app: &mut App, ui: &mut Ui) {
     let mut remove = None;
     if !refs.is_empty() {
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(6.0, panel_style::row_gap());
+            ui.spacing_mut().item_spacing = egui::Vec2::splat(panel_style::row_gap());
             for (i, r) in refs.iter().enumerate() {
                 if let Some(tex) = texture(ui.ctx(), &r.png) {
                     let sz = tex.size_vec2();
@@ -1865,7 +1865,7 @@ fn notice_frame(accent: Color32) -> egui::Frame {
         .fill(Tokens::panel())
         .stroke(egui::Stroke::new(1.0, accent))
         .corner_radius(6.0)
-        .inner_margin(egui::Margin::same(6))
+        .inner_margin(panel_style::compact_inset())
 }
 
 fn image_failure_notice(app: &mut App, ui: &mut Ui, mode: Mode, ready: bool) {
@@ -2028,7 +2028,7 @@ fn info_page(app: &mut App, ui: &mut Ui) {
         "aigen.info_cutout",
     ] {
         ui.label(tr(key));
-        ui.add_space(3.0);
+        ui.add_space(panel_style::row_gap());
     }
     ui.add_space(panel_style::row_gap());
     ui.label(RichText::new(tr("aiui.services")).strong());
@@ -2073,7 +2073,7 @@ fn info_page(app: &mut App, ui: &mut Ui) {
     ui.add_space(panel_style::row_gap());
     ui.label(RichText::new(tr("aiui.privacy_title")).strong());
     ui.label(RichText::new(tr("aiui.privacy")).color(Tokens::text_dim()));
-    ui.add_space(6.0);
+    ui.add_space(panel_style::row_gap());
     if ui
         .ibutton("aiui.set_up")
         .rich_tip(crate::ui::tips::keyed("aiui.set_up"))
@@ -2667,7 +2667,7 @@ mod tests {
                 app.settings.ai.mock = ready;
                 app.ai_image.prompt = prompt.to_owned();
                 assert!(empty_card::show(&mut app, ui, Mode::Create, ready));
-                ui.add_space(5.);
+                ui.add_space(panel_style::row_gap());
             }
         });
     }
