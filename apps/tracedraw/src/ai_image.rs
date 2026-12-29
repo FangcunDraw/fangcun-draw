@@ -2228,13 +2228,60 @@ impl App {
         self.ai_create_order(vector, false);
     }
 
+    /// The preview and the outgoing request share the exact same text.
+    pub(crate) fn panel_prompt(&self, mode: Mode) -> String {
+        let s = &self.ai_image;
+        let vector = mode == Mode::Vector;
+        let words = if mode == Mode::Remix {
+            s.remix_prompt.trim()
+        } else {
+            s.prompt.trim()
+        };
+        if vector && s.vector_engine == VectorEngine::Svg {
+            let mut request = format!("Draw: {words}");
+            if let Some((_, w)) = self
+                .ai_image
+                .vector_style
+                .and_then(|i| VECTOR_STYLES.get(i))
+            {
+                request.push_str("\nStyle: ");
+                request.push_str(w);
+            }
+            if let Some((_, w, _)) = self.ai_image.palette.and_then(|i| PALETTES.get(i)) {
+                request.push_str("\nColours: ");
+                request.push_str(w);
+            }
+            let a = self.ai_aspect();
+            request.push_str(&format!("\nAspect ratio: {}", a.ratio()));
+            return request;
+        }
+        let style = if vector { None } else { s.style };
+        let mut prompt = compose_prompt(words, style, s.palette, vector);
+        if let Some((_, w)) = s
+            .vector_style
+            .filter(|_| vector)
+            .and_then(|i| VECTOR_STYLES.get(i))
+        {
+            prompt.push_str("\n\nStyle: ");
+            prompt.push_str(w);
+        }
+        if let Some(negative) = s.negative_prompt.request_value() {
+            prompt.push_str("\n\nAvoid: ");
+            prompt.push_str(negative);
+        }
+        if mode != Mode::Remix && s.source.is_some() {
+            prompt = format!("Use the attached picture as the reference.\n\n{prompt}");
+        }
+        prompt
+    }
+
     fn ai_create_order(&mut self, vector: bool, panel: bool) {
         if self.ai_image.busy() {
             return;
         }
-        let words = self.ai_image.prompt.trim().to_string();
+        let words = self.ai_image.prompt.trim();
         if vector && self.ai_image.vector_engine == VectorEngine::Svg {
-            self.ai_create_svg(words);
+            self.ai_create_svg();
             return;
         }
         if let Some(p) = self.ai_image_problem() {
@@ -2259,23 +2306,7 @@ impl App {
             }
         }
         let s = &self.ai_image;
-        let style = if vector { None } else { s.style };
-        let mut prompt = compose_prompt(&words, style, s.palette, vector);
-        if let Some((_, w)) = s
-            .vector_style
-            .filter(|_| vector)
-            .and_then(|i| VECTOR_STYLES.get(i))
-        {
-            prompt.push_str("\n\nStyle: ");
-            prompt.push_str(w);
-        }
-        if let Some(negative) = s.negative_prompt.request_value() {
-            prompt.push_str("\n\nAvoid: ");
-            prompt.push_str(negative);
-        }
-        if s.source.is_some() {
-            prompt = format!("Use the attached picture as the reference.\n\n{prompt}");
-        }
+        let prompt = self.panel_prompt(if vector { Mode::Vector } else { Mode::Create });
         if self.settings.ai.mock {
             self.start_create(None, vector, panel);
             return;
@@ -2310,7 +2341,8 @@ impl App {
 
     /// Create vectors with the drawing service: an SVG drawing imported
     /// as editable shapes.
-    fn ai_create_svg(&mut self, words: String) {
+    fn ai_create_svg(&mut self) {
+        let words = self.ai_image.prompt.trim();
         if self.settings.ai.mock {
             // Offline mock: a fixed sample drawing, no service, key or model.
             if !self.ai_features_on() {
@@ -2321,7 +2353,7 @@ impl App {
                 self.ai_image.status = ImageStatus::Failed(tr("ai.need_document"));
                 return;
             }
-            if words.trim().is_empty() {
+            if words.is_empty() {
                 self.ai_image.status = ImageStatus::Failed(tr("aiimg.need_prompt"));
                 return;
             }
@@ -2345,21 +2377,7 @@ impl App {
             self.ai_image.status = ImageStatus::Failed(p);
             return;
         }
-        let mut request = format!("Draw: {words}");
-        if let Some((_, w)) = self
-            .ai_image
-            .vector_style
-            .and_then(|i| VECTOR_STYLES.get(i))
-        {
-            request.push_str("\nStyle: ");
-            request.push_str(w);
-        }
-        if let Some((_, w, _)) = self.ai_image.palette.and_then(|i| PALETTES.get(i)) {
-            request.push_str("\nColours: ");
-            request.push_str(w);
-        }
-        let a = self.ai_aspect();
-        request.push_str(&format!("\nAspect ratio: {}", a.ratio()));
+        let request = self.panel_prompt(Mode::Vector);
         let http = crate::ai::build_request_with(
             &self.settings.ai,
             &self.ai.key,
@@ -2392,16 +2410,12 @@ impl App {
         let Some(src) = self.ai_image.source.clone() else {
             return;
         };
-        let words = self.ai_image.remix_prompt.trim().to_string();
+        let words = self.ai_image.remix_prompt.trim();
         if words.is_empty() {
             self.ai_image.status = ImageStatus::Failed(tr("aiimg.need_prompt"));
             return;
         }
-        let mut prompt = compose_prompt(&words, self.ai_image.style, self.ai_image.palette, false);
-        if let Some(negative) = self.ai_image.negative_prompt.request_value() {
-            prompt.push_str("\n\nAvoid: ");
-            prompt.push_str(negative);
-        }
+        let prompt = self.panel_prompt(Mode::Remix);
         let count = self.ai_image.count.clamp(1, MAX_COUNT) as usize;
         if self.settings.ai.mock {
             // Offline mock: sample pictures need no service, key or model.
