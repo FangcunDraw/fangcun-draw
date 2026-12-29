@@ -5340,9 +5340,13 @@ impl App {
 
     pub fn save_settings(&mut self) {
         self.sync_settings();
-        self.settings.save();
-        let hint = self.settings_saved.as_ref().map_or(0, Vec::len);
-        self.settings_saved = settings_json(&self.settings, hint);
+        // Saving a paper preset must not also confirm the theme preview.
+        // Remember exactly the preferences passed to the writer.
+        crate::ui::options::save_with_original_theme(self, |app| {
+            app.settings.save();
+            let hint = app.settings_saved.as_ref().map_or(0, Vec::len);
+            app.settings_saved = settings_json(&app.settings, hint);
+        });
         self.settings_pending = false;
     }
 
