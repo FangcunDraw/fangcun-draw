@@ -90,8 +90,22 @@ fn row(app: &App, channel: Channel, configured: bool) -> Row {
     }
 }
 
-fn summary(status: [ChannelStatus; 2]) -> (&'static str, Color32) {
-    match OverviewState::from_channels(status) {
+fn summary(rows: [Row; 2], is_running: impl Fn(Cap) -> bool) -> (&'static str, Color32, usize) {
+    // A retry keeps the previous outcome until it finishes. Count only settled channels.
+    let mut online = 0;
+    let mut checking = false;
+    for row in rows {
+        if row.probe.is_some_and(&is_running) {
+            checking = true;
+        } else if row.status.online() {
+            online += 1;
+        }
+    }
+    if checking {
+        return ("conn.cap_checking", accent_ink(), online);
+    }
+    let status = rows.map(|row| row.status);
+    let (key, ink) = match OverviewState::from_channels(status) {
         OverviewState::AllAvailable => ("conn.overview_all", ok_ink()),
         OverviewState::PartiallyAvailable => ("conn.overview_partial", Tokens::warning()),
         OverviewState::Offline => ("conn.overview_offline", error_ink()),
@@ -99,7 +113,8 @@ fn summary(status: [ChannelStatus; 2]) -> (&'static str, Color32) {
             ("conn.cap_state_unchecked", Tokens::text_dim())
         }
         OverviewState::NotConfigured => ("conn.overview_none", Tokens::text_dim()),
-    }
+    };
+    (key, ink, online)
 }
 
 fn repair(ui: &mut Ui, target: Jump, jump: &mut Option<Jump>) {
@@ -228,12 +243,10 @@ fn channel_card(ui: &mut Ui, row: Row, app: &mut App, jump: &mut Option<Jump>) {
 pub(super) fn show(app: &mut App, ui: &mut Ui, ready: [(Channel, bool); 2]) -> Option<Jump> {
     let rows = ready.map(|(channel, valid)| row(app, channel, valid));
     let enabled = app.ai_features_on();
-    let status = rows.map(|row| row.status);
-    let online = status.iter().filter(|s| s.online()).count();
-    let (key, ink) = if enabled {
-        summary(status)
+    let (key, ink, online) = if enabled {
+        summary(rows, |cap| app.assistant_capabilities.is_running(cap))
     } else {
-        ("conn.overview_off", error_ink())
+        ("conn.overview_off", error_ink(), 0)
     };
     let mut jump = None;
     ui.horizontal_wrapped(|ui| {
@@ -381,6 +394,33 @@ mod tests {
         checks.record(Cap::Image, Outcome::Failed(Failure::Unauthorized));
         app.assistant_capabilities = CapabilityPanel::with_checks(checks);
         app
+    }
+
+    #[test]
+    fn retries_hide_the_previous_result_only_for_running_channels() {
+        let mut app = configured();
+        let mut checks = CapabilityChecks::new();
+        checks.record(Cap::Text, passed());
+        checks.record(Cap::Image, passed());
+        app.assistant_capabilities = CapabilityPanel::with_checks(checks);
+        let heading = |app: &App, running: &[Cap]| {
+            let rows = Channel::ALL.map(|channel| row(app, channel, true));
+            let (key, _, online) = summary(rows, |cap| running.contains(&cap));
+            (key, online)
+        };
+        assert_eq!(heading(&app, &[]), ("conn.overview_all", 2));
+        for cap in [Cap::Text, Cap::Image] {
+            assert_eq!(heading(&app, &[cap]), ("conn.cap_checking", 1));
+        }
+        assert_eq!(
+            heading(&app, &[Cap::Text, Cap::Image]),
+            ("conn.cap_checking", 0)
+        );
+        let failed_image = sample();
+        assert_eq!(heading(&failed_image, &[]), ("conn.overview_partial", 1));
+        assert_eq!(heading(&failed_image, &[Cap::Image]), ("conn.cap_checking", 1));
+        assert_eq!(heading(&failed_image, &[Cap::Text]), ("conn.cap_checking", 0));
+        assert_eq!(heading(&app, &[]), ("conn.overview_all", 2));
     }
 
     // Deliberately omit dispatch at the end of section. Even a successful
