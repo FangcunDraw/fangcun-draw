@@ -1430,8 +1430,6 @@ pub struct ImageSession {
     /// Whether `seed` stays for the next generation instead of being
     /// redrawn.
     pub seed_locked: bool,
-    /// A picked file is on its way into `references`.
-    reference_pending: bool,
     /// The reference picture (Remix needs one; Create may use one).
     pub source: Option<SourceImage>,
     /// Pictures go into the drawing as they come (else only to Results).
@@ -1542,7 +1540,6 @@ impl Default for ImageSession {
             per_round: 1,
             seed: None,
             seed_locked: false,
-            reference_pending: false,
             source: None,
             auto_place: true,
             folded: false,
@@ -1580,6 +1577,14 @@ impl Default for ImageSession {
 }
 
 impl ImageSession {
+    /// A single picture selected in Remix or Vector is not a Create attachment.
+    pub(crate) fn choose_mode(&mut self, mode: Mode) {
+        if mode == Mode::Create && self.mode != Mode::Create {
+            self.source = self.references.first().cloned();
+        }
+        self.mode = mode;
+    }
+
     pub(crate) fn forget_model_list(&mut self) {
         self.models.clear();
         self.models_scope = None;
@@ -2086,6 +2091,15 @@ impl App {
 
     /// The reference picture from a file's bytes.
     pub fn ai_source_from_bytes(&mut self, bytes: &[u8]) {
+        self.ai_import_picture(bytes, false);
+    }
+
+    fn ai_import_picture(&mut self, bytes: &[u8], add_reference: bool) {
+        // The list may have filled while the picker was open.
+        if add_reference && self.ai_image.references.len() >= MAX_REFERENCES {
+            self.ai_image.status = ImageStatus::Failed(tr("aigen.refs_full"));
+            return;
+        }
         match to_png(bytes) {
             Some((png, width, height)) => {
                 let img = SourceImage {
@@ -2094,9 +2108,7 @@ impl App {
                     height,
                     shape: None,
                 };
-                if std::mem::take(&mut self.ai_image.reference_pending)
-                    && self.ai_image.references.len() < MAX_REFERENCES
-                {
+                if add_reference {
                     self.ai_image.references.push(img);
                     self.ai_image.source = self.ai_image.references.first().cloned();
                 } else {
@@ -2104,7 +2116,6 @@ impl App {
                 }
             }
             None => {
-                self.ai_image.reference_pending = false;
                 self.ai_image.status = ImageStatus::Failed(tr("aiimg.unreadable_image"));
             }
         }
@@ -2112,14 +2123,27 @@ impl App {
 
     /// Pick a picture file as the reference picture.
     pub fn ai_source_from_file(&mut self) {
+        self.ai_pick_picture(Self::ai_source_from_bytes);
+    }
+
+    // The picker drops its callback on cancellation. Keep the destination
+    // with that callback so the next import cannot inherit it.
+    fn ai_pick_picture(&mut self, apply: fn(&mut App, &[u8])) {
+        let drawing = self.engine.instance();
+        let mode = self.ai_image.mode;
         crate::files::Dialog::new()
             .add_filter(
                 tr("aiimg.picture_files"),
                 &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"],
             )
-            .pick_file(self, |app, path| match crate::files::read(&path) {
-                Ok(bytes) => app.ai_source_from_bytes(&bytes),
-                Err(e) => app.ai_image.status = ImageStatus::Failed(e.to_string()),
+            .pick_file(self, move |app, path| {
+                if app.engine.instance() != drawing || app.ai_image.mode != mode {
+                    return;
+                }
+                match crate::files::read(&path) {
+                    Ok(bytes) => apply(app, &bytes),
+                    Err(e) => app.ai_image.status = ImageStatus::Failed(e.to_string()),
+                }
             });
     }
 
@@ -2180,8 +2204,7 @@ impl App {
             self.ai_image.status = ImageStatus::Failed(tr("aigen.refs_full"));
             return;
         }
-        self.ai_image.reference_pending = true;
-        self.ai_source_from_file();
+        self.ai_pick_picture(|app, bytes| app.ai_import_picture(bytes, true));
     }
 
     /// Take one reference picture out of the new panel's list.
@@ -4765,6 +4788,97 @@ mod tests {
     /// The widths of the reference pictures, to see their order.
     fn widths(app: &App) -> Vec<u32> {
         app.ai_image.references.iter().map(|r| r.width).collect()
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    mod picture_picker {
+        use super::*;
+        use crate::files::{test_pick, test_save};
+        use std::path::PathBuf;
+
+        fn picture() -> PathBuf {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/palette.png")
+        }
+
+        #[test]
+        fn cancelled_or_unreadable_reference_does_not_redirect_the_next_source() {
+            for paths in [Vec::new(), vec![PathBuf::new()]] {
+                let mut app = reference_app(1);
+                test_pick::answer(paths);
+                app.ai_reference_from_file();
+                test_save::finish(&mut app);
+                assert_eq!(widths(&app), vec![1]);
+
+                app.ai_image.mode = Mode::Remix;
+                test_pick::answer(vec![picture()]);
+                app.ai_source_from_file();
+                test_save::finish(&mut app);
+                assert_eq!(widths(&app), vec![1]);
+                assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(8));
+            }
+        }
+
+        #[test]
+        fn reference_pick_keeps_the_first_picture_and_rechecks_capacity() {
+            let mut app = reference_app(1);
+            test_pick::answer(vec![picture()]);
+            app.ai_reference_from_file();
+            test_save::finish(&mut app);
+            assert_eq!(widths(&app), vec![1, 8]);
+            assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(1));
+
+            test_pick::answer(vec![picture()]);
+            app.ai_reference_from_file();
+            let extra = app.ai_image.references[1].clone();
+            app.ai_image.references.resize(MAX_REFERENCES, extra);
+            let full = widths(&app);
+            test_save::finish(&mut app);
+            assert_eq!(widths(&app), full);
+            assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(1));
+            assert!(matches!(app.ai_image.status, ImageStatus::Failed(_)));
+        }
+
+        #[test]
+        fn late_pick_does_not_change_another_mode_or_drawing() {
+            let mut app = reference_app(1);
+            test_pick::answer(vec![picture()]);
+            app.ai_reference_from_file();
+            app.ai_image.mode = Mode::Remix;
+            test_save::finish(&mut app);
+            assert_eq!(widths(&app), vec![1]);
+
+            let mut other = reference_app(2);
+            other.ai_image.mode = Mode::Remix;
+            test_pick::answer(vec![picture()]);
+            app.ai_source_from_file();
+            test_save::finish(&mut other);
+            assert_eq!(other.ai_image.source.as_ref().map(|s| s.width), Some(1));
+        }
+    }
+
+    #[test]
+    fn returning_to_create_uses_only_the_visible_first_reference() {
+        for mode in [Mode::Remix, Mode::Vector] {
+            for n in [0, 2] {
+                let mut app = reference_app(n);
+                let original = app.ai_image.references.clone();
+                app.ai_image.choose_mode(mode);
+                app.ai_image.source = Some(SourceImage {
+                    png: vec![99],
+                    width: 960,
+                    height: 480,
+                    shape: None,
+                });
+                app.ai_image.choose_mode(Mode::Create);
+                assert_eq!(app.ai_image.references, original);
+                assert_eq!(app.ai_image.source.as_ref(), original.first());
+                assert_eq!(
+                    app.panel_prompt(Mode::Create).contains("Use the attached picture"),
+                    n > 0
+                );
+                assert!(app.ai_image.sent.is_empty());
+            }
+        }
     }
 
     #[test]

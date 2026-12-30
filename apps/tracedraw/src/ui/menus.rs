@@ -5107,7 +5107,7 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
             ("menu.object.ai_draw_words", crate::ai_image::Mode::Draw),
         ] {
             if item(ui, key, "", doc) {
-                app.ai_image.mode = mode;
+                app.ai_image.choose_mode(mode);
                 app.ai_image.info = false;
                 app.open_ai_generate();
             }

@@ -1,5 +1,5 @@
 //! Generation settings live with the drawing's local marks, outside its saved data.
-use super::{fill_panel, panel_params, App, GenParams, Mode, SourceImage};
+use super::{panel_params, restore_settings, App, GenParams, Mode, SourceImage};
 use crate::i18n::tr;
 use crate::ui::{btn_icons::Ib, tips::RichTip};
 use egui::Ui;
@@ -88,7 +88,7 @@ fn restore(app: &mut App, index: usize) -> bool {
     s.references.clone_from(&e.references);
     s.auto_place = e.auto_place;
     s.folded = false;
-    fill_panel(app, &params);
+    restore_settings(app, &params);
     true
 }
 
