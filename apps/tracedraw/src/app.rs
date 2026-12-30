@@ -13041,6 +13041,21 @@ impl App {
         self.update_tick_daily(now, ctx);
     }
 
+    fn save_update_result(&mut self) {
+        let Some(snapshot) = &mut self.options_snapshot else {
+            self.settings.save();
+            return;
+        };
+        let confirmed = snapshot.settings_for_update(&self.settings);
+        if !confirmed.try_save() {
+            // Autosave can retry after Options closes, without saving a preview.
+            self.settings_pending = true;
+            return;
+        }
+        let hint = self.settings_saved.as_ref().map_or(0, Vec::len);
+        self.settings_saved = settings_json(confirmed, hint);
+    }
+
     /// The check once a day, and at every start while an update found
     /// earlier is neither installed nor skipped.
     fn update_tick_daily(&mut self, now: u64, ctx: Option<egui::Context>) {
@@ -13051,13 +13066,18 @@ impl App {
                 if self.settings.pending_update != r.version =>
             {
                 self.settings.pending_update = r.version;
-                self.settings.save();
+                self.save_update_result();
             }
             crate::updates::UpdateState::Latest if !self.settings.pending_update.is_empty() => {
                 self.settings.pending_update.clear();
-                self.settings.save();
+                self.save_update_result();
             }
             _ => {}
+        }
+        // Finish an existing check above, but do not start one based on
+        // an unconfirmed change to the check-for-updates preference.
+        if self.options_snapshot.is_some() {
+            return;
         }
         let pending = self.settings.pending_update != self.settings.skipped_update
             && crate::updates::is_newer(&self.settings.pending_update, env!("CARGO_PKG_VERSION"));
@@ -19034,6 +19054,53 @@ mod tests {
         // Older settings have none.
         let s: crate::settings::Settings = serde_json::from_str("{}").expect("defaults");
         assert!(s.pending_update.is_empty());
+    }
+
+    #[test]
+    fn background_update_results_keep_the_confirmed_theme_and_survive_cancel() {
+        use crate::theme::Theme;
+        use crate::ui::options::OptionsSnapshot;
+        use crate::updates::{Release, UpdateState};
+
+        let mut app = App::headless();
+        app.settings.theme.clear();
+        app.settings.follow_high_contrast = true;
+        app.settings.check_updates = true;
+        app.settings.pending_update.clear();
+        let available = UpdateState::Available(Release {
+            version: "9.0.0".into(),
+            page: String::new(),
+            download: None,
+            installer: None,
+        });
+        for (result, expected) in [(available, "9.0.0"), (UpdateState::Latest, "")] {
+            app.options_snapshot = Some(OptionsSnapshot::take(&app));
+            app.settings.theme = Theme::Dark.id().into();
+            app.settings.follow_high_contrast = false;
+            app.settings.check_updates = false;
+            app.settings.connections.usage.record(true);
+            *app.updates.state.lock().expect("lock") = result;
+            app.update_tick_daily(0, None);
+            assert!(!app.settings_pending, "a successful write needs no retry");
+
+            let saved: crate::settings::Settings =
+                serde_json::from_slice(app.settings_saved.as_deref().unwrap()).unwrap();
+            assert_eq!(saved.pending_update, expected);
+            assert_eq!(saved.connections.usage, app.settings.connections.usage);
+            assert!(saved.theme.is_empty());
+            assert!(saved.follow_high_contrast);
+            assert!(saved.check_updates);
+            assert_eq!(app.settings.pending_update, expected);
+            assert_eq!(app.settings.theme, Theme::Dark.id());
+            assert!(!app.settings.follow_high_contrast);
+            assert!(!app.settings.check_updates);
+
+            app.options_snapshot.take().unwrap().restore(&mut app);
+            assert_eq!(app.settings.pending_update, expected);
+            assert!(app.settings.theme.is_empty());
+            assert!(app.settings.follow_high_contrast);
+            assert!(app.settings.check_updates);
+        }
     }
 
     /// Settings saved by older versions have no answer yet, so the
