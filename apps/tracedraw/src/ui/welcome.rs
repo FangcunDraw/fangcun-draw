@@ -468,6 +468,7 @@ fn quick_actions(app: &mut App, ui: &mut Ui, stacked: bool) {
         super::keyboard_actions::row(ui, buttons)
     };
     super::tab_focus::set_welcome_actions(ui.ctx(), &responses);
+    let was_editing = app.quick.editing;
     for (i, (response, key)) in responses.into_iter().zip(keys).enumerate() {
         if response.rich_tip(tr(key)).clicked() {
             match i {
@@ -499,15 +500,18 @@ fn quick_actions(app: &mut App, ui: &mut Ui, stacked: bool) {
         .vscroll(true)
         .show(ui.ctx(), |ui| {
             ui.label(tr("welcome.local_note"));
-            if ui
-                .add(
-                    egui::TextEdit::multiline(&mut q.note)
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY)
-                        .char_limit(2048),
-                )
-                .changed()
-            {
+            let note = ui.add(
+                egui::TextEdit::multiline(&mut q.note)
+                    .desired_rows(2)
+                    .desired_width(f32::INFINITY)
+                    .char_limit(2048),
+            );
+            // Move Tab navigation off the Welcome buttons. Focus after the edit
+            // so the Enter that opened the window cannot insert a newline.
+            if !was_editing {
+                note.request_focus();
+            }
+            if note.changed() {
                 q.detected = None;
             }
             let before = q.draft.clone();
@@ -1511,6 +1515,18 @@ mod tests {
             assert_eq!(app.welcome_tab, target);
             assert_eq!(app.settings.welcome_entry, Some(target));
             assert_eq!(app.quick.editing, start == GetStarted);
+            if start == GetStarted {
+                frame(&mut app, vec![Event::Text("90 x 54 mm".into())]);
+                assert_eq!(app.quick.note, "90 x 54 mm");
+                let note = ctx.memory(|m| m.focused()).expect("order note");
+                press(&mut app, Key::Tab, Modifiers::NONE);
+                let next = ctx.memory(|m| m.focused()).expect("next order control");
+                assert_ne!(next, note);
+                assert_eq!(
+                    ctx.read_response(next).expect("focused control").layer_id.id,
+                    egui::Id::new("quick_order")
+                );
+            }
             assert!(!app.quick.saved && !app.quick.failed);
             assert!(app.selection.is_empty());
             assert_eq!(app.engine.revision(), revision);
