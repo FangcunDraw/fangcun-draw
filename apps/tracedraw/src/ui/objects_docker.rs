@@ -5264,6 +5264,14 @@ fn apply_layer_switch(
     }
 }
 
+/// Row ids repeat across drawings. Keep Shift ranges with the window's
+/// selection, spanning pages only when the tree lists all pages together.
+fn row_anchor_id(app: &App, key: &str) -> egui::Id {
+    let window = app.docs.get(app.active_doc).map(|slot| slot.window_id);
+    let page = (!app.settings.objects_all_pages).then_some(app.page);
+    egui::Id::new((key, app.engine.instance(), window, page))
+}
+
 fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
     // The layer rows in sight take objects dragged from the drawing and
     // let go on them (#4838).
@@ -5497,7 +5505,7 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
                     i.modifiers.command || i.modifiers.ctrl,
                 )
             });
-            let key = egui::Id::new("objects_docker_layer_anchor");
+            let key = row_anchor_id(app, "objects_docker_layer_anchor");
             let anchor: Option<LayerId> = ui.data(|d| d.get_temp(key));
             let anchor = select_layer_row(app, layer, &act.layer_order, anchor, shift, ctrl);
             ui.data_mut(|d| d.insert_temp(key, anchor));
@@ -5568,15 +5576,15 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
             }
         }
     }
-    let key = egui::Id::new("objects_docker_anchor");
-    if let Some(id) = select.filter(|id| select_clip_content(app, *id)) {
-        // Into a clip frame's contents: a Shift+click there counts from
-        // the content clicked, not from a row outside the frame or from
-        // the last row (#6234).
-        ui.data_mut(|d| d.insert_temp(key, id));
-        select = None;
-    }
     if let Some(id) = select {
+        let key = row_anchor_id(app, "objects_docker_anchor");
+        if select_clip_content(app, id) {
+            // Into a clip frame's contents: a Shift+click there counts from
+            // the content clicked, not from a row outside the frame or from
+            // the last row (#6234).
+            ui.data_mut(|d| d.insert_temp(key, id));
+            return;
+        }
         if batch::pick_locked(app, ui, id) {
             return;
         }
@@ -8294,6 +8302,124 @@ mod drag_tests {
             .and_then(|rows| rows.into_iter().find(|(l, _)| *l == id))
             .map(|(_, r)| r)
             .expect("the layer's row")
+    }
+
+    fn click_row(ctx: &egui::Context, app: &mut App, row: Rect, modifiers: egui::Modifiers) {
+        let pos = row.center();
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        for event in [egui::Event::PointerMoved(pos), click(true), click(false)] {
+            frame(ctx, app, vec![egui::Event::ModifiersChanged(modifiers), event]);
+        }
+    }
+
+    #[test]
+    fn layers_only_shift_click_keeps_each_drawings_anchor() {
+        use egui::Modifiers;
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let mut doc = app.doc().clone();
+        let ids: Vec<_> = (0..250).map(|i| LayerId(10_000 + i)).collect();
+        doc.pages[0].layers = ids.iter().rev().map(|&id| Layer::new(id, "Layer")).collect();
+        app.engine.replace(doc.clone());
+        app.settings.objects_layers_only = true;
+        let pick = |app: &mut App, i: usize, modifiers| {
+            frame(&ctx, app, vec![]);
+            click_row(&ctx, app, layer_row(&ctx, ids[i]), modifiers);
+        };
+        pick(&mut app, 5, Modifiers::NONE);
+        pick(&mut app, 7, Modifiers::SHIFT);
+        assert_eq!(app.selected_layers, ids[5..=7]);
+
+        app.open_document(doc, None);
+        assert_eq!(app.active_layer(), Some(ids[0]));
+        pick(&mut app, 2, Modifiers::SHIFT);
+        assert_eq!(app.selected_layers, ids[..=2]);
+        app.switch_document(0);
+        pick(&mut app, 3, Modifiers::SHIFT);
+        assert_eq!(app.selected_layers, ids[3..=5]);
+    }
+
+    #[test]
+    fn object_shift_click_is_local_to_the_drawing_and_window() {
+        use egui::Modifiers;
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let a = app.new_shape(rect_kind()).unwrap();
+        let b = app.new_shape(rect_kind()).unwrap();
+        let c = app.new_shape(rect_kind()).unwrap();
+        let doc = app.doc().clone();
+        let drawing = app.engine.instance();
+        let pick = |app: &mut App, id, modifiers| {
+            frame(&ctx, app, vec![]);
+            click_row(&ctx, app, object_row(&ctx, id), modifiers);
+        };
+        pick(&mut app, a, Modifiers::NONE);
+        assert_eq!(app.selection, [a]);
+        app.new_window();
+        pick(&mut app, b, Modifiers::SHIFT);
+        assert_eq!(app.selection, [b]);
+        app.open_document(doc, None);
+        assert_ne!(app.engine.instance(), drawing);
+        pick(&mut app, c, Modifiers::SHIFT);
+        assert_eq!(app.selection, [c]);
+        app.close_active_document();
+        app.switch_document(0);
+        pick(&mut app, b, Modifiers::SHIFT);
+        assert_eq!(app.selection, [b, a]);
+
+        // Closing window 1 renumbers window 2, whose anchor is still b.
+        app.close_active_document();
+        assert_eq!(app.docs[app.active_doc].window, 1);
+        pick(&mut app, c, Modifiers::SHIFT);
+        assert_eq!(app.selection, [c, b]);
+
+        // A reused tab number must not bring back an earlier anchor.
+        app.new_window();
+        assert_eq!(app.docs[app.active_doc].window, 2);
+        pick(&mut app, a, Modifiers::SHIFT);
+        assert_eq!(app.selection, [a]);
+        app.close_active_document();
+        app.new_window();
+        assert_eq!(app.engine.instance(), drawing);
+        assert_eq!(app.docs[app.active_doc].window, 2);
+        pick(&mut app, b, Modifiers::SHIFT);
+        assert_eq!(app.selection, [b]);
+    }
+
+    #[test]
+    fn a_shared_object_anchors_a_cross_page_range_only_in_the_all_pages_tree() {
+        use egui::Modifiers;
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let a = app.new_shape(rect_kind()).unwrap();
+        app.add_page();
+        let b = app.new_shape(rect_kind()).unwrap();
+        new_master_layer(&mut app, MasterScope::All);
+        let shared = app.new_shape(rect_kind()).unwrap();
+        let pick = |app: &mut App, id, modifiers| {
+            frame(&ctx, app, vec![]);
+            click_row(&ctx, app, object_row(&ctx, id), modifiers);
+        };
+        app.settings.objects_all_pages = false;
+        pick(&mut app, shared, Modifiers::NONE);
+        assert_eq!(app.selection, [shared]);
+        app.goto_page(0);
+        pick(&mut app, a, Modifiers::SHIFT);
+        assert_eq!(app.selection, [a]);
+
+        app.settings.objects_all_pages = true;
+        pick(&mut app, shared, Modifiers::NONE);
+        pick(&mut app, b, Modifiers::SHIFT);
+        assert_eq!(app.page, app.doc().pages[1].id);
+        assert_eq!(app.selection, [b, shared]);
     }
 
     /// Press at `from`, drag to `to` over a few frames and let go there.
