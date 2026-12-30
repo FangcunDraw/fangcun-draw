@@ -7,7 +7,6 @@ use egui::Ui;
 #[derive(PartialEq)]
 struct Entry {
     params: GenParams,
-    negative: String,
     vector_style: Option<usize>,
     seed: Option<u64>,
     locked: bool,
@@ -48,7 +47,6 @@ pub(crate) fn record(app: &mut App) {
     }
     let entry = Entry {
         params,
-        negative: s.negative_prompt.text.clone(),
         vector_style: s.vector_style,
         seed: s.seed,
         locked: s.seed_locked,
@@ -84,7 +82,6 @@ fn restore(app: &mut App, index: usize) -> bool {
     };
     let params = e.params.clone();
     let s = &mut app.ai_image;
-    s.negative_prompt.text.clone_from(&e.negative);
     s.vector_style = e.vector_style;
     s.seed = e.seed;
     s.seed_locked = e.locked;
