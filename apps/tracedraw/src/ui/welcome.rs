@@ -197,23 +197,29 @@ fn header(app: &mut App, ui: &mut Ui) {
         ui.scope(|ui| language_picker(app, ui));
     }
     ui.horizontal_wrapped(|ui| {
-        for (tab, key) in [
+        let tabs = [
             (WelcomeTab::GetStarted, "welcome.get_started"),
             (WelcomeTab::Workspace, "welcome.workspace"),
             (WelcomeTab::News, "welcome.whats_new"),
             (WelcomeTab::Learn, "welcome.learn"),
             (WelcomeTab::Templates, "welcome.templates"),
-        ] {
-            if ui
+        ]
+        .map(|(tab, key)| {
+            let response = ui
                 .selectable_label(
                     app.welcome_tab == tab,
                     egui::RichText::new(tr(key)).size(14.0),
                 )
-                .rich_tip(tr(key))
-                .clicked()
-            {
+                .rich_tip(tr(key));
+            super::keyboard_actions::mark(ui, &response);
+            if response.clicked() {
                 remember_entry(app, tab);
             }
+            response
+        });
+        // Get Started registers its quick actions below. Other pages enter at the tabs.
+        if app.welcome_tab != WelcomeTab::GetStarted {
+            super::tab_focus::set_welcome_actions(ui.ctx(), &tabs);
         }
     });
     ui.separator();
@@ -1446,6 +1452,69 @@ mod tests {
             egui::Shape::Text(t) if t.galley.text() == title => Some(t.pos.y),
             _ => None,
         })
+    }
+
+    #[test]
+    fn tab_enters_restored_welcome_pages_and_prefers_quick_actions_on_get_started() {
+        use crate::app::WelcomeTab::{GetStarted, Learn, Templates, Workspace};
+        use egui::{Event, Key, Modifiers};
+
+        for (start, direction, target) in [
+            (Workspace, Modifiers::NONE, GetStarted),
+            (Learn, Modifiers::SHIFT, Templates),
+            (GetStarted, Modifiers::NONE, GetStarted),
+        ] {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            app.settings.startup = crate::settings::Startup::WelcomeScreen;
+            app.settings.welcome_entry = Some(start);
+            app.settings.thanks_card_seen = true;
+            app.settings.follow_text_size = false;
+            app.open_on_start();
+            let revision = app.engine.revision();
+            let frame = |app: &mut App, events| {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(960., 960.) / 1.5,
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .entry(egui::ViewportId::ROOT)
+                    .or_default()
+                    .native_pixels_per_point = Some(1.5);
+                let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+                out.textures_delta.clear();
+                assert_eq!(out.pixels_per_point, 1.5);
+            };
+            let press = |app: &mut App, key, modifiers| {
+                for pressed in [true, false] {
+                    let event = Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    };
+                    frame(app, vec![Event::ModifiersChanged(modifiers), event]);
+                }
+            };
+            frame(&mut app, vec![]);
+            assert_eq!(app.welcome_tab, start);
+            assert!(ctx.memory(|m| m.focused().is_none()));
+            press(&mut app, Key::Tab, direction);
+            assert!(ctx.memory(|m| m.focused().is_some()), "{start:?}");
+            press(&mut app, Key::Enter, Modifiers::NONE);
+            assert_eq!(app.welcome_tab, target);
+            assert_eq!(app.settings.welcome_entry, Some(target));
+            assert_eq!(app.quick.editing, start == GetStarted);
+            assert!(!app.quick.saved && !app.quick.failed);
+            assert!(app.selection.is_empty());
+            assert_eq!(app.engine.revision(), revision);
+        }
     }
 
     #[test]
