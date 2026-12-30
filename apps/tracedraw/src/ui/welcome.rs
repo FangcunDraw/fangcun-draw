@@ -584,7 +584,7 @@ fn quick_actions(app: &mut App, ui: &mut Ui, stacked: bool) {
             &app.settings.new_document,
             app.peek_untitled_name(),
         );
-        st.settings.preset = crate::new_document::CUSTOM.into();
+        st.settings.mark_custom();
         let v = &mut st.settings.values;
         v.width_mm = order.width_mm.into();
         v.height_mm = order.height_mm.into();
