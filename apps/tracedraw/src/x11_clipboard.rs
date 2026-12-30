@@ -657,6 +657,13 @@ mod tests {
             conn.set_selection_owner(win, clipboard, x11rb::CURRENT_TIME)
                 .expect("owner");
             conn.flush().expect("flush");
+            // A flush alone lets the reader race the server's change of owner.
+            let reply = conn
+                .get_selection_owner(clipboard)
+                .expect("query clipboard owner")
+                .reply()
+                .expect("clipboard owner reply");
+            assert_eq!(reply.owner, win, "the test window owns the clipboard");
             ready.send(()).expect("ready");
             let mut transfer: Option<(Window, Atom, usize)> = None;
             let until = Instant::now() + Duration::from_secs(30);
