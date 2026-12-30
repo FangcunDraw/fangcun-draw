@@ -18,6 +18,9 @@ impl ImageSession {
 
     pub(super) fn update_progress(&mut self) {
         let busy = self.busy();
+        if !busy {
+            self.placement_target = None;
+        }
         if let Some(run) = &mut self.progress {
             // A single answer can deliver several pictures, or a URL that
             // still needs to be fetched. Count only accepted pictures.
@@ -37,6 +40,34 @@ impl ImageSession {
 }
 
 impl App {
+    // Create orders and offline samples already check their own targets.
+    // Standalone jobs can also insert shapes when their replies arrive.
+    pub(super) fn cancel_stale_placement(&mut self) -> bool {
+        let Some((drawing, page)) = self.ai_image.placement_target else {
+            return false;
+        };
+        if self.has_document() && drawing == self.engine.instance() {
+            if page == self.page {
+                return false;
+            }
+            // A photo job returning a link stores the download in Results only.
+            if self.ai_image.pending.is_empty()
+                && self.ai_image.pending_links.iter().all(|link| {
+                    matches!(link.job, super::LinkJob::Other)
+                })
+            {
+                return false;
+            }
+        }
+        self.ai_image_cancel();
+        self.status = format!(
+            "{} · {}",
+            super::tr("docker.ai_generate"),
+            super::tr("status.cancelled")
+        );
+        true
+    }
+
     pub(super) fn queue_samples(&mut self) {
         self.ai_image.samples = Some(Samples {
             jobs: VecDeque::new(),
@@ -182,6 +213,183 @@ mod tests {
         assert_eq!(app.ai_image.status, ImageStatus::Idle);
         assert!(app.ai_image.progress.is_none());
         assert!(tx.send(Ok(vec![])).is_err());
+    }
+
+    fn two_pages() -> App {
+        let mut app = App::headless();
+        app.add_page();
+        app.goto_page(0);
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = false;
+        app
+    }
+
+    #[test]
+    fn vector_replies_belong_to_the_original_page_even_with_auto_place_off() {
+        for moved in [false, true] {
+            let mut app = two_pages();
+            app.ai_image.mode = Mode::Vector;
+            app.ai_image.auto_place = false;
+            app.ai_image.fake = Some(|_| {
+                Ok(crate::net::HttpResponse {
+                    status: 200,
+                    retry_after: None,
+                    body: serde_json::json!({
+                        "content": [{"type": "text", "text": crate::ai_image::MOCK_SVG}],
+                        "stop_reason": "end_turn"
+                    })
+                    .to_string(),
+                })
+            });
+            app.begin_pictures(1, 1);
+            app.ai_image_send(App::mock_request(), Job::Svg);
+            app.ai_image.mode = Mode::Create;
+            if moved {
+                app.goto_page(1);
+            }
+            let before = app.engine.undo_len();
+            app.status.clear();
+            assert!(!app.poll_ai_image());
+            assert!(app.ai_image.progress.is_none());
+            if moved {
+                assert_eq!(app.engine.undo_len(), before);
+                assert_eq!(app.ai_image.status, ImageStatus::Idle);
+                assert!(!app.status.is_empty());
+            } else {
+                assert_eq!(app.engine.undo_len(), before + 1);
+                assert_eq!(app.ai_image.status, ImageStatus::Done(1));
+            }
+        }
+    }
+
+    #[test]
+    fn switching_pages_stops_a_vector_trace_waiting_to_retry() {
+        let mut app = two_pages();
+        app.ai_image.mode = Mode::Vector;
+        app.ai_image.auto_place = false;
+        app.ai_image.fake = Some(|_| {
+            Ok(crate::net::HttpResponse {
+                status: 503,
+                retry_after: None,
+                body: String::new(),
+            })
+        });
+        app.ai_image.fake_wait = std::time::Duration::from_secs(3600);
+        app.begin_pictures(1, 1);
+        app.ai_image_send(App::mock_request(), Job::Generate { vector: true });
+        assert!(app.poll_ai_image());
+        assert!(app.ai_image.retry_note().is_some());
+        app.goto_page(1);
+        assert!(!app.poll_ai_image());
+        assert!(app.ai_image.retry_note().is_none());
+        assert_eq!(app.ai_image.sent.len(), 1);
+        assert_eq!(app.ai_image.status, ImageStatus::Idle);
+    }
+
+    const PICTURE: &[u8] = include_bytes!("../../testdata/palette.png");
+
+    #[test]
+    fn photo_insertions_stop_on_page_change_but_brush_depth_is_kept() {
+        let mut app = two_pages();
+        let source = app.place_png_at(PICTURE.to_vec(), 8, 4, None, None).unwrap();
+        app.ai_image.auto_place = false;
+        app.ai_image.fake = Some(|_| {
+            Ok(crate::net::HttpResponse {
+                status: 200,
+                retry_after: None,
+                body: serde_json::json!({"candidates": [{"content": {"parts": [
+                    {"inlineData": {"mimeType": "image/png", "data": crate::ai_image::b64(PICTURE)}}
+                ]}}]})
+                .to_string(),
+            })
+        });
+        for (job, places) in [
+            (Job::Turn { source, transparent: false }, true),
+            (Job::Sketch { source }, true),
+            (Job::Depth { shape: source, place: true }, true),
+            (Job::Depth { shape: source, place: false }, false),
+        ] {
+            app.goto_page(0);
+            app.ai_image_begin(1);
+            app.ai_image_send(App::mock_request(), job);
+            app.goto_page(1);
+            let before = app.engine.undo_len();
+            assert!(!app.poll_ai_image());
+            assert_eq!(app.engine.undo_len(), before);
+            assert!(app.ai_image.placement_target.is_none());
+            if places {
+                assert_eq!(app.ai_image.status, ImageStatus::Idle);
+                assert!(app.ai_take_depth(source).is_none());
+            } else {
+                assert_eq!(app.ai_image.status, ImageStatus::Done(1));
+                assert_eq!(app.ai_take_depth(source).unwrap().dimensions(), (8, 4));
+            }
+        }
+    }
+
+    // Replace the fake reply with a local channel, never a real download.
+    fn download(app: &mut App, job: Job) -> std::sync::mpsc::Sender<Result<Vec<Vec<u8>>, String>> {
+        app.ai_image.fake = Some(|_| Err("replaced by local download".into()));
+        app.ai_image_send(App::mock_request(), job);
+        let pending = app.ai_image.pending.pop().expect("fake request");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let params = crate::ai_candidates::current_params(app);
+        app.ai_image.pending_links.push(PendingLink {
+            request: None,
+            params,
+            job: LinkJob::of(&pending.job),
+            rx,
+        });
+        tx
+    }
+
+    #[test]
+    fn a_photo_link_that_only_fills_results_survives_a_page_change() {
+        let mut app = two_pages();
+        let source = app.place_png_at(PICTURE.to_vec(), 8, 4, None, None).unwrap();
+        app.ai_image_begin(1);
+        let reply = download(&mut app, Job::Sketch { source });
+        app.goto_page(1);
+        let before = app.engine.undo_len();
+        reply.send(Ok(vec![PICTURE.to_vec()])).unwrap();
+        assert!(!app.poll_ai_image());
+        assert_eq!(app.engine.undo_len(), before);
+        assert_eq!(app.ai_image.status, ImageStatus::Done(1));
+        assert_eq!(app.ai_image.results.len(), 1);
+    }
+
+    #[test]
+    fn a_late_remix_download_keeps_finished_results_without_writing_another_page() {
+        for (auto_place, moved) in [(true, true), (false, true), (true, false)] {
+            let mut app = two_pages();
+            app.ai_image.mode = Mode::Remix;
+            app.ai_image.auto_place = auto_place;
+            app.begin_pictures(2, 2);
+            let first = download(&mut app, Job::Remix { source: None });
+            let second = download(&mut app, Job::Remix { source: None });
+            first.send(Ok(vec![PICTURE.to_vec()])).unwrap();
+            assert!(app.poll_ai_image());
+            assert_eq!(app.ai_image.results.len(), 1);
+            if moved {
+                app.goto_page(1);
+            }
+            let before = app.engine.undo_len();
+            second.send(Ok(vec![PICTURE.to_vec()])).unwrap();
+            assert!(!app.poll_ai_image());
+            assert!(!app.ai_image.downloading());
+            assert!(app.ai_image.progress.is_none());
+            assert_eq!(
+                app.engine.undo_len(),
+                before + usize::from(auto_place && !moved)
+            );
+            if moved && auto_place {
+                assert_eq!(app.ai_image.status, ImageStatus::Idle);
+                assert_eq!(app.ai_image.results.len(), 1);
+            } else {
+                assert_eq!(app.ai_image.status, ImageStatus::Done(2));
+                assert_eq!(app.ai_image.results.len(), 2);
+            }
+        }
     }
 
     #[test]
