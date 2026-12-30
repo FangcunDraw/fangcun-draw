@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "Mapa de bits abierto en el editor de imágenes; al guardarlo allí se actualiza aquí" # mt
 status.bitmap_updated = "Mapa de bits actualizado desde su archivo"
 status.bitmap_replaced = "Imagen reemplazada" # mt
+status.bitmap_copy_stale = "El mapa de bits no está disponible. El original no ha cambiado. Revisa la selección o elige «{action}» para crear otra copia." # mt
 status.cancelled = "Cancelado"
 status.click_blend_path = "Haga clic en la curva que será el trayecto de la mezcla"
 status.rotate_lines_base = "Haga clic en los dos extremos de la línea base en la selección (clic derecho cancela)"

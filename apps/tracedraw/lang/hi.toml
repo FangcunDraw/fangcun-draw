@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "बिटमैप इमेज एडिटर में खुला; वहाँ सहेजने पर यहाँ बिटमैप अपडेट होता है" # mt
 status.bitmap_updated = "फ़ाइल से बिटमैप अपडेट हुआ"
 status.bitmap_replaced = "चित्र बदला गया" # mt
+status.bitmap_copy_stale = "बिटमैप उपलब्ध नहीं है। मूल चित्र में कोई बदलाव नहीं हुआ। चयन जाँचें या नई प्रति बनाने के लिए “{action}” चुनें।" # mt
 status.cancelled = "रद्द किया गया"
 status.click_blend_path = "ब्लेंड पाथ के रूप में उपयोग करने वाले कर्व पर क्लिक करें"
 status.rotate_lines_base = "चयन पर आधार रेखा के दोनों सिरों पर क्लिक करें (दायाँ क्लिक रद्द करता है)"

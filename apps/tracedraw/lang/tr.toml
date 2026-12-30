@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "Bitmap görüntü düzenleyicide açıldı; orada kaydetmek buradaki bitmap'i günceller" # mt
 status.bitmap_updated = "Bitmap dosyasından güncellendi"
 status.bitmap_replaced = "Resim değiştirildi" # mt
+status.bitmap_copy_stale = "Bit eşlem kullanılamıyor. Asıl görüntü değişmedi. Seçimi kontrol edin veya yeni bir kopya oluşturmak için “{action}” komutunu seçin." # mt
 status.cancelled = "İptal edildi"
 status.click_blend_path = "Karışım yolu olarak kullanılacak eğriye tıklayın"
 status.rotate_lines_base = "Seçim üzerindeki taban çizgisinin iki ucuna tıklayın (sağ tık iptal eder)"

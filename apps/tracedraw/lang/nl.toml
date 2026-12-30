@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "Bitmap geopend in de afbeeldingseditor; daar opslaan werkt de bitmap hier bij" # mt
 status.bitmap_updated = "Bitmap bijgewerkt vanuit zijn bestand"
 status.bitmap_replaced = "Afbeelding vervangen" # mt
+status.bitmap_copy_stale = "De bitmap is niet beschikbaar. Het origineel is ongewijzigd. Controleer de selectie of kies ‘{action}’ om een nieuwe kopie te maken." # mt
 status.cancelled = "Geannuleerd"
 status.click_blend_path = "Klik op de curve die als overvloeiingspad moet dienen"
 status.rotate_lines_base = "Klik op de twee uiteinden van de basislijn op de selectie (rechtsklik annuleert)"

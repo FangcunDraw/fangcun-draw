@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "Bitmap aperta nell'editor di immagini; salvarla lì aggiorna la bitmap qui" # mt
 status.bitmap_updated = "Bitmap aggiornata dal suo file"
 status.bitmap_replaced = "Immagine sostituita" # mt
+status.bitmap_copy_stale = "La bitmap non è disponibile. L’originale non è cambiato. Controlla la selezione o scegli «{action}» per creare una nuova copia." # mt
 status.cancelled = "Annullato"
 status.click_blend_path = "Fai clic sulla curva da usare come tracciato della fusione"
 status.rotate_lines_base = "Fai clic sulle due estremità della linea di base sulla selezione (clic destro annulla)"

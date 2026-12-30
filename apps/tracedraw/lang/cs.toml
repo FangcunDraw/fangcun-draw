@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "Bitmapa otevřena v editoru obrázků; uložením tam se bitmapa zde aktualizuje" # mt
 status.bitmap_updated = "Bitmapa aktualizována ze svého souboru"
 status.bitmap_replaced = "Obrázek nahrazen" # mt
+status.bitmap_copy_stale = "Rastr není dostupný. Originál se nezměnil. Zkontrolujte výběr nebo zvolte „{action}“ a vytvořte novou kopii." # mt
 status.cancelled = "Zrušeno"
 status.click_blend_path = "Klikněte na křivku, kterou chcete použít jako cestu prolnutí"
 status.rotate_lines_base = "Klikněte na oba konce základní čáry na výběru (pravé tlačítko ruší)"

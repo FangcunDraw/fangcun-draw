@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "Растр открыт в редакторе изображений; сохранение там обновит растр здесь" # mt
 status.bitmap_updated = "Растр обновлён из файла"
 status.bitmap_replaced = "Изображение заменено" # mt
+status.bitmap_copy_stale = "Растровое изображение недоступно. Оригинал не изменён. Проверьте выделение или выберите «{action}», чтобы создать новую копию." # mt
 status.cancelled = "Отменено"
 status.click_blend_path = "Щёлкните кривую, которая будет путём перетекания"
 status.rotate_lines_base = "Щёлкните два конца базовой линии на выделении (правый щелчок отменяет)"

@@ -4972,6 +4972,7 @@ status.bitmap_mode = "{k} ({mode})"
 status.bitmap_sent_to_editor = "A bittérkép megnyílt a képszerkesztőben; az ottani mentés frissíti az itteni bittérképet"
 status.bitmap_updated = "A bittérkép frissítve a fájljából"
 status.bitmap_replaced = "Kép lecserélve"
+status.bitmap_copy_stale = "A bitkép nem érhető el. Az eredeti változatlan. Ellenőrizze a kijelölést, vagy hozzon létre új másolatot a(z) „{action}” paranccsal." # mt
 status.cancelled = "Megszakítva"
 status.click_blend_path = "Kattints az átmenet útvonalaként használandó görbére"
 status.rotate_lines_base = "Kattints az alapvonal két végpontjára a kijelölésen (jobb kattintás megszakítja)"

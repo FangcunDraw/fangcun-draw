@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "ইমেজ এডিটরে বিটম্যাপ খোলা হয়েছে; সেখানে সংরক্ষণ করলে এখানের বিটম্যাপ হালনাগাদ হয়" # mt
 status.bitmap_updated = "ফাইল থেকে বিটম্যাপ আপডেট হয়েছে"
 status.bitmap_replaced = "ছবি প্রতিস্থাপিত হয়েছে" # mt
+status.bitmap_copy_stale = "বিটম্যাপটি পাওয়া যাচ্ছে না। মূল ছবিটি অপরিবর্তিত আছে। নির্বাচন পরীক্ষা করুন অথবা নতুন কপি তৈরি করতে “{action}” বেছে নিন।" # mt
 status.cancelled = "বাতিল করা হয়েছে"
 status.click_blend_path = "ব্লেন্ড পাথ হিসেবে ব্যবহার করতে কার্ভে ক্লিক করুন"
 status.rotate_lines_base = "নির্বাচনের উপর ভিত্তি রেখার দুই প্রান্তে ক্লিক করুন (ডান ক্লিক বাতিল করে)"

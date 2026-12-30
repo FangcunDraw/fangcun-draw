@@ -5050,6 +5050,7 @@ status.bitmap_mode = "{k} ({mode})"
 status.bitmap_sent_to_editor = "이미지 편집기에서 비트맵을 열었습니다. 그곳에서 저장하면 여기의 비트맵이 업데이트됩니다"
 status.bitmap_updated = "파일에서 비트맵을 업데이트했습니다"
 status.bitmap_replaced = "이미지가 교체되었습니다"
+status.bitmap_copy_stale = "대상 비트맵을 사용할 수 없습니다. 원본은 변경되지 않았습니다. 선택 영역을 확인하거나 ‘{action}’ 명령으로 새 복사본을 만드세요." # mt
 status.cancelled = "취소됨"
 status.click_blend_path = "블렌드 경로로 사용할 곡선을 클릭하세요"
 status.rotate_lines_base = "선택 영역에서 기준선의 양 끝을 클릭하세요(오른쪽 클릭으로 취소)"

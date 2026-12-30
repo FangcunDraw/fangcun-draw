@@ -5176,6 +5176,7 @@ status.bitmap_mode = "{k} ({mode})"
 status.bitmap_sent_to_editor = "Đã mở bitmap trong trình chỉnh sửa ảnh; lưu ở đó sẽ cập nhật bitmap ở đây" # mt
 status.bitmap_updated = "Bitmap được cập nhật từ tập tin của nó"
 status.bitmap_replaced = "Đã thay thế hình ảnh"
+status.bitmap_copy_stale = "Không thể dùng ảnh bitmap này. Ảnh gốc không thay đổi. Hãy kiểm tra vùng chọn hoặc chọn “{action}” để tạo bản sao mới." # mt
 status.cancelled = "Đã hủy"
 status.click_blend_path = "Nhấp vào đường cong để sử dụng làm đường hòa trộn"
 status.rotate_lines_base = "Nhấp hai đầu của đường cơ sở trên vùng chọn (nhấp phải để hủy)" # mt
