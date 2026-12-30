@@ -89,26 +89,48 @@ pub fn format_extension(index: usize) -> &'static str {
 impl App {
     /// A name suitable for the filename hint and the default export stem.
     pub fn quick_export_default_name(&self) -> String {
-        self.file
-            .as_ref()
-            .and_then(|file| file.file_stem())
-            .map(|stem| stem.to_string_lossy().to_string())
-            .filter(|stem| !stem.trim().is_empty())
-            .unwrap_or_else(|| "drawing".into())
+        let name = self.export_stem();
+        // A saved or imported file can deliberately have an untitled tab's name.
+        if self.file.is_some() || self.opened_from.is_some() {
+            return name;
+        }
+        // Like default page names, an English title can outlive a language switch.
+        let numbered = |pattern: &str| {
+            let (prefix, suffix) = pattern.split_once("{n}")?;
+            let digits = name.strip_prefix(prefix)?.strip_suffix(suffix)?;
+            if digits.starts_with(['+', '0']) {
+                return None;
+            }
+            digits.parse::<u32>().ok()
+        };
+        let number = numbered(&tr("doc.untitled_n")).or_else(|| {
+            crate::i18n::english("doc.untitled_n").as_deref().and_then(numbered)
+        });
+        if matches!(self.doc().title.trim(), "" | "Untitled")
+            || number.is_some_and(|n| (1..=self.untitled_counter).contains(&n))
+        {
+            return "drawing".into();
+        }
+        name
     }
 
     fn quick_export_stem(&self) -> String {
         let typed = self.quick_export.name.trim();
-        let default = self.quick_export_default_name();
-        let format = format_index(format_extension(self.quick_export.export.format));
-        let stem = if typed.is_empty() || typed == default {
-            default.as_str()
-        } else if export_format_of(Path::new(typed)) == Some(format) {
-            typed.rsplit_once('.').map_or(typed, |(stem, _)| stem)
+        let name = if typed.is_empty() {
+            self.quick_export_default_name()
         } else {
-            typed
+            typed.to_owned()
         };
-        crate::files::safe_file_name(&crate::files::clean_file_name(stem))
+        let clean = files::clean_file_name(&name);
+        let mut stem = clean.as_str();
+        let format = format_index(format_extension(self.quick_export.export.format));
+        while let Some((base, _)) = stem.rsplit_once('.') {
+            if export_format_of(Path::new(stem)) != Some(format) {
+                break;
+            }
+            stem = base;
+        }
+        files::safe_file_name(stem)
     }
 
     fn quick_export_options(&self) -> (ExportState, bool) {
@@ -383,6 +405,80 @@ mod tests {
         app.quick_export.export.format = format_index("jpg");
         app.quick_export.name = "Artwork.v2.JPEG".into();
         assert_eq!(app.quick_export_stem(), "Artwork.v2");
+    }
+
+    #[test]
+    fn first_quick_export_uses_the_new_drawing_title_with_one_pdf_extension() {
+        let mut app = App::headless();
+        let state = crate::new_document::NewDocState::from_settings(
+            &app.settings.new_document,
+            "Poster.v2.PDF".into(),
+        );
+        crate::new_document::create(&mut app, &state);
+        app.add_page_frame();
+        app.quick_export.scope = QuickExportScope::Page;
+        app.quick_export.separate_objects = false;
+        app.quick_export.export.format = format_index("pdf");
+        assert!(app.file.is_none());
+        assert_eq!(app.quick_export_default_name(), "Poster.v2.PDF");
+        let zip = files::zip_written("proof", |folder| {
+            app.quick_export_to_folder(folder.to_path_buf());
+            let bytes = files::read(folder.join("Poster.v2.pdf")).expect("first export");
+            assert!(bytes.starts_with(b"%PDF-"));
+        })
+        .expect("PDF export");
+        let archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).expect("PDF ZIP");
+        assert_eq!(archive.len(), 1);
+        app.quick_export.name = app.quick_export_default_name();
+        assert_eq!(app.quick_export_stem(), "Poster.v2");
+    }
+
+    #[test]
+    fn english_untitled_tabs_keep_the_fallback_after_switching_languages() {
+        use crate::i18n::with_thread_language;
+
+        let mut app = with_thread_language("en", || {
+            let mut app = App::headless();
+            app.new_document();
+            app
+        });
+        with_thread_language("zh-CN", || {
+            assert_eq!(app.document_name(), "Untitled-2");
+            assert_eq!(app.quick_export_default_name(), "drawing");
+            app.quick_export.name = "Untitled-2".into();
+            assert_eq!(app.quick_export_stem(), "Untitled-2");
+            app.quick_export.name.clear();
+            for title in ["Untitled-02", "Untitled-300", "Poster-2"] {
+                app.run(tracedraw_core::Command::SetTitle { title: title.into() });
+                assert_eq!(app.quick_export_default_name(), title);
+            }
+            app.opened_from = Some(PathBuf::from("Untitled-2.pdf"));
+            assert_eq!(app.quick_export_default_name(), "Untitled-2");
+            app.file = Some(PathBuf::from("Untitled-1.tdraw"));
+            assert_eq!(app.quick_export_default_name(), "Untitled-1");
+        });
+    }
+
+    #[test]
+    fn quick_export_respects_name_priority_and_keeps_titles_inside_the_folder() {
+        let mut app = App::headless();
+        assert_eq!(app.quick_export_default_name(), "drawing");
+        app.new_document();
+        assert_eq!(app.quick_export_default_name(), "drawing");
+        let title = app.document_name();
+        app.opened_from = Some(PathBuf::from(format!("{title}.svg")));
+        assert_eq!(app.quick_export_default_name(), title);
+        app.opened_from = None;
+        app.run(tracedraw_core::Command::SetTitle {
+            title: r"../Folder\Poster.v2".into(),
+        });
+        assert_eq!(app.quick_export_stem(), "_Folder_Poster.v2");
+        app.opened_from = Some(PathBuf::from("input/Imported.v3.pdf"));
+        assert_eq!(app.quick_export_stem(), "Imported.v3");
+        app.file = Some(PathBuf::from("work/Saved.v4.tdraw"));
+        assert_eq!(app.quick_export_stem(), "Saved.v4");
+        app.quick_export.name = "My proof.v5.PNG.png".into();
+        assert_eq!(app.quick_export_stem(), "My proof.v5");
     }
 
     #[test]

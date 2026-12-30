@@ -3,7 +3,8 @@
 Window > Panels > Quick Export keeps common image export choices beside the
 drawing. Choose a file name and a format on their own rows. Use the button
 beside the file name to take it from the drawing. An empty name uses the
-file name of the drawing or `drawing` for an unsaved document. On the desktop,
+saved drawing's file name, the imported file's name, or the title entered
+when creating a new drawing. Untitled drawings use `drawing`. On the desktop,
 type a folder path and press Enter, or choose it with Choose folder. Open
 Folder opens the destination in the system file manager. The path menu shows
 the six most recently used folders and remembers them across restarts. Use the
