@@ -236,8 +236,12 @@ impl App {
             if let Some(folder) = self.quick_export_folder() {
                 self.quick_export_to_folder(folder);
             } else {
-                files::pick_folder_with(token, None, |app, folder| {
-                    app.quick_export_to_folder(folder);
+                // Opening another drawing can activate its tab while the picker is open.
+                let drawing = self.engine.instance();
+                files::pick_folder_with(token, None, move |app, folder| {
+                    if app.drawing_shown() && app.engine.instance() == drawing {
+                        app.quick_export_to_folder(folder);
+                    }
                 });
             }
             return;
@@ -372,6 +376,45 @@ mod tests {
         app.quick_export_to_folder(invalid);
         assert!(app.settings.quick_export_folders.is_empty());
         assert_eq!(app.status, tr("dialog.no_such_folder"));
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_late_quick_export_folder_cannot_overwrite_another_drawings_proof() {
+        let mut app = App::headless();
+        app.add_page_frame();
+        app.quick_export.scope = QuickExportScope::Page;
+        app.quick_export.separate_objects = false;
+        app.quick_export.export.format = format_index("pdf");
+        app.quick_export.name = "Proof".into();
+        app.quick_export.overwrite_same_name = true;
+        let proof_tab = app.active_doc;
+        app.new_document();
+        app.add_page_frame();
+        app.quick_export.name = "Poster".into();
+        let poster_tab = app.active_doc;
+
+        files::zip_written("proofs", |folder| {
+            let proof = folder.join("Proof.pdf");
+            let poster = folder.join("Poster.pdf");
+            files::write(&proof, b"original").unwrap();
+            files::test_pick::answer(vec![folder.to_path_buf()]);
+            app.quick_export_start();
+            assert!(files::native_dialog_open());
+            app.switch_document(proof_tab);
+            assert!(app.quick_export.overwrite_same_name);
+            files::test_save::finish(&mut app);
+            assert_eq!(files::read(&proof).unwrap().as_slice(), b"original");
+            assert!(!files::exists(&poster));
+            assert!(app.quick_export_folder().is_none());
+
+            app.switch_document(poster_tab);
+            files::test_pick::answer(vec![folder.to_path_buf()]);
+            app.quick_export_start();
+            files::test_save::finish(&mut app);
+            assert!(files::read(&poster).unwrap().starts_with(b"%PDF-"));
+        })
+        .expect("quick export through the folder picker");
     }
 
     #[test]
