@@ -1404,19 +1404,23 @@ mod tests {
                     .accesskit_update
                     .unwrap()
             };
-            let click = |target_node| {
+            let request = |action, target_node| {
                 Event::AccessKitActionRequest(ActionRequest {
-                    action: Action::Click,
+                    action,
                     target_node,
                     target_tree: TreeId::ROOT,
                     data: None,
                 })
             };
             frame(vec![]);
-            frame(vec![]);
+            let opened = frame(vec![]);
+            let width = number_edit_id("newdoc_width").accesskit_id();
+            assert_eq!(opened.focus, width);
+            // Let the wizard observe its initial Width focus before DPI
+            // takes it. Changing memory between frames skips that step.
             let dpi = number_edit_id("newdoc_dpi");
-            ctx.memory_mut(|m| m.request_focus(dpi));
-            frame(vec![]);
+            let focused = frame(vec![request(Action::Focus, dpi.accesskit_id())]);
+            assert_eq!(focused.focus, dpi.accesskit_id());
             let tree = frame(vec![Event::Text("600".into())]);
             assert_eq!(tree.focus, dpi.accesskit_id());
             assert!(tree
@@ -1429,7 +1433,7 @@ mod tests {
                 .find(|(_, n)| n.role() == Role::ComboBox && n.value() == Some(shown))
                 .expect("wizard list")
                 .0;
-            frame(vec![click(list)]);
+            frame(vec![request(Action::Click, list)]);
             let tree = frame(vec![]);
             let row = tree
                 .nodes
@@ -1440,15 +1444,17 @@ mod tests {
             // Accessibility clicks can leave the keyboard in the DPI box.
             // Commit the pending edit only after choosing the row.
             assert_eq!(tree.focus, dpi.accesskit_id());
-            let selected = frame(vec![click(row)]);
+            let selected = frame(vec![request(Action::Click, row)]);
             if choice == Destination::Web.label() {
-                let width = number_edit_id("newdoc_width").accesskit_id();
                 assert!(selected
                     .nodes
                     .iter()
                     .any(|(id, n)| *id == width && n.value() == Some("1920 px")));
             }
-            ctx.memory_mut(|m| m.request_focus(number_edit_id("newdoc_bleed")));
+            let bleed = number_edit_id("newdoc_bleed").accesskit_id();
+            let moved = frame(vec![request(Action::Focus, bleed)]);
+            assert_eq!(moved.focus, bleed);
+            // Bleed is drawn after DPI. Let DPI observe its focus loss.
             frame(vec![]);
             st.settings.values
         };
