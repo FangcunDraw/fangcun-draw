@@ -79,7 +79,7 @@ pub fn show(app: &mut App, ui: &mut Ui, canvas: egui::Rect) {
                                     format!(
                                         "{}\n{}",
                                         tr("status.object_information"),
-                                        super::status::object_info(app)
+                                        super::status::selection_info(app)
                                     )
                                 })
                                 .clicked()
@@ -149,7 +149,7 @@ fn paint_details(app: &App, ui: &Ui, canvas: egui::Rect, bar_top: f32) {
             color,
             width,
         ),
-        egui::WidgetText::from(super::status::object_info(app)).into_galley(
+        egui::WidgetText::from(super::status::selection_info(app)).into_galley(
             ui,
             Some(egui::TextWrapMode::Truncate),
             width,
@@ -243,9 +243,19 @@ mod tests {
     /// Run one frame of the bar over `canvas` and collect the texts it
     /// drew with their centres (the render-test way).
     fn frame(app: &mut App, ctx: &egui::Context, canvas: Rect) -> Vec<(String, egui::Pos2)> {
+        frame_with_events(app, ctx, canvas, Vec::new())
+    }
+
+    fn frame_with_events(
+        app: &mut App,
+        ctx: &egui::Context,
+        canvas: Rect,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Pos2)> {
         let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))),
+                events,
                 ..Default::default()
             },
             |ui| show(app, ui, canvas),
@@ -329,6 +339,95 @@ mod tests {
         assert!(!frame(&mut app, &ctx, canvas)
             .iter()
             .any(|(s, _)| s == &details));
+    }
+
+    #[test]
+    fn the_overlay_and_tip_follow_a_docker_pick_while_text_editing_continues() {
+        use crate::ui::{objects_docker, status, tips};
+        use egui::Event;
+
+        crate::i18n::with_thread_language("en", || {
+            let mut app = App::headless();
+            let shape = rect(&mut app, 0.);
+            let layer = app.doc().shape(shape).unwrap().0.name.clone();
+            let expected = trf(
+                "status.object_on_layer",
+                &[("k", &tr("kind.rectangle")), ("l", &layer)],
+            );
+            app.select(vec![shape]);
+            app.settings.status_area = true;
+            let with_area = status::object_info(&app);
+            assert_ne!(with_area, expected);
+            app.settings.status_area = false;
+            app.set_tool(crate::tools::Tool::Text);
+            app.start_text(tracedraw_core::geometry::Point::new(60., 40.), None);
+            app.text_insert("Sample");
+            let text = app.text_edit.as_ref().unwrap().shape;
+            let editing = tr("status.editing_text");
+            let ctx = crate::theme::ui_context();
+            let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 600.));
+            let _ = frame(&mut app, &ctx, canvas);
+            assert!(frame(&mut app, &ctx, canvas)
+                .iter()
+                .any(|(s, _)| s == &editing));
+
+            // Click the rectangle in the Objects docker without leaving the text tool.
+            let dock = crate::theme::ui_context();
+            let mut draw = |events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400., 800.))),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = dock.run_ui(input, |ui| objects_docker::objects_docker(&mut app, ui));
+                out.textures_delta.clear();
+            };
+            draw(Vec::new());
+            draw(Vec::new());
+            let pos = dock
+                .data(|d| d.get_temp::<Vec<(ShapeId, Rect)>>(Id::new("objects_rows_drawn")))
+                .and_then(|rows| rows.into_iter().find(|(id, _)| *id == shape))
+                .expect("rectangle row")
+                .1
+                .center();
+            draw(vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                draw(vec![Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+            assert_eq!(app.selection, vec![shape]);
+            assert_eq!(app.text_edit.as_ref().unwrap().shape, text);
+            assert_eq!(status::object_info(&app), editing);
+            let labels = frame(&mut app, &ctx, canvas);
+            assert!(labels.iter().any(|(s, _)| s == &expected));
+            assert!(!labels.iter().any(|(s, _)| s == &editing));
+
+            let count = trf("ui.selection_objects", &[("n", "1")]);
+            let at = labels.iter().find(|(s, _)| s == &count).unwrap().1;
+            ctx.all_styles_mut(|style| {
+                style.interaction.tooltip_delay = 0.;
+                style.interaction.show_tooltips_only_when_still = false;
+            });
+            tips::start_recording();
+            let _ = frame_with_events(&mut app, &ctx, canvas, vec![Event::PointerMoved(at)]);
+            let _ = frame(&mut app, &ctx, canvas);
+            let tip = format!("{}\n{expected}", tr("status.object_information"));
+            assert!(tips::recorded().contains(&tip));
+
+            app.settings.status_area = true;
+            assert_eq!(status::selection_info(&app), with_area);
+            app.settings.status_area = false;
+            app.select(vec![shape, text]);
+            let both = trf("status.n_selected_on_layer", &[("n", "2"), ("l", &layer)]);
+            assert_eq!(status::selection_info(&app), both);
+            app.select(vec![text]);
+            assert_eq!(status::selection_info(&app), editing);
+            assert_eq!(app.edit_text(), "Sample");
+        });
     }
 
     #[test]

@@ -5,7 +5,7 @@
 //! with their swatches, and the proof colours button at the right end.
 //! Double-clicking the fill or outline part opens its editor.
 
-use crate::app::App;
+use crate::app::{App, TextEdit};
 use crate::i18n::{tr, trf};
 use crate::theme::Tokens;
 use crate::tools::Tool;
@@ -93,9 +93,23 @@ pub fn tool_hint_for(tool: Tool, nothing_selected: bool) -> String {
 /// "Rectangle on Layer 1", "3 Objects Selected on Layer 1", and with the
 /// Shape tool "Curve: 17 Nodes". Empty with nothing selected.
 pub fn object_info(app: &App) -> String {
-    let info = object_info_plain(app);
+    object_info_with_edit(app, app.text_edit.as_ref())
+}
+
+/// The Objects docker can select other shapes while text editing continues.
+/// The overlay describes the same selection as its dimensions and angle.
+pub(super) fn selection_info(app: &App) -> String {
+    let edit = app
+        .text_edit
+        .as_ref()
+        .filter(|te| app.selection.as_slice() == [te.shape]);
+    object_info_with_edit(app, edit)
+}
+
+fn object_info_with_edit(app: &App, edit: Option<&TextEdit>) -> String {
+    let info = object_info_plain(app, edit);
     // Options > Display: the selection's area after it (#5508).
-    if !app.settings.status_area || app.text_edit.is_some() || app.selection.is_empty() {
+    if !app.settings.status_area || edit.is_some() || app.selection.is_empty() {
         return info;
     }
     let area = selection_area_text(app);
@@ -156,8 +170,8 @@ pub(crate) fn area_line(units: crate::app::Units, sizes: &crate::sizes::ObjectSi
     }
 }
 
-fn object_info_plain(app: &App) -> String {
-    if let Some(te) = &app.text_edit {
+fn object_info_plain(app: &App, edit: Option<&TextEdit>) -> String {
+    if let Some(te) = edit {
         // Typing in a linked text changes the texts linked with it (#1568).
         let doc = app.doc();
         if doc
