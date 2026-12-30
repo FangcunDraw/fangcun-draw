@@ -50,6 +50,61 @@ fn size(text: &str) -> Option<((u32, u32), &str)> {
     Some(((width, height), rest))
 }
 
+/// Only recognise an A4 poster as the finished product. A model number
+/// or the sheet used to print several items is not their trim size.
+fn a4_poster(text: &str, digits: &str) -> Option<(u32, u32)> {
+    // Keep any preceding digits in the same clause, including model codes.
+    let before = text
+        .get(..text.len().checked_sub(digits.len())?)?
+        .strip_suffix('a')?;
+    let boundary = ['，', ',', '。', '；', ';', '\n', '、', '或'];
+    let head = before.rsplit(boundary).next()?;
+    let mut parts = digits.strip_prefix('4')?.split(boundary);
+    let tail = parts.next()?.trim().trim_end_matches(['）', ')']);
+    // Only detach explicit measurements or a count, never an imposition request.
+    let tail = if let Some(at) = tail.find(|c: char| c.is_ascii_digit()) {
+        let (words, values) = tail.split_at(at);
+        if !size(values).is_some_and(|(_, rest)| rest.is_empty())
+            && !number(values).is_some_and(|(_, unit)| matches!(unit, "张" | "份" | "枚" | "件"))
+        {
+            return None;
+        }
+        words
+    } else {
+        tail
+    };
+    let next = parts.next().unwrap_or_default().trim();
+    if next.contains("拼版") || next.contains("打印到") {
+        return None;
+    }
+    let direction = matches!(next, "横版" | "竖版").then_some(next);
+    let separator = |c: char| c.is_whitespace() || matches!(c, '（' | '(' | '）' | ')');
+    let phrase = head
+        .split_whitespace()
+        .chain(["a4"])
+        .chain(tail.split(separator))
+        .chain(direction)
+        .collect::<String>();
+    let product = phrase
+        .strip_prefix("制作")
+        .or_else(|| phrase.strip_prefix('做'))
+        .unwrap_or(&phrase);
+    let product = if let Some((_, tail)) = number(product) {
+        tail.strip_prefix(['张', '份', '枚', '件'])?
+    } else {
+        product.strip_prefix("一张").unwrap_or(product)
+    };
+    match product {
+        "a4海报" | "竖版a4海报" | "a4竖版海报" | "海报竖版a4" | "a4海报竖版" | "海报a4竖版" => {
+            Some((210, 297))
+        }
+        "横版a4海报" | "a4横版海报" | "海报横版a4" | "a4海报横版" | "海报a4横版" => {
+            Some((297, 210))
+        }
+        _ => None,
+    }
+}
+
 impl Brief {
     pub fn parse(note: &str) -> Self {
         let mut result = Self::default();
@@ -81,6 +136,13 @@ impl Brief {
         while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
             let (prefix, digits) = rest.split_at(start);
             rest = digits.trim_start_matches(|c: char| c.is_ascii_digit());
+            if prefix.ends_with('a') && digits.starts_with('4') && digits.len() == rest.len() + 1 {
+                if let Some(pair) = a4_poster(&text, digits) {
+                    insert(&mut result.sizes, pair);
+                }
+                // The 4 in A4 is neither a quantity nor a numeric width.
+                continue;
+            }
             if prefix.ends_with(['-', '.', '−']) {
                 continue;
             }
@@ -178,6 +240,91 @@ mod tests {
         assert_eq!(draft.kind, ProductKind::Label);
         assert_eq!(brief.sources, [Source::Manual]);
         assert_eq!(brief.sizes, [(30, 40)]);
+    }
+
+    #[test]
+    fn a4_poster_fills_the_trim_without_inventing_a_quantity() {
+        let mut draft = OrderDraft {
+            quantity: 12,
+            ..Default::default()
+        };
+        let brief = Brief::parse("周末花市，竖版 A4 海报");
+        assert!(brief.apply(&mut draft));
+        assert_eq!(
+            (draft.width_mm, draft.height_mm, draft.quantity),
+            (210, 297, 12)
+        );
+        let brief = Brief::parse("做 30 张 a4 横版海报");
+        assert_eq!(brief.sizes, [(297, 210)]);
+        assert!(brief.apply(&mut draft));
+        assert_eq!(
+            (draft.width_mm, draft.height_mm, draft.quantity),
+            (297, 210, 30)
+        );
+        let brief = Brief::parse("制作一张竖版A4海报，印 20 份");
+        assert_eq!(brief.sizes, [(210, 297)]);
+        assert_eq!(brief.quantities, [20]);
+        let brief = Brief::parse("A4 海报（210 × 297 毫米）");
+        assert_eq!(brief.sizes, [(210, 297)]);
+    }
+
+    #[test]
+    fn a4_poster_orientation_can_follow_the_product() {
+        for note in [
+            "A4海报（横版）",
+            "A4海报（横版 297×210mm）",
+            "A4 海报，横版",
+            "A4 海报(横版) 30张",
+        ] {
+            assert_eq!(Brief::parse(note).sizes, [(297, 210)], "{note}");
+        }
+        let brief = Brief::parse("海报 A4 横版，30张");
+        assert_eq!(brief.sizes, [(297, 210)]);
+        assert_eq!(brief.quantities, [30]);
+    }
+
+    #[test]
+    fn numbers_after_an_option_letter_still_require_clarification() {
+        let sizes = Brief::parse("方案A420×594 mm 或 210×297 mm");
+        assert_eq!(sizes.sizes, [(420, 594), (210, 297)]);
+        assert!(sizes.conflicts());
+        let copies = Brief::parse("方案A40张或30张");
+        assert_eq!(copies.quantities, [40, 30]);
+        assert!(copies.conflicts());
+    }
+
+    #[test]
+    fn conflicting_poster_sizes_need_a_choice_before_updating_the_draft() {
+        for note in ["横版 A4 海报或竖版 A4 海报", "横版 A4 海报，210×297 mm"] {
+            let brief = Brief::parse(note);
+            assert_eq!(brief.sizes, [(297, 210), (210, 297)]);
+            let mut draft = OrderDraft::default();
+            assert!(!brief.apply(&mut draft));
+            assert_eq!(draft, OrderDraft::default());
+        }
+    }
+
+    #[test]
+    fn a4_models_and_output_sheets_are_not_order_dimensions_or_counts() {
+        for note in [
+            "型号 A4 海报",
+            "XA4 海报",
+            "X2A4 海报",
+            "A40 海报",
+            "海报 A4S",
+            "A4张",
+            "A4 海报拼版",
+            "A4海报2拼版",
+            "A4海报，2拼版",
+            "海报打印到 A4",
+            "打印到竖版 A4 海报纸",
+        ] {
+            let brief = Brief::parse(note);
+            assert!(brief.sizes.is_empty() && brief.quantities.is_empty(), "{note}");
+        }
+        let brief = Brief::parse("30 张 90×54 mm 名片，拼到 A4");
+        assert_eq!(brief.sizes, [(90, 54)]);
+        assert_eq!(brief.quantities, [30]);
     }
 
     #[test]
