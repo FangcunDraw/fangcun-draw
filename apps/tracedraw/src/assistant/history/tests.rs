@@ -116,6 +116,55 @@ fn history_logs_panel_apply_once_and_clears_the_applied_notice_on_undo() {
 }
 
 #[test]
+fn regular_undo_clears_the_applied_hint_only_when_it_reaches_the_assistant_edit() {
+    use crate::assistant::panel_input::{self, ApplyOutcome, Notice, PanelStatus, SubmitOutcome};
+    let mut app = App::headless();
+    let a = rect(&mut app, 10.0);
+    let b = rect(&mut app, 40.0);
+    app.select(vec![a]);
+    app.engine.mark_saved();
+    let start = app.doc().clone();
+    app.assistant_panel.input = "上移 3 毫米".into();
+    assert!(matches!(
+        panel_input::submit(&mut app),
+        SubmitOutcome::Previewed { .. }
+    ));
+    assert_eq!(
+        panel_input::apply_current(&mut app),
+        ApplyOutcome::Applied { steps: 1, count: 1 }
+    );
+    let moved = app.doc().clone();
+    assert_ne!(moved, start);
+    let applied = PanelStatus::Applied { count: 1 };
+    assert_eq!(panel_input::status(&app), applied);
+
+    app.selection_command("menu.edit.select_all", vec![a, b]);
+    app.undo();
+    assert_eq!(app.selection, [a]);
+    assert_eq!(panel_input::status(&app), applied);
+    app.select(vec![b]);
+    app.nudge(tracedraw_core::Vec2::new(4.0, 0.0));
+    app.undo();
+    assert_eq!(app.doc(), &moved);
+    assert_eq!(panel_input::status(&app), applied);
+
+    app.undo();
+    assert_eq!(app.doc(), &start);
+    assert!(!app.engine.is_dirty());
+    assert!(app.assistant_panel.notice.is_none());
+    assert_ne!(panel_input::status(&app), applied);
+    app.redo();
+    assert_eq!(app.doc(), &moved);
+    assert!(app.engine.is_dirty());
+    assert!(target(&app).is_some());
+    assert_eq!(recent(&app).count(), 1);
+
+    app.assistant_panel.notice = Some(Notice::Cancelled);
+    app.undo();
+    assert!(matches!(app.assistant_panel.notice, Some(Notice::Cancelled)));
+}
+
+#[test]
 fn history_never_follows_matching_step_numbers_into_another_drawing() {
     let mut app = App::headless();
     let a = rect(&mut app, 10.0);

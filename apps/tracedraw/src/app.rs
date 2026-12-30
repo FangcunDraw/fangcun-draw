@@ -11076,6 +11076,7 @@ impl App {
         };
         self.engine.document().retain_existing(&mut self.selection);
         if undone {
+            crate::assistant::history::step_undone(self, step);
             self.settle_page_after_history(at);
             self.clip_edit_across(step, true);
             // A curve taken up by an earlier undo goes; undoing a Pen or
