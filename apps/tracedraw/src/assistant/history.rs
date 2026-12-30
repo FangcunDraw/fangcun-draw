@@ -120,6 +120,17 @@ pub(crate) fn status(app: &App) -> &'static str {
     }
 }
 
+/// Ctrl+Z and history jumps can also undo the edit advertised by the panel.
+pub(crate) fn step_undone(app: &mut App, step: Option<u64>) {
+    if matches!(
+        app.assistant_panel.notice,
+        Some(super::panel_input::Notice::Applied { .. })
+    ) && recent(app).any(|entry| Some(entry.step) == step)
+    {
+        app.assistant_panel.notice = None;
+    }
+}
+
 /// Use one normal Undo so the application also settles pages, selection,
 /// save state and redo. Never walk past another edit to find an older one.
 pub(crate) fn undo(app: &mut App, expected: Target) -> bool {
@@ -129,14 +140,6 @@ pub(crate) fn undo(app: &mut App, expected: Target) -> bool {
     let below = app.engine.step_below(expected.step);
     app.undo();
     let undone = app.engine.last_step_id() == below;
-    if undone
-        && matches!(
-            app.assistant_panel.notice,
-            Some(super::panel_input::Notice::Applied { .. })
-        )
-    {
-        app.assistant_panel.notice = None;
-    }
     notice(
         app,
         if undone {
