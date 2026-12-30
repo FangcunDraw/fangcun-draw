@@ -135,14 +135,17 @@ impl Exporting {
         press: &mut Option<(egui::Pos2, f64)>,
     ) -> bool {
         use egui::{Event, Key, PointerButton};
-        let Some(button) = id.and_then(|id| ctx.read_response(id)) else {
+        // This runs before begin_pass. read_response can still prefer the
+        // hidden sizing pass over the button the user actually saw.
+        let Some(button) = id.and_then(|id| ctx.viewport(|v| v.prev_pass.widgets.get(id).copied()))
+        else {
             *press = None;
             return false;
         };
         let hit = |pos| {
             button.interact_rect.contains(pos) && ctx.layer_id_at(pos) == Some(button.layer_id)
         };
-        if !button.enabled() || !hit(button.interact_rect.center()) {
+        if !button.enabled || !hit(button.interact_rect.center()) {
             *press = None;
             return false;
         }
@@ -192,7 +195,12 @@ impl Exporting {
                     repeat: false,
                     modifiers,
                     ..
-                } if modifiers.is_none() && button.has_focus() => return true,
+                } if modifiers.is_none()
+                    && ctx.input(|i| i.focused)
+                    && ctx.memory(|m| m.has_focus(button.id)) =>
+                {
+                    return true;
+                }
                 Event::AccessKitActionRequest(action)
                     if action.target_node == button.id.accesskit_id()
                         && action.target_tree == egui::accesskit::TreeId::ROOT
@@ -689,7 +697,7 @@ mod tests {
         frame(&ctx, &mut app, vec![]);
         let (batch, id) = app.exporting.as_ref().unwrap().picture_button.unwrap();
         let started = app.ai_image.generation_started;
-        let pos = ctx.read_response(id).unwrap().interact_rect.center();
+        let pos = ctx.viewport(|v| v.prev_pass.widgets.get(id).unwrap().interact_rect.center());
         frame(&ctx, &mut app, vec![primary(pos, true)]);
         assert!(app.exporting.as_ref().unwrap().picture_press.is_some());
         app.ai_image_cancel();
@@ -708,13 +716,19 @@ mod tests {
 
     #[test]
     fn losing_focus_disarms_both_cancel_buttons_before_escape_or_tab() {
+        use crate::i18n::tr;
         use egui::{Event, Key, Modifiers};
         let ctx = crate::theme::ui_context();
         let mut app = crate::app::App::headless();
         start_pictures(&mut app);
         app.exporting = Some(visible_job(2));
         frame(&ctx, &mut app, vec![]);
-        frame(&ctx, &mut app, vec![]);
+        let out = render(&ctx, &mut app, vec![], 720.0);
+        let export_label = format!("{} · {} (Esc)", tr("dialog.export"), tr("dialog.cancel"));
+        let picture_label = format!("{} · {}", tr("docker.ai_generate"), tr("dialog.cancel"));
+        let (export_pos, export_enabled) = button(&out, &export_label).unwrap();
+        let (picture_pos, picture_enabled) = button(&out, &picture_label).unwrap();
+        assert!(export_enabled && picture_enabled);
         let job = app.exporting.as_ref().unwrap();
         let export = job.cancel_button.unwrap();
         let picture = job.picture_button.unwrap().1;
@@ -734,7 +748,7 @@ mod tests {
             (picture, true, vec![Event::WindowFocused(false), escape.clone()]),
             (export, true, vec![Event::WindowFocused(false), tab, enter]),
         ] {
-            let pos = ctx.read_response(id).unwrap().interact_rect.center();
+            let pos = if id == export { export_pos } else { picture_pos };
             frame(&ctx, &mut app, vec![primary(pos, true)]);
             let job = app.exporting.as_ref().unwrap();
             assert_eq!(job.cancel_press.is_some(), id == export);
