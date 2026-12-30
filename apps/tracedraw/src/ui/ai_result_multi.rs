@@ -420,6 +420,28 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_picture_with_a_different_negative_prompt_cannot_join_a_reroll() {
+        let mut app = sample();
+        assert!(apply(&mut app, BatchAction::Discard, &[0]));
+        // A new order reproduces the remaining pictures with different exclusions.
+        app.ai_image.negative_prompt.text = "rain".into();
+        let params = crate::ai_gallery::panel_params(&app);
+        crate::ai_gallery::gallery_mut(|g| g.begin_order(params));
+        app.ai_image.picture_batch += 1;
+        assert!(app.restore_image(0));
+        app.ai_image.negative_prompt.text = "draft".into();
+        let draft = crate::ai_gallery::panel_params(&app);
+        assert!(!apply(&mut app, BatchAction::Reroll, &[0, 2]));
+        assert_eq!(app.status, tr("aigen.batch_mixed"));
+        assert_eq!(crate::ai_gallery::panel_params(&app), draft);
+        assert!(apply(&mut app, BatchAction::Reroll, &[0, 1]));
+        assert_eq!(app.ai_image.negative_prompt.text, "rain");
+        assert_eq!(app.ai_image.count, 2);
+        assert!(app.ai_image.sent.is_empty());
+        crate::ai_gallery::reset();
+    }
+
+    #[test]
     fn archive_contains_only_the_selected_originals() {
         use std::io::Read as _;
         let app = sample();
