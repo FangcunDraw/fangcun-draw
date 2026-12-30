@@ -2571,8 +2571,13 @@ pub fn show(app: &mut App, ctx: &Context) {
     // A shape of My shapes asks for its name (#2360).
     crate::ui::toolbar::my_shape_name_dialog(app, ctx);
     crate::ui::chrome::set_center_dialogs(ctx, app.settings.center_dialogs);
-    // An options dialog replaced by another dialog keeps its changes.
+    // A replacement normally keeps Options changes. Asking to save a
+    // drawing on exit must not confirm the theme for the next autosave.
     if !matches!(app.dialog, Dialog::Options) {
+        let exiting = app.quit_after_closing && matches!(app.dialog, Dialog::ConfirmClose);
+        if let Some(snapshot) = app.options_snapshot.as_ref().filter(|_| exiting) {
+            snapshot.restore_theme(&mut app.settings);
+        }
         app.options_snapshot = None;
         app.shortcut_editor.capture = None;
     }
@@ -12034,6 +12039,54 @@ pub(crate) mod tests {
         }
         let mut out = ctx.run_ui(input, |ui| show(app, &ui.ctx().clone()));
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn only_an_exit_prompt_interrupting_options_discards_the_pending_theme() {
+        use crate::theme::Theme;
+        use crate::ui::options::OptionsSnapshot;
+        use crate::unsaved_changes_guard::Choice;
+
+        for exiting in [true, false] {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            app.settings.theme = Theme::Light.id().into();
+            app.settings.follow_high_contrast = true;
+            app.dialog = Dialog::Options;
+            app.options_snapshot = Some(OptionsSnapshot::take(&app));
+            app.settings.theme = Theme::Dark.id().into();
+            app.settings.follow_high_contrast = false;
+            app.settings.command_icons = vec![("menu.view.bleed".into(), "tool:rectangle".into())];
+            app.settings.page_sizes = vec![crate::settings::PageSizePreset {
+                name: "Ticket".into(),
+                width_mm: 88.,
+                height_mm: 54.,
+            }];
+            app.add_page();
+            let pages = app.doc().pages.len();
+            if exiting {
+                app.request_exit();
+            } else {
+                app.close_document();
+            }
+            assert!(matches!(app.dialog, Dialog::ConfirmClose));
+            frame(&ctx, &mut app, false);
+            assert!(app.options_snapshot.is_none());
+            assert!(matches!(app.dialog, Dialog::ConfirmClose));
+            app.answer_close_question(Choice::Cancel);
+            assert!(!app.quit_now && app.engine.is_dirty());
+            assert_eq!(app.doc().pages.len(), pages);
+
+            // Inspect the next autosave in memory without writing preferences.
+            assert!(app.settings_changed());
+            let next: crate::settings::Settings =
+                serde_json::from_slice(app.settings_saved.as_deref().unwrap()).unwrap();
+            let expected = if exiting { Theme::Light } else { Theme::Dark };
+            assert_eq!(next.theme, expected.id());
+            assert_eq!(next.follow_high_contrast, exiting);
+            assert_eq!(next.command_icons[0].1, "tool:rectangle");
+            assert_eq!(next.page_sizes[0].name, "Ticket");
+        }
     }
 
     /// One frame of `show` with `events`; where each text was drawn.
