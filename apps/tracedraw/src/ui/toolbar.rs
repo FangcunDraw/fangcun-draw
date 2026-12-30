@@ -190,6 +190,23 @@ pub(crate) fn mod_button(ui: &mut Ui, label: &str, tip: &str, held: bool) -> egu
     resp
 }
 
+/// One-based history positions, nearest edit first. The toolbar only
+/// displays 30 choices, even when the drawing retains thousands of edits.
+fn history_menu_steps(
+    current: usize,
+    total: usize,
+    undo: bool,
+) -> impl ExactSizeIterator<Item = usize> {
+    let available = if undo { current } else { total - current };
+    (0..available.min(30)).map(move |offset| {
+        if undo {
+            current - offset
+        } else {
+            current + 1 + offset
+        }
+    })
+}
+
 /// The small arrow after a button that opens its list.
 fn std_arrow(ui: &mut Ui, id: &str, enabled: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(
@@ -671,29 +688,33 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
         // Undo and Redo, each with the list of steps behind its arrow.
         "undo" | "redo" => {
             let undo = id == "undo";
-            let steps = if doc {
-                let (u, r) = app.engine.history_labels();
-                if undo { u } else { r }
+            let (current, total) = if doc {
+                (app.engine.undo_len(), app.engine.history_len())
             } else {
-                Vec::new()
+                (0, 0)
             };
+            let enabled = if undo { current != 0 } else { current < total };
             let (action, key) = if undo {
                 (icons::Action::Undo, "toolbar.undo")
             } else {
                 (icons::Action::Redo, "toolbar.redo")
             };
-            if std_button(ui, action, &tip(key), !steps.is_empty(), false).clicked() {
+            if std_button(ui, action, &tip(key), enabled, false).clicked() {
                 if undo {
                     app.undo();
                 } else {
                     app.redo();
                 }
             }
-            let arrow = std_arrow(ui, id, !steps.is_empty());
+            let arrow = std_arrow(ui, id, enabled);
             egui::Popup::menu(&arrow)
                 .id(egui::Id::new((id, "list_menu", bar)))
                 .show(|ui| {
-                    for (i, label) in steps.iter().rev().enumerate().take(30) {
+                    let steps = history_menu_steps(current, total, undo);
+                    for (i, step) in steps.enumerate() {
+                        let Some(label) = app.engine.history_label_at(step) else {
+                            break;
+                        };
                         if ui.button(crate::i18n::history_label(label)).clicked() {
                             for _ in 0..=i {
                                 if undo {
@@ -703,6 +724,7 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
                                 }
                             }
                             ui.close();
+                            break;
                         }
                     }
                 });
@@ -5400,6 +5422,71 @@ pub fn node_selection_mode(app: &mut App, ui: &mut Ui) {
 mod tests {
     use super::*;
     use crate::ui::dialogs::Dialog;
+
+    #[test]
+    fn history_arrows_offer_only_the_nearest_thirty_steps() {
+        assert!(history_menu_steps(5_000, 10_000, true).eq((4_971..=5_000).rev()));
+        assert!(history_menu_steps(5_000, 10_000, false).eq(5_001..=5_030));
+        assert!(history_menu_steps(2, 4, true).eq([2, 1]));
+        assert!(history_menu_steps(2, 4, false).eq([3, 4]));
+        assert_eq!(history_menu_steps(0, 4, true).len(), 0);
+        assert_eq!(history_menu_steps(4, 4, false).len(), 0);
+    }
+
+    #[test]
+    fn toolbar_history_picks_include_redo_steps_held_by_a_preview() {
+        crate::i18n::with_thread_language("en", pick_preview_history_steps);
+    }
+
+    fn pick_preview_history_steps() {
+        use crate::ui::dialogs::tests::click;
+        use egui::accesskit::{Role, TreeUpdate};
+
+        let mut app = App::headless();
+        for (i, label) in ["First", "Second", "Third", "Fourth"].into_iter().enumerate() {
+            let mut metadata = app.doc().metadata.clone();
+            metadata.bleed = (i + 1) as f64;
+            app.engine
+                .run_with_label(&tracedraw_core::Command::SetMetadata { metadata }, label)
+                .unwrap();
+        }
+        app.engine.undo().unwrap();
+        app.engine.undo().unwrap();
+        app.engine.begin_preview();
+        app.engine.redo().unwrap();
+        app.engine.undo().unwrap(); // Third on the live stack, Fourth held by the preview.
+        assert_eq!(app.doc().metadata.bleed, 2.);
+
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let frame = |app: &mut App, id: &str, events| {
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                ui.horizontal(|ui| draw_item(app, ui, "standard", id));
+            });
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        let button = |tree: &TreeUpdate, name: &str| {
+            tree.nodes
+                .iter()
+                .find(|(_, n)| {
+                    n.role() == Role::Button && n.label() == Some(name) && !n.is_disabled()
+                })
+                .expect("enabled toolbar or history button")
+                .0
+        };
+        for (id, key, target, expected) in [
+            ("redo", "menu.edit.redo", "Fourth", 4.),
+            ("undo", "menu.edit.undo", "Third", 2.),
+        ] {
+            let arrow = format!("{}: {}", tr("toolbar.more"), tr(key));
+            let bar = frame(&mut app, id, vec![]);
+            frame(&mut app, id, vec![click(button(&bar, &arrow))]);
+            let menu = frame(&mut app, id, vec![]);
+            frame(&mut app, id, vec![click(button(&menu, target))]);
+            assert_eq!(app.doc().metadata.bleed, expected);
+        }
+    }
 
     /// #6583: the five text alignments are commands of their own on the
     /// Commands page, also before the text bar was shown, and a shortcut
