@@ -590,6 +590,30 @@ mod tests {
     }
 
     #[test]
+    fn browser_and_tablet_help_open_the_fangcun_web_app() {
+        let start = std::fs::read_to_string(page_path("zh-CN", "get-started/index")).unwrap();
+        assert!(start.contains("](browser-version.md)"));
+        for page in [
+            "get-started/browser-version",
+            "get-started/tablets-and-android",
+        ] {
+            for (code, _) in crate::i18n::LANGUAGES {
+                // Like help_site.py, use English for missing translations, including zh-CN.
+                let mut path = page_path(code, page);
+                if !path.exists() {
+                    path = page_path("en", page);
+                }
+                let md = std::fs::read_to_string(path).unwrap();
+                assert!(
+                    md.contains("](https://fangcundraw.github.io/fangcun-draw/)")
+                        && !md.contains("](https://tracedraw.github.io/tracedraw/)"),
+                    "wrong web app link in {code}/{page}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_topic_is_a_page_of_the_contents_with_its_anchor() {
         let pages: BTreeSet<String> = contents().into_iter().collect();
         let mut topics: Vec<String> = all_topics().into_iter().map(str::to_string).collect();
