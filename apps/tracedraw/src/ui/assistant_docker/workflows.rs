@@ -518,9 +518,10 @@ mod tests {
             },
         );
         let ctx = crate::theme::ui_context();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
             super::super::escape::handle(&mut app, ui.ctx(), None, action);
         });
+        out.textures_delta.clear();
         let question = app.assistant_panel.clarification.as_ref().expect("question");
         assert!(!question.overlay_open);
 
