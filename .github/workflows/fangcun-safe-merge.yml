@@ -46,6 +46,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: python
         run: &policy |
+          import functools
           import json
           import os
           import re
@@ -159,14 +160,51 @@ jobs:
               need(edits, "empty change")
               return edits
 
+          # GitHub may retain the test merge from the last PR update after
+          # another PR lands. Only reuse it if every input path is unchanged.
+          def changed_paths(diff, prior):
+              files = diff.get("files")
+              need(diff.get("behind_by") == 0 and diff.get("merge_base_commit", {}).get("sha") == prior
+                   and isinstance(files, list) and len(files) < 300, "unverified or incomplete base comparison")
+              names = set()
+              for f in files:
+                  name, previous = f.get("filename"), f.get("previous_filename")
+                  need(isinstance(name, str) and name, "missing changed path")
+                  names.add(name)
+                  if f.get("status") == "renamed" or previous is not None:
+                      need(isinstance(previous, str) and previous, "incomplete rename")
+                      names.add(previous)
+              return frozenset(names)
+
+          @functools.lru_cache(maxsize=64)
+          def changes_since(prior, base):
+              return changed_paths(api(f"compare/{prior}...{base}"), prior)
+
+          def verify_snapshot(prior, base, edits, compare=changes_since):
+              need(prior and re.fullmatch("[0-9a-f]{40}", prior), "unknown preview base")
+              if prior != base:
+                  changed = compare(prior, base)
+                  need(changed.isdisjoint(edits) and not any(path.split("/")[-1] == ".gitattributes"
+                       for path in changed), "preview inputs changed on main")
+
+          def preview_base(parents, head, base, edits):
+              need(len(parents) == 2 and parents[1]["sha"] == head, "unexpected merge preview parents")
+              # A directory rename can relocate an added file without listing
+              # its path in the comparison. Require a fresh preview for adds.
+              need(parents[0]["sha"] == base or all(status == "modified" for status, _ in edits.values()),
+                   "new files require a current preview")
+              return parents[0]["sha"]
+
           def verify_merge(p, base, edits):
               # Inspect GitHub's test merge as data. Never check out or run proposed code.
               sha = p["merge_commit_sha"]
               need(sha and re.fullmatch("[0-9a-f]{40}", sha), "merge preview unavailable")
               merged = api(f"commits/{sha}?per_page=100")
-              need(merged["sha"] == sha and [x["sha"] for x in merged["parents"]] == [base, p["head"]["sha"]],
-                   "merge preview is stale")
-              need(scope(merged["files"]) == edits, "changes differ on current main")
+              need(merged["sha"] == sha, "wrong merge preview")
+              prior = preview_base(merged["parents"], p["head"]["sha"], base, edits)
+              verify_snapshot(prior, base, edits)
+              verify_snapshot(p["base"]["sha"], base, edits)
+              need(scope(merged["files"]) == edits, "changes differ in merge preview")
               tree = merged["commit"]["tree"]["sha"]
               items = api(f"git/trees/{tree}?recursive=1")
               need(items["sha"] == tree and items["truncated"] is False, "incomplete merge tree")
@@ -202,14 +240,12 @@ jobs:
               source = {path for path in edits if SOURCE.fullmatch(path)}
               for prior in tested - {base}:
                   need(re.fullmatch("[a-f0-9]{40}", prior), "unknown test base")
-                  diff = api(f"compare/{prior}...{base}")
-                  need(diff["behind_by"] == 0 and len(diff["files"]) < 300
-                       and not any(x["filename"] in source or x.get("previous_filename") in source
-                                   for x in diff["files"]), "source changed since CI")
+                  need(changes_since(prior, base).isdisjoint(source), "source changed since CI")
 
           QUERY = """
           query Review($n: Int!) {
             repository(owner:"FangcunDraw", name:"fangcun-draw") {
+              ref(qualifiedName:"refs/heads/main") { target { oid } }
               pullRequest(number:$n) {
                 state isDraft headRefOid baseRefName baseRefOid mergeStateStatus reviewDecision
                 commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
@@ -224,11 +260,14 @@ jobs:
           }
           """
 
-          def reviews(p, base):
-              r = api("graphql", {"query": QUERY, "variables": {"n": p["number"]}})["data"]["repository"]["pullRequest"]
+          def reviews(p, base, edits):
+              repo = api("graphql", {"query": QUERY, "variables": {"n": p["number"]}})["data"]["repository"]
+              r = repo["pullRequest"]
+              need(repo["ref"] and repo["ref"]["target"]["oid"] == base, "main moved during review")
+              verify_snapshot(r["baseRefOid"], base, edits)
               threads, opinions = r["reviewThreads"], r["latestOpinionatedReviews"]
               need(r["state"] == "OPEN" and not r["isDraft"] and r["baseRefName"] == "main"
-                   and r["headRefOid"] == p["head"]["sha"] and r["baseRefOid"] == base
+                   and r["headRefOid"] == p["head"]["sha"]
                    and r["mergeStateStatus"] == "CLEAN" and r["reviewDecision"] in (None, "APPROVED")
                    and r["reviewRequests"]["totalCount"] == 0, "state changed or review pending")
               need(not threads["pageInfo"]["hasNextPage"] and not opinions["pageInfo"]["hasNextPage"]
@@ -264,7 +303,7 @@ jobs:
               verify_merge(p, base, edits)
 
               checks(p, base, edits)
-              reviews(p, base)
+              reviews(p, base, edits)
               fresh = api(f"pulls/{n}")
               need(trusted(fresh) and fresh["head"]["sha"] == sha and fresh["mergeable"] is True
                    and fresh["mergeable_state"] == "clean" and fresh["updated_at"] == p["updated_at"]
@@ -342,6 +381,35 @@ jobs:
               def file(path, patch="+text"):
                   return dict(filename=path, status="modified", patch=patch, changes=1)
               ui = "apps/tracedraw/src/ui/drawing_panel.rs"
+              old, tip, head = "a" * 40, "b" * 40, "c" * 40
+              parents = [{"sha": old}, {"sha": head}]
+              modified = scope([file(ui)])
+              addition = scope([dict(file(ui), status="added")])
+              assert preview_base(parents, head, tip, modified) == old
+              assert preview_base(parents, head, old, addition) == old
+              sample = dict(behind_by=0, merge_base_commit={"sha": old}, files=[file("docs/other.md")])
+              def check_sample(diff):
+                  verify_snapshot(old, tip, modified, lambda prior, base: changed_paths(diff, prior))
+              check_sample(sample)
+              verify_snapshot(tip, tip, modified, lambda *_: {ui})
+              for invalid in (dict(sample, behind_by=1), dict(sample, merge_base_commit={"sha": head}),
+                              dict(sample, files=[file(ui)]), dict(sample, files=[file("src/.gitattributes")]),
+                              dict(sample, files=[dict(file("new.rs"), status="renamed", previous_filename=ui)]),
+                              dict(sample, files=[dict(file("new.rs"), status="renamed")]),
+                              dict(sample, files=[dict(file("new.rs"), filename="")]),
+                              dict(sample, files=[file("docs/other.md")] * 300)):
+                  try:
+                      check_sample(invalid)
+                  except Hold:
+                      continue
+                  raise RuntimeError("Unsafe merge preview accepted")
+              for invalid, edits in ((parents[:1], modified), (parents[::-1], modified),
+                                     (parents + parents, modified), (parents, addition)):
+                  try:
+                      preview_base(invalid, head, tip, edits)
+                  except Hold:
+                      continue
+                  raise RuntimeError("Invalid merge parents accepted")
               added = dict(file(ui), status="added")
               assert scope([file("docs/behavior/text.md"), file("apps/tracedraw/lang/en.toml")])
               assert scope([file(ui, "+    let color = Tokens::text();")])
