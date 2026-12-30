@@ -24,6 +24,19 @@ fn dimension(
     mm: f64,
     minimum: f64,
 ) -> Option<f64> {
+    // Escape can close Options before NumField sees the focus loss. A
+    // draft left behind must not commit when the card next opens.
+    let edit = ui.make_persistent_id(("page_spec_edit", label));
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.data_mut(|data| {
+        if let Some((last, field)) = data.get_temp::<(u64, egui::Id)>(edit) {
+            data.remove::<(u64, egui::Id)>(edit);
+            if last + 1 < pass {
+                data.remove::<String>(field);
+                data.remove::<String>(field.with("shown"));
+            }
+        }
+    });
     let mut value = units.from_mm(mm);
     let caption = ui.label(tr(label));
     let response = ui
@@ -37,6 +50,9 @@ fn dimension(
         )
         .labelled_by(caption.id)
         .rich_tip(pair(label, tip));
+    if response.has_focus() {
+        ui.data_mut(|data| data.insert_temp(edit, (pass, response.id)));
+    }
     #[cfg(test)]
     ui.data_mut(|d| d.insert_temp(egui::Id::new(("page_spec_field", label)), response.id));
     response
@@ -195,6 +211,72 @@ mod tests {
         app.undo();
         assert_eq!(app.page_size(), original);
         assert_eq!(app.doc().pages.len(), 2);
+    }
+
+    #[test]
+    fn escaping_an_uncommitted_bleed_does_not_edit_the_next_drawing() {
+        use egui::{Event, Id, Key, Modifiers};
+
+        let ctx = crate::theme::ui_context();
+        let frame = |app: &mut App, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400., 900.),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                app.keyboard(ui.ctx());
+                dialogs::show(app, ui.ctx());
+            });
+            out.textures_delta.clear();
+        };
+        let mut app = App::headless();
+        app.add_page();
+        let first = app.engine.instance();
+        let bleed = app.doc().metadata.bleed;
+        app.options_page = dialogs::OptionsPage::Bleed;
+        app.dialog = dialogs::Dialog::Options;
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let key = Id::new(("page_spec_field", "options.bleed"));
+        let field: Id = ctx.data(|data| data.get_temp(key)).unwrap();
+        ctx.memory_mut(|m| m.request_focus(field));
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![Event::Text("7".into())]);
+        assert_eq!(
+            ctx.data(|data| data.get_temp::<String>(field)).as_deref(),
+            Some("7")
+        );
+        assert_eq!(app.doc().metadata.bleed, bleed);
+        let escape = |pressed| Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&mut app, vec![escape(true)]);
+        assert!(matches!(app.dialog, dialogs::Dialog::None));
+        assert!(app.options_snapshot.is_none());
+        assert_eq!(app.doc().metadata.bleed, bleed);
+        frame(&mut app, vec![escape(false)]);
+
+        // Require the same field to be drawn again, not a stale test id.
+        ctx.data_mut(|data| data.remove::<Id>(key));
+        app.new_document();
+        assert_ne!(app.engine.instance(), first);
+        app.units = Units::Centimeters;
+        set_bleed(&mut app, 3.);
+        let revision = app.engine.revision();
+        app.dialog = dialogs::Dialog::Options;
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        assert_eq!(ctx.data(|data| data.get_temp::<Id>(key)), Some(field));
+        assert_eq!(app.doc().metadata.bleed, 3.);
+        assert_eq!(app.engine.revision(), revision);
     }
 
     #[test]
