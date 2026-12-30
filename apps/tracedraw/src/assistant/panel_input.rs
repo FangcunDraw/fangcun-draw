@@ -1068,12 +1068,28 @@ pub struct PanelState {
     pub folded_sections: crate::assistant::sections::FoldState,
     /// The preset being renamed, while its new name is typed (E11).
     pub preset_renaming: Option<String>,
+    /// The unsaved instruction's name while the field is used for a rename.
+    preset_draft_name: String,
     pub preset_move_undo: Option<(crate::assistant::presets::Preset, crate::assistant::presets::Preset)>,
     pub(crate) conversation: conversation::Conversation,
     next_plan_id: u64,
 }
 
 impl PanelState {
+    pub(crate) fn begin_preset_rename(&mut self, name: String) {
+        if self.preset_renaming.is_none() {
+            self.preset_draft_name = std::mem::take(&mut self.preset_name);
+        }
+        self.preset_renaming = Some(name.clone());
+        self.preset_name = name;
+    }
+
+    pub(crate) fn end_preset_rename(&mut self) {
+        if self.preset_renaming.take().is_some() {
+            self.preset_name = std::mem::take(&mut self.preset_draft_name);
+        }
+    }
+
     /// The next plan id for applying an instruction preview.
     pub fn next_plan_id(&mut self) -> u64 {
         self.next_plan_id += 1;
