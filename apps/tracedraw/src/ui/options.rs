@@ -529,6 +529,13 @@ impl OptionsSnapshot {
         app.toolbox_last = self.toolbox_last;
         app.apply_runtime_settings();
     }
+
+    /// An exit prompt can interrupt Options after the active drawing has
+    /// changed. Discard only the pending theme, never undo drawing commands.
+    pub(super) fn restore_theme(&self, settings: &mut crate::settings::Settings) {
+        settings.theme.clone_from(&self.settings.theme);
+        settings.follow_high_contrast = self.settings.follow_high_contrast;
+    }
 }
 
 fn undo_depth(app: &App) -> usize {
