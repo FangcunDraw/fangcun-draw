@@ -78,6 +78,7 @@ pub(super) fn clarified(
     });
     let reply = match result {
         ClarifyOutcome::Previewed { .. } => Reply::Preview,
+        ClarifyOutcome::FollowUpInvalid => Reply::Failed(Notice::FollowUpInvalid),
         ClarifyOutcome::ObjectSizeUnsupported => Reply::Failed(Notice::ObjectSizeUnsupported),
         ClarifyOutcome::Failed(e) => Reply::Failed(Notice::Sequence(e)),
     };
