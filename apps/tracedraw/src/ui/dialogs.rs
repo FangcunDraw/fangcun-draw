@@ -13297,6 +13297,31 @@ mod desktop_message_tests {
         }
     }
 
+    /// Both browser messages offer the original TraceDraw in the Store,
+    /// separately from the desktop download of this app.
+    #[test]
+    fn store_label_tip_and_note_name_the_original_app() {
+        for (code, _) in crate::i18n::LANGUAGES {
+            crate::i18n::with_thread_language(code, || {
+                let choices = desktop_choices(true);
+                assert_eq!(choices[1].0, tr("web.notice_download"), "{code}");
+                let store = &choices[2].0;
+                let desc = tr("web.notice_store_desc");
+                let note = tr("web.notice_store_note");
+                assert_eq!(store, &tr("web.notice_store"), "{code}");
+                for copy in [store, &desc, &note] {
+                    assert!(copy.contains("TraceDraw"), "{code}: {copy}");
+                    assert!(copy.contains("Microsoft Store"), "{code}: {copy}");
+                }
+                assert_eq!(crate::ui::tips::parts(store).1, Some(desc), "{code}");
+                for text in [tr("web.notice_text"), tr("macros.desktop_only_text")] {
+                    assert_eq!(desktop_message_text(&text, true), format!("{text}\n\n{note}"));
+                    assert_eq!(desktop_message_text(&text, false), text);
+                }
+            });
+        }
+    }
+
     /// The close button of the message only closes it: it answers OK,
     /// never a button that opens a page.
     #[test]
