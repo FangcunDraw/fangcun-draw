@@ -858,7 +858,10 @@ fn preset_row(ui: &mut Ui, st: &mut NewDocState, rect: egui::Rect, menu_at: egui
     });
     if let Some(name) = chosen {
         st.discard_pending_dimensions(ui.ctx());
+        // Unlike paper sizes, destination presets also set the resolution.
+        crate::ui::chrome::discard_pending_number(ui.ctx(), "newdoc_dpi");
         st.apply_preset(&name);
+        crate::app::set_pixel_dpi(st.settings.values.dpi);
     }
     tip(
         ui,
@@ -1091,7 +1094,12 @@ fn dimensions(
         "",
         |ui| {
             for r in RESOLUTIONS {
-                ui.selectable_value(&mut dpi, r, format!("{}", r as i64));
+                if ui
+                    .selectable_value(&mut dpi, r, format!("{}", r as i64))
+                    .clicked()
+                {
+                    chrome::discard_pending_number(ui.ctx(), "newdoc_dpi");
+                }
             }
         },
     );
@@ -1399,6 +1407,15 @@ mod tests {
         st: &mut NewDocState,
         events: Vec<egui::Event>,
     ) -> bool {
+        wizard_output(ctx, app, st, events).0
+    }
+
+    fn wizard_output(
+        ctx: &Context,
+        app: &mut App,
+        st: &mut NewDocState,
+        events: Vec<egui::Event>,
+    ) -> (bool, egui::FullOutput) {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1410,7 +1427,7 @@ mod tests {
         let mut close = false;
         let mut out = ctx.run_ui(input, |ui| new_document_dialog(app, ui.ctx(), st, &mut close));
         out.textures_delta.clear();
-        close
+        (close, out)
     }
 
     fn press(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
@@ -1421,6 +1438,92 @@ mod tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    #[test]
+    fn only_choices_that_set_resolution_replace_pending_dpi() {
+        use crate::ui::chrome::number_edit_id;
+        use egui::accesskit::{Action, ActionRequest, Role, TreeId};
+        use egui::Event;
+
+        let choose = |shown: &str, choice: &str| {
+            let ctx = crate::theme::ui_context();
+            ctx.enable_accesskit();
+            let mut app = App::headless();
+            let mut st = NewDocState::from_settings(&NewDocSettings::default(), "DPI".into());
+            let mut frame = |events| {
+                wizard_output(&ctx, &mut app, &mut st, events)
+                    .1
+                    .platform_output
+                    .accesskit_update
+                    .unwrap()
+            };
+            let request = |action, target_node| {
+                Event::AccessKitActionRequest(ActionRequest {
+                    action,
+                    target_node,
+                    target_tree: TreeId::ROOT,
+                    data: None,
+                })
+            };
+            frame(vec![]);
+            let opened = frame(vec![]);
+            let width = number_edit_id("newdoc_width").accesskit_id();
+            assert_eq!(opened.focus, width);
+            // Let the wizard observe its initial Width focus before DPI
+            // takes it. Changing memory between frames skips that step.
+            let dpi = number_edit_id("newdoc_dpi");
+            let focused = frame(vec![request(Action::Focus, dpi.accesskit_id())]);
+            assert_eq!(focused.focus, dpi.accesskit_id());
+            let tree = frame(vec![Event::Text("600".into())]);
+            assert_eq!(tree.focus, dpi.accesskit_id());
+            assert!(tree
+                .nodes
+                .iter()
+                .any(|(id, n)| *id == dpi.accesskit_id() && n.value() == Some("600")));
+            let list = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::ComboBox && n.value() == Some(shown))
+                .expect("wizard list")
+                .0;
+            frame(vec![request(Action::Click, list)]);
+            let tree = frame(vec![]);
+            let row = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Button && n.label() == Some(choice))
+                .expect("list row")
+                .0;
+            // Accessibility clicks can leave the keyboard in the DPI box.
+            // Commit the pending edit only after choosing the row.
+            assert_eq!(tree.focus, dpi.accesskit_id());
+            let selected = frame(vec![request(Action::Click, row)]);
+            if choice == Destination::Web.label() {
+                assert!(selected
+                    .nodes
+                    .iter()
+                    .any(|(id, n)| *id == width && n.value() == Some("1920 px")));
+            }
+            let bleed = number_edit_id("newdoc_bleed").accesskit_id();
+            let moved = frame(vec![request(Action::Focus, bleed)]);
+            assert_eq!(moved.focus, bleed);
+            // Bleed is drawn after DPI. Let DPI observe its focus loss.
+            frame(vec![]);
+            st.settings.values
+        };
+        crate::i18n::with_thread_language("en", || {
+            let preset = Destination::Default.label();
+            for dest in [Destination::Web, Destination::Rgb] {
+                assert_eq!(choose(&preset, &dest.label()), dest.values());
+            }
+            assert_eq!(choose("", "150").dpi, 150.);
+            // The resolution list can also reselect the original value.
+            assert_eq!(choose("", "300").dpi, 300.);
+            let paper = choose("A4", "A3");
+            assert_eq!(paper.page_size, "A3");
+            assert_eq!(paper.dpi, 600.);
+        });
     }
 
     #[test]
