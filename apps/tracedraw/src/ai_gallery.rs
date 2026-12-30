@@ -368,6 +368,15 @@ pub fn panel_params(app: &App) -> GenParams {
 /// billed: the user presses Generate, and only then does a request go
 /// out.
 pub fn fill_panel(app: &mut App, params: &GenParams) {
+    // A single result carries only its actual source. Keep extra thumbnails
+    // if they already agree with it. Full history stores its own list.
+    if params.mode == Mode::Create && app.ai_image.references.first() != params.source.as_ref() {
+        app.ai_image.references = params.source.iter().cloned().collect();
+    }
+    restore_settings(app, params);
+}
+
+fn restore_settings(app: &mut App, params: &GenParams) {
     app.ai_image.mode = params.mode;
     app.ai_image.vector_engine = params.vector_engine;
     app.ai_image.prompt = params.prompt.clone();
@@ -751,6 +760,33 @@ mod tests {
         assert_eq!(g.zoom, 0.25);
         g.set_zoom(2.0);
         assert_eq!(g.zoom, 2.0);
+    }
+
+    #[test]
+    fn reuse_shows_the_restored_create_reference_and_never_attaches_a_hidden_picture() {
+        let mut app = App::headless();
+        let picture = |width| SourceImage { width, height: 1, png: vec![], shape: None };
+        app.ai_image.references = vec![picture(2), picture(3)];
+        let mut params = GenParams {
+            mode: Mode::Create,
+            source: Some(picture(2)),
+            ..Default::default()
+        };
+        fill_panel(&mut app, &params);
+        assert_eq!(app.ai_image.references, [picture(2), picture(3)]);
+        params.mode = Mode::Remix;
+        params.source = Some(picture(4));
+        fill_panel(&mut app, &params);
+        assert_eq!(app.ai_image.references, [picture(2), picture(3)]);
+        params.mode = Mode::Create;
+        fill_panel(&mut app, &params);
+        assert_eq!(app.ai_image.references, [picture(4)]);
+        assert_eq!(app.ai_image.source, Some(picture(4)));
+        params.source = None;
+        fill_panel(&mut app, &params);
+        assert!(app.ai_image.references.is_empty());
+        assert!(app.ai_image.source.is_none());
+        assert!(app.ai_image.sent.is_empty());
     }
 
     /// Making a picture again fills the panel and sends nothing: no
