@@ -56,6 +56,8 @@ pub struct GenParams {
     pub prompt: String,
     /// The words of Remix.
     pub remix_prompt: String,
+    /// The order's avoidance instructions, including an intentionally empty field.
+    pub negative_prompt: String,
     /// The picture the order used as its reference (Remix needs one).
     pub source: Option<SourceImage>,
 }
@@ -78,6 +80,7 @@ impl Default for GenParams {
             palette: None,
             prompt: String::new(),
             remix_prompt: String::new(),
+            negative_prompt: String::new(),
             source: None,
         }
     }
@@ -359,6 +362,7 @@ pub fn panel_params(app: &App) -> GenParams {
         palette: app.ai_image.palette,
         prompt: app.ai_image.prompt.clone(),
         remix_prompt: app.ai_image.remix_prompt.clone(),
+        negative_prompt: app.ai_image.negative_prompt.text.clone(),
         source: app.ai_image.source.clone(),
     }
 }
@@ -372,6 +376,10 @@ pub fn fill_panel(app: &mut App, params: &GenParams) {
     app.ai_image.vector_engine = params.vector_engine;
     app.ai_image.prompt = params.prompt.clone();
     app.ai_image.remix_prompt = params.remix_prompt.clone();
+    app.ai_image
+        .negative_prompt
+        .text
+        .clone_from(&params.negative_prompt);
     app.ai_image.aspect = params.aspect;
     app.ai_image.resolution = params.resolution;
     app.ai_image.count = params.count;
@@ -876,6 +884,28 @@ mod tests {
         let prefs = app.ai_image_prefs();
         assert_eq!(prefs.map(|p| p.provider), Some(ImageProvider::OpenRouter));
         assert_eq!(app.settings.ai.image_model, "google/gemini-2.5-flash-image");
+    }
+
+    #[test]
+    fn making_a_picture_again_restores_its_own_negative_prompt_even_when_empty() {
+        let mut app = App::headless();
+        app.ai_image.mode = Mode::Create;
+        app.ai_image.prompt = "paper boats".into();
+        let mut gallery = Gallery::default();
+        for (size, negative) in [(10, "rain"), (11, "")] {
+            app.ai_image.negative_prompt.text = negative.into();
+            let expected = app.panel_prompt(Mode::Create);
+            gallery.begin_order(panel_params(&app));
+            app.ai_image.results = vec![picture(size)];
+            app.ai_image.negative_prompt.text = "draft".into();
+            app.ai_image.negative_prompt.expanded = true;
+            gallery.sync(&app);
+            fill_panel(&mut app, &gallery.params_for(0));
+            assert_eq!(app.ai_image.negative_prompt.text, negative);
+            assert!(app.ai_image.negative_prompt.expanded);
+            assert_eq!(app.panel_prompt(Mode::Create), expected);
+            assert!(app.ai_image.sent.is_empty());
+        }
     }
 
     /// The parameters of the panel are the ones the panel shows.
