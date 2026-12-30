@@ -55,6 +55,11 @@ pub struct DocSlot {
     pub view: View,
     pub selection: Vec<ShapeId>,
     pub file: Option<PathBuf>,
+    /// Only this drawing's windows may reuse its export name and overwrite choice.
+    quick_export_name: String,
+    quick_export_overwrite: bool,
+    /// The destination is shared, but permission to overwrite is for this folder only.
+    quick_export_overwrite_folder: Option<PathBuf>,
     pub(crate) saved_clock: Option<String>,
     pub opened_from: Option<PathBuf>,
     pub cdr_lossy_source: Option<PathBuf>,
@@ -117,6 +122,9 @@ impl Default for DocSlot {
             view: View::default(),
             selection: Vec::new(),
             file: None,
+            quick_export_name: String::new(),
+            quick_export_overwrite: false,
+            quick_export_overwrite_folder: None,
             saved_clock: None,
             opened_from: None,
             cdr_lossy_source: None,
@@ -187,6 +195,11 @@ impl App {
         crate::ai_gallery::gallery_mut(|g| std::mem::swap(g, &mut *slot.image_gallery));
         std::mem::swap(&mut self.ai_result_marks, &mut slot.ai_result_marks);
         std::mem::swap(&mut self.file, &mut slot.file);
+        std::mem::swap(&mut self.quick_export.name, &mut slot.quick_export_name);
+        std::mem::swap(
+            &mut self.quick_export.overwrite_same_name,
+            &mut slot.quick_export_overwrite,
+        );
         std::mem::swap(&mut self.saved_clock, &mut slot.saved_clock);
         std::mem::swap(&mut self.opened_from, &mut slot.opened_from);
         std::mem::swap(&mut self.cdr_lossy_source, &mut slot.cdr_lossy_source);
@@ -262,8 +275,14 @@ impl App {
     }
 
     fn park_drawing(&mut self, i: usize) {
+        let overwrite_folder = if self.quick_export.overwrite_same_name {
+            self.quick_export_folder()
+        } else {
+            None
+        };
         self.swap_drawing(i);
         if let Some(slot) = self.docs.get_mut(i) {
+            slot.quick_export_overwrite_folder = overwrite_folder;
             slot.assistant_scope = self.assistant_panel.review.as_ref()
                 .map_or(self.assistant_panel.scope, |review| review.previous);
             slot.holds = true;
@@ -290,6 +309,12 @@ impl App {
         let mut scope = Scope::default();
         if let Some(h) = self.holder(i) {
             self.swap_drawing(h);
+            // Only a real window switch checks the folder. Painting a parked
+            // window must leave its choice intact.
+            let folder = self.docs[h].quick_export_overwrite_folder.take();
+            if self.quick_export.overwrite_same_name && folder != self.quick_export_folder() {
+                self.quick_export.overwrite_same_name = false;
+            }
             self.docs[h].holds = false;
             scope = std::mem::take(&mut self.docs[h].assistant_scope);
         }
@@ -422,6 +447,8 @@ impl App {
         self.assistant_panel_state = Default::default();
         self.activate_assistant_scope(Scope::default());
         self.file = file;
+        self.quick_export.name.clear();
+        self.quick_export.overwrite_same_name = false;
         self.saved_clock = None;
         self.opened_from = None;
         self.cdr_lossy_source = None;
@@ -702,6 +729,8 @@ impl App {
         self.page = self.engine.document().pages[0].id;
         self.selection.clear();
         self.file = None;
+        self.quick_export.name.clear();
+        self.quick_export.overwrite_same_name = false;
         self.saved_clock = None;
         self.opened_from = None;
         self.cdr_lossy_source = None;
@@ -1037,6 +1066,138 @@ mod tests {
             corners: None,
         })
         .expect("a layer")
+    }
+
+    #[test]
+    fn switching_drawings_keeps_quick_export_from_replacing_another_proof() {
+        use crate::files;
+        use crate::quick_export::{format_index, QuickExportScope};
+
+        let mut app = App::headless();
+        add_rect(&mut app);
+        app.open_document(Document::new("Poster", Size::new(50.0, 50.0)), None);
+        add_rect(&mut app);
+        app.switch_document(0);
+        app.quick_export.name = "Card proof".into();
+        app.quick_export.overwrite_same_name = true;
+        app.quick_export.export.format = format_index("pdf");
+        app.quick_export.scope = QuickExportScope::Page;
+        app.quick_export.separate_objects = false;
+        files::zip_written("proofs", |folder| {
+            app.remember_quick_export_folder(folder);
+            app.quick_export_start();
+            let card = folder.join("Card proof.pdf");
+            let original = files::read(&card).expect("card proof");
+            assert!(original.starts_with(b"%PDF-"));
+            let destination = app.quick_export_folder();
+            let poster = folder.join("Poster.pdf");
+            files::write(&poster, b"existing poster").expect("existing file");
+
+            app.switch_document(1);
+            assert_eq!(app.quick_export_folder(), destination);
+            app.quick_export_start();
+            assert_eq!(files::read(card).unwrap(), original);
+            assert_eq!(files::read(poster).unwrap().as_slice(), b"existing poster");
+            let copy = files::read(folder.join("Poster (2).pdf")).expect("new poster");
+            assert!(copy.starts_with(b"%PDF-"));
+        })
+        .expect("export both proofs");
+        app.switch_document(0);
+        assert_eq!(app.quick_export.name, "Card proof");
+        assert!(app.quick_export.overwrite_same_name);
+    }
+
+    #[test]
+    fn returning_to_a_drawing_cannot_overwrite_a_proof_in_another_folder() {
+        use crate::files;
+        use crate::quick_export::{format_index, QuickExportScope};
+
+        let mut app = App::headless();
+        add_rect(&mut app);
+        app.quick_export.export.format = format_index("pdf");
+        app.quick_export.scope = QuickExportScope::Page;
+        app.quick_export.separate_objects = false;
+        files::zip_written("proofs", |folder| {
+            let other = folder.join("other");
+            files::create_dir(&other).unwrap();
+            app.remember_quick_export_folder(folder);
+            app.quick_export.name = "Proof".into();
+            app.quick_export.overwrite_same_name = true;
+            app.quick_export_start();
+            let first = files::read(folder.join("Proof.pdf")).expect("first drawing's proof");
+            assert!(first.starts_with(b"%PDF-"));
+
+            app.open_document(Document::new("Poster", Size::new(50.0, 50.0)), None);
+            add_rect(&mut app);
+            app.quick_export.name = "Proof".into();
+            app.remember_quick_export_folder(&other);
+            app.quick_export_start();
+            let proof = other.join("Proof.pdf");
+            let original = files::read(&proof).expect("second drawing's proof");
+            let destination = app.quick_export_folder();
+
+            app.switch_document(0);
+            assert_eq!(app.quick_export_folder(), destination);
+            assert_eq!(app.quick_export.name, "Proof");
+            assert!(!app.quick_export.overwrite_same_name);
+            app.quick_export_start();
+            assert_eq!(files::read(proof).unwrap(), original);
+            let copy = files::read(other.join("Proof (2).pdf")).expect("first drawing's copy");
+            assert!(copy.starts_with(b"%PDF-"));
+        })
+        .expect("export to the shared folder");
+    }
+
+    #[test]
+    fn quick_export_checks_typed_destinations_only_on_activation() {
+        let mut app = App::headless();
+        app.quick_export.overwrite_same_name = true;
+        app.new_document();
+        app.quick_export.folder_input = Some("drafts".into());
+        app.switch_document(0);
+        assert!(!app.quick_export.overwrite_same_name);
+
+        app.quick_export.overwrite_same_name = true;
+        app.switch_document(1);
+        app.quick_export.folder_input = Some("final".into());
+        let holder = app.peek(0);
+        app.end_peek(0, holder);
+        app.quick_export.folder_input = Some("drafts".into());
+        app.switch_document(0);
+        assert!(app.quick_export.overwrite_same_name);
+
+        app.switch_document(1);
+        app.quick_export.folder_input = Some(String::new());
+        app.close_active_document();
+        assert!(app.quick_export_folder().is_none());
+        assert!(!app.quick_export.overwrite_same_name);
+    }
+
+    #[test]
+    fn quick_export_target_is_shared_by_windows_and_cleared_for_new_drawings() {
+        let mut app = App::headless();
+        app.quick_export.name = app.quick_export_default_name();
+        app.quick_export.overwrite_same_name = true;
+        app.new_window();
+        assert_eq!(app.quick_export.name, app.quick_export_default_name());
+        assert!(app.quick_export.overwrite_same_name);
+        app.quick_export.name = "Revised proof".into();
+        app.close_active_document();
+        assert_eq!(app.quick_export.name, "Revised proof");
+
+        app.new_document();
+        assert!(app.quick_export.name.is_empty());
+        assert!(!app.quick_export.overwrite_same_name);
+        app.close_active_document();
+        assert_eq!(app.quick_export.name, "Revised proof");
+        assert!(app.quick_export.overwrite_same_name);
+        app.close_active_document();
+        assert!(!app.has_document());
+        assert!(app.quick_export.name.is_empty());
+        assert!(!app.quick_export.overwrite_same_name);
+        app.new_document();
+        assert!(app.quick_export.name.is_empty());
+        assert!(!app.quick_export.overwrite_same_name);
     }
 
     #[test]
