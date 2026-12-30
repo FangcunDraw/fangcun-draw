@@ -206,10 +206,10 @@ impl Gallery {
             // takes the panel's.
             self.order = None;
         }
-        // The picture compared with is gone: no comparison.
+        // A step or a discard can move the other picture into the main view.
         let count = app.ai_image.results.len();
         if let Some(c) = self.compare {
-            if c >= count {
+            if c >= count || c == self.select(app.ai_image.result_index, count) {
                 self.compare = None;
             }
         }
@@ -604,6 +604,51 @@ mod tests {
         g.compare = Some(2);
         g.shown_changed(2);
         assert_eq!(g.compare, None);
+    }
+
+    #[test]
+    fn stepping_onto_the_compared_picture_ends_the_comparison() {
+        let mut app = App::headless();
+        app.ai_image.results = vec![picture(10), picture(20), picture(30)];
+        let mut g = Gallery::default();
+        g.sync(&app);
+        assert_eq!(g.set_compare(1, 0, 3), Some(1));
+        app.ai_image.result_index = g.step(0, 1, 3);
+        g.sync(&app);
+        assert_eq!(g.compare, None);
+
+        assert_eq!(g.set_compare(2, 1, 3), Some(2));
+        app.ai_image.result_index = g.step(1, -1, 3);
+        g.sync(&app);
+        assert_eq!(g.compare, Some(2));
+
+        // The panel clamps a stale selection to the last picture.
+        app.ai_image.result_index = usize::MAX;
+        g.sync(&app);
+        assert_eq!(g.compare, None);
+    }
+
+    #[test]
+    fn discarding_keeps_a_comparison_until_both_sides_show_the_same_picture() {
+        let mut app = App::headless();
+        app.ai_image.results = vec![picture(10), picture(20), picture(30)];
+        app.ai_image.result_index = 1;
+        reset();
+        gallery_mut(|g| {
+            g.sync(&app);
+            assert_eq!(g.set_compare(2, 1, 3), Some(2));
+        });
+
+        // Removing the first picture shifts both sides together.
+        assert_eq!(throw_away(&mut app, 0), Some(0));
+        gallery_mut(|g| g.sync(&app));
+        assert_eq!(gallery(|g| g.compare), Some(1));
+
+        // Removing the picture shown leaves its comparison in its place.
+        assert_eq!(throw_away(&mut app, 0), Some(0));
+        gallery_mut(|g| g.sync(&app));
+        assert_eq!(gallery(|g| g.compare), None);
+        reset();
     }
 
     /// The pictures of an order carry the parameters they were made
