@@ -1,5 +1,8 @@
 """Check that the preview workflows pin Rust 1.97.0 and run ``--locked``.
 
+Check direct cargo build commands with optional env and NAME=value prefixes.
+This static check does not evaluate workflow conditions or shell expressions.
+
 Usage:
   python3 scripts/ci/check_preview_toolchain.py
 
@@ -8,20 +11,93 @@ Exit code 1: one or more rules broken.
 """
 
 import re
+import shlex
 import sys
 from pathlib import Path
+from typing import Tuple
+
+if __package__:
+    from .check_web_workflow import job_block
+else:
+    from check_web_workflow import job_block
 
 REPO = Path(__file__).resolve().parent.parent.parent
 PREVIEW_WF = REPO / ".github" / "workflows" / "fangcun-preview.yml"
 MACOS_WF = REPO / ".github" / "workflows" / "fangcun-macos.yml"
+JOBS = {PREVIEW_WF.name: "windows-x64", MACOS_WF.name: "build"}
+TOOLCHAIN = "dtolnay/rust-toolchain@1.97.0"
 
 
-def check_workflow(path: Path) -> bool:
-    text = path.read_text(encoding="utf-8")
-    if "dtolnay/rust-toolchain@1.97.0" not in text:
-        return False, f"{path.name} does not pin dtolnay/rust-toolchain@1.97.0"
-    if "--locked" not in text:
-        return False, f"{path.name} does not run cargo build with --locked"
+def step_lines(block):
+    """Read step-level uses, inline run and literal run blocks in these jobs."""
+    in_script = False
+    for line in block.partition("\n    steps:")[2].splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith("      "):
+            break
+        if line.startswith("          "):
+            if in_script:
+                yield "run", line.strip()
+            continue
+        in_script = False
+        field = re.fullmatch(r"      (?:- |  )(uses|run):\s*(.*)", line)
+        if field:
+            key, value = field.groups()
+            if key == "run" and re.fullmatch(r"\|[+-]?\s*(?:#.*)?", value):
+                in_script = True
+            else:
+                quoted = re.fullmatch(r"""(["'])(.*?)\1(?:\s+#.*)?""", value.strip())
+                if quoted:
+                    value = quoted.group(2)
+                elif key == "uses":
+                    value = value.partition(" #")[0].strip()
+                yield key, value
+
+
+def commands(line):
+    """Split simple commands so an adjacent echo cannot supply --locked."""
+    words = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+    words.whitespace_split = True
+    args = []
+    for word in words:
+        if word in (";", "&", "&&", "|", "||"):
+            yield args
+            args = []
+        else:
+            args.append(word)
+    yield args
+
+
+def check_workflow(path: Path) -> Tuple[bool, str]:
+    job = JOBS.get(path.name)
+    if not job:
+        return False, f"{path.name} has no known preview build job"
+    block = job_block(path.read_text(encoding="utf-8"), job)
+    pinned = built = False
+    for key, value in step_lines(block):
+        if key == "uses":
+            if value.startswith("dtolnay/rust-toolchain@"):
+                pinned = value == TOOLCHAIN
+        elif re.search(r"\bcargo\s+build\b", value):
+            try:
+                for args in commands(value):
+                    start = 1 if args[:1] == ["env"] else 0
+                    while start < len(args) and re.match(r"[A-Za-z_][A-Za-z0-9_]*=", args[start]):
+                        start += 1
+                    args = args[start:]
+                    if args[:2] != ["cargo", "build"]:
+                        continue
+                    if not pinned:
+                        return False, f"{path.name} must pin {TOOLCHAIN} before cargo build"
+                    options = args[2:args.index("--")] if "--" in args else args[2:]
+                    if "--locked" not in options:
+                        return False, f"{path.name} has a cargo build without --locked"
+                    built = True
+            except ValueError as error:
+                return False, f"{path.name} cannot parse cargo build: {error}"
+    if not built:
+        return False, f"{path.name} has no cargo build in {job}"
     return True, ""
 
 
