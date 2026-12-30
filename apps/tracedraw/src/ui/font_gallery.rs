@@ -63,6 +63,9 @@ pub fn shown<'a>(catalog: &'a Catalog, search: &str) -> Vec<&'a str> {
         .split_whitespace()
         .map(|w| w.to_lowercase())
         .collect();
+    if words.is_empty() {
+        return catalog.families.keys().map(String::as_str).collect();
+    }
     catalog
         .families
         .keys()
@@ -295,50 +298,71 @@ impl Gallery {
             }
             return;
         }
-        let Some(catalog) = &self.catalog else {
-            return;
-        };
-        let families: Vec<String> = shown(catalog, &self.search)
-            .into_iter()
-            .map(String::from)
-            .collect();
-        let licences: Vec<&'static str> = families
-            .iter()
-            .map(|f| licence(catalog.families.get(f).map(Vec::as_slice).unwrap_or(&[])))
-            .collect();
+        let scroll = egui::ScrollArea::vertical();
+        if let Some(family) = self.family_list(ui, &app.font_families, scroll) {
+            self.download(&family);
+        }
+    }
+
+    /// Borrow the names in catalog order. Only a confirmed download needs
+    /// an owned name, and only the hovered row needs its licence.
+    fn family_list(
+        &self,
+        ui: &mut Ui,
+        installed: &[String],
+        scroll: egui::ScrollArea,
+    ) -> Option<String> {
+        let catalog = self.catalog.as_ref()?;
+        let families = shown(catalog, &self.search);
         ui.label(trf(
             "font_gallery.count",
             &[("n", &families.len().to_string())],
         ));
-        let row_h = ui.spacing().interact_size.y + 2.0;
+        let row_h = ui.spacing().interact_size.y.max(
+            ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
+        ) + 2.0;
         let mut wanted = None;
-        egui::ScrollArea::vertical()
+        scroll
             .auto_shrink([false, false])
             .show_rows(ui, row_h, families.len(), |ui, rows| {
-                for i in rows {
-                    let family = &families[i];
-                    ui.horizontal(|ui| {
-                        ui.label(family).on_hover_text(licences[i]);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if self.jobs.iter().any(|(f, _)| f == family) {
-                                ui.spinner();
-                            } else if app.font_families.iter().any(|f| f == family) {
-                                ui.label(tr("font_gallery.installed"));
-                            } else {
-                                if let Some(Outcome::Failed(e)) = self.done.get(family) {
-                                    ui.label("⚠").on_hover_text(e.as_str());
-                                }
-                                if ui.ibutton("font_gallery.download").clicked() {
-                                    wanted = Some(family.clone());
-                                }
+                for (i, &family) in families.iter().enumerate().take(rows.end).skip(rows.start) {
+                    // Reserve exactly the advertised height. The action keeps
+                    // its place on the right even when the name is very long.
+                    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), row_h));
+                    let mut row = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id(ui.id().with(("font_gallery_row", i, family)))
+                            .max_rect(rect)
+                            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                    );
+                    row.shrink_clip_rect(rect);
+                    if self.jobs.iter().any(|(f, _)| f == family) {
+                        row.spinner();
+                    } else if installed.iter().any(|f| f == family) {
+                        row.label(tr("font_gallery.installed"));
+                    } else {
+                        if let Some(Outcome::Failed(e)) = self.done.get(family) {
+                            row.label("⚠").on_hover_text(e.as_str());
+                        }
+                        let button = row.ibutton("font_gallery.download");
+                        if button.clicked()
+                            && button
+                                .interact_pointer_pos()
+                                .is_none_or(|pos| button.interact_rect.contains(pos))
+                        {
+                            wanted = Some(family.to_owned());
+                        }
+                    }
+                    row.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(family).truncate()).on_hover_ui(|ui| {
+                            if let Some(paths) = catalog.families.get(family) {
+                                ui.label(licence(paths));
                             }
                         });
                     });
                 }
             });
-        if let Some(f) = wanted {
-            self.download(&f);
-        }
+        wanted
     }
 }
 
@@ -367,9 +391,97 @@ mod tests {
     fn the_search_keeps_families_holding_every_word_in_any_case() {
         let c = catalog();
         assert_eq!(shown(&c, ""), vec!["Abel", "Open Sans", "Roboto Mono"]);
+        assert_eq!(shown(&c, "   "), shown(&c, ""));
         assert_eq!(shown(&c, "SANS"), vec!["Open Sans"]);
         assert_eq!(shown(&c, "mono rob"), vec!["Roboto Mono"]);
         assert!(shown(&c, "serif").is_empty());
+    }
+
+    #[test]
+    fn ten_thousand_gallery_families_keep_their_pitch_and_download_target() {
+        use egui::{Event, Pos2, Rect, vec2};
+
+        crate::i18n::with_thread_language("en", || {
+            let mut gallery = Gallery {
+                catalog: Some(Catalog {
+                    families: (0..10_000)
+                        .map(|i| (format!("Font{i:04}"), vec!["ofl/sample/font.ttf".into()]))
+                        .collect(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let ctx = crate::theme::ui_context();
+            let download = tr("font_gallery.download");
+            // Exercise the real list, stopping at the returned name before any I/O.
+            let mut frame = |first: usize, query: &str, events| {
+                gallery.search = query.into();
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(340., 320.))),
+                    events,
+                    ..Default::default()
+                };
+                let mut wanted = None;
+                let mut out = ctx.run_ui(input, |ui| {
+                    ui.spacing_mut().interact_size.y = 32.;
+                    ui.spacing_mut().item_spacing.y = 3.;
+                    let scroll = egui::ScrollArea::vertical()
+                        .max_height(222.)
+                        .vertical_scroll_offset(first as f32 * 37.);
+                    wanted = gallery.family_list(ui, &[], scroll);
+                });
+                out.textures_delta.clear();
+                let mut names = Vec::new();
+                let mut buttons = Vec::new();
+                for shape in &out.shapes {
+                    let egui::Shape::Text(t) = &shape.shape else {
+                        continue;
+                    };
+                    let center = t.pos + t.galley.rect.center().to_vec2();
+                    if !shape.clip_rect.contains(center) {
+                        continue;
+                    }
+                    let text = t.galley.text();
+                    let index = text.strip_prefix("Font").and_then(|s| s.parse::<usize>().ok());
+                    if let Some(index) = index {
+                        names.push((index, center.y));
+                    } else if text == download {
+                        buttons.push(center);
+                    }
+                }
+                (wanted, names, buttons)
+            };
+            frame(0, "", vec![]);
+            for first in [0, 5_000, 9_994] {
+                let (_, names, _) = frame(first, "", vec![]);
+                assert!((4..=7).contains(&names.len()), "{names:?}");
+                assert!(names.iter().any(|(i, _)| *i == first));
+                for pair in names.windows(2) {
+                    assert_eq!(pair[1].0, pair[0].0 + 1);
+                    assert!((pair[1].1 - pair[0].1 - 37.).abs() < 1.);
+                }
+            }
+            let (_, _, buttons) = frame(0, "", vec![]);
+            let pos = *buttons.get(1).expect("second visible download button");
+            let button = |pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(0, "", vec![Event::PointerMoved(pos)]);
+            frame(0, "", vec![button(true)]);
+            // The same slot now contains Font1001 instead of Font0001.
+            assert_eq!(frame(0, "Font1", vec![button(false)]).0, None);
+            frame(0, "Font1", vec![Event::PointerMoved(pos)]);
+            frame(0, "Font1", vec![button(true)]);
+            // The same font remains visible but moved one row under the pointer.
+            assert_eq!(frame(1, "Font1", vec![button(false)]).0, None);
+            frame(1, "Font1", vec![Event::PointerMoved(pos)]);
+            frame(1, "Font1", vec![button(true)]);
+            let picked = frame(1, "Font1", vec![button(false)]).0;
+            assert_eq!(picked.as_deref(), Some("Font1002"));
+        });
     }
 
     #[test]
