@@ -89,16 +89,9 @@ impl App {
                 }
                 p.source_path = path;
                 let name = p.name.clone();
-                self.stop_canvas_tool_for(&name);
-                let plugins = &mut self.settings.plugins;
-                match plugins.iter_mut().find(|q| q.name == p.name) {
-                    Some(q) => {
-                        p.enabled = q.enabled;
-                        *q = p;
-                    }
-                    None => plugins.push(p),
+                if !self.change_installed_plugin(&name, Some(p), crate::settings::Settings::try_save) {
+                    return false;
                 }
-                self.settings.save();
                 self.status = trf("status.plugin_installed", &[("name", &name)]);
                 true
             }
@@ -123,10 +116,50 @@ impl App {
             });
     }
 
-    pub fn remove_plugin(&mut self, name: &str) {
+    pub fn remove_plugin(&mut self, name: &str) -> bool {
+        self.change_installed_plugin(name, None, crate::settings::Settings::try_save)
+    }
+
+    /// Keep the previous entry until the new list has been saved. A failed
+    /// reload must leave the active canvas tool attached to the old script.
+    fn change_installed_plugin(
+        &mut self,
+        name: &str,
+        replacement: Option<Plugin>,
+        save: impl FnOnce(&crate::settings::Settings) -> bool,
+    ) -> bool {
+        let plugins = &mut self.settings.plugins;
+        let mut matches = plugins.iter().enumerate().filter(|(_, p)| p.name == name);
+        let index = matches.next().map(|(i, _)| i);
+        if matches.next().is_some() {
+            self.status = tr("plugin.manager_invalid");
+            return false;
+        }
+        if index.is_none() && replacement.is_none() {
+            return true;
+        }
+        let previous = index.map(|i| plugins.remove(i));
+        let slot = index.unwrap_or(plugins.len());
+        let installing = replacement.is_some();
+        if let Some(mut plugin) = replacement {
+            if let Some(old) = &previous {
+                plugin.enabled = old.enabled;
+            }
+            plugins.insert(slot, plugin);
+        }
+        if !save(&self.settings) {
+            let plugins = &mut self.settings.plugins;
+            if installing {
+                plugins.remove(slot);
+            }
+            if let Some(old) = previous {
+                plugins.insert(slot, old);
+            }
+            self.status = tr("plugin.manager_save_failed");
+            return false;
+        }
         self.stop_canvas_tool_for(name);
-        self.settings.plugins.retain(|p| p.name != name);
-        self.settings.save();
+        true
     }
 
     pub fn set_plugin_enabled(&mut self, name: &str, on: bool) -> bool {

@@ -26,23 +26,24 @@ fn error_id() -> Id {
 impl Action {
     pub(super) fn apply(self, app: &mut App, ctx: &egui::Context, close: &mut bool) {
         ctx.data_mut(|d| d.remove::<String>(error_id()));
-        match self {
-            Self::Toggle(name, on) => {
-                if !app.set_plugin_enabled(&name, on) {
-                    ctx.data_mut(|d| d.insert_temp(error_id(), app.status.clone()));
-                }
-            }
+        let changed = match self {
+            Self::Toggle(name, on) => app.set_plugin_enabled(&name, on),
             Self::Remove(name) => app.remove_plugin(&name),
             Self::Edit(source) => {
                 app.edit_plugin(&source);
                 *close = true;
+                return;
             }
             Self::Reload(name, path) => match crate::files::read_to_string(&path) {
-                Ok(source) => {
-                    app.install_plugin_source(&source, Some(path), Some(&name));
+                Ok(source) => app.install_plugin_source(&source, Some(path), Some(&name)),
+                Err(err) => {
+                    app.status = trf("status.could_not_read", &[("p", &name), ("e", &err.to_string())]);
+                    false
                 }
-                Err(err) => app.status = format!("{}: {err}", path.display()),
             },
+        };
+        if !changed {
+            ctx.data_mut(|d| d.insert_temp(error_id(), app.status.clone()));
         }
     }
 }
@@ -381,6 +382,75 @@ mod tests {
             .iter()
             .any(|(s, _)| *s == tr("plugin.manager_invalid")));
         assert!(app.settings.plugins[0].enabled);
+    }
+
+    #[test]
+    fn failed_install_or_removal_restores_the_previous_list_in_order() {
+        let mut app = App::headless();
+        let before = vec![
+            sample("First", true, false),
+            sample("Middle", false, false),
+            sample("Last", true, false),
+        ];
+        app.settings.plugins = before.clone();
+        assert!(!app.change_installed_plugin("New", Some(sample("New", true, false)), |s| {
+            assert_eq!(s.plugins.last().unwrap().name, "New");
+            false
+        }));
+        assert_eq!(app.settings.plugins, before);
+        assert_eq!(app.status, tr("plugin.manager_save_failed"));
+        assert!(!app.change_installed_plugin("Middle", None, |s| {
+            assert_eq!(s.plugins, [before[0].clone(), before[2].clone()]);
+            false
+        }));
+        assert_eq!(app.settings.plugins, before);
+        assert_eq!(app.status, tr("plugin.manager_save_failed"));
+        let mut replacement = sample("Middle", true, false);
+        replacement.version = "2".into();
+        assert!(app.change_installed_plugin("Middle", Some(replacement), |s| {
+            assert_eq!(s.plugins[1].version, "2");
+            !s.plugins[1].enabled
+        }));
+        assert!(!app.settings.plugins[1].enabled);
+        assert!(app.change_installed_plugin("Middle", None, |_| true));
+        assert_eq!(app.settings.plugins, [before[0].clone(), before[2].clone()]);
+    }
+
+    #[test]
+    fn failed_reload_keeps_the_original_script_and_active_canvas_tool() {
+        let mut app = App::headless();
+        let old = sample("Points", true, true);
+        let mut updated = old.clone();
+        updated.source = "replacement".into();
+        app.settings.plugins = vec![old.clone()];
+        app.activate_plugin_canvas_tool("Points", 0);
+        assert!(app.active_plugin_canvas_tool().is_some());
+        assert!(!app.change_installed_plugin("Points", Some(updated.clone()), |s| {
+            assert_eq!(s.plugins[0], updated);
+            false
+        }));
+        assert_eq!(app.settings.plugins, [old]);
+        assert!(app.active_plugin_canvas_tool().is_some());
+        assert!(app.change_installed_plugin("Points", Some(updated.clone()), |_| true));
+        assert_eq!(app.settings.plugins, [updated]);
+        assert!(app.active_plugin_canvas_tool().is_none());
+    }
+
+    #[test]
+    fn unreadable_reload_reports_the_error_without_closing_the_manager() {
+        let mut app = App::headless();
+        let old = sample("Points", true, true);
+        app.settings.plugins = vec![old.clone()];
+        app.activate_plugin_canvas_tool("Points", 0);
+        let ctx = crate::theme::ui_context();
+        let mut close = false;
+        Action::Reload("Points".into(), std::path::PathBuf::new()).apply(&mut app, &ctx, &mut close);
+        assert!(!close);
+        assert_eq!(app.settings.plugins, [old]);
+        assert!(app.active_plugin_canvas_tool().is_some());
+        assert!(app.status.contains("Points"));
+        let labels = frame(&ctx, &mut app, 340., vec![]);
+        assert!(labels.iter().any(|(s, _)| *s == app.status));
     }
 
     type Labels = Vec<(String, Pos2)>;
