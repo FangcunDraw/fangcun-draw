@@ -72,11 +72,7 @@ pub(super) fn card(app: &mut App, ui: &mut Ui) {
             .truncate()
             .show_ui(ui, |ui| {
                 if let Some((_, paper)) = dialogs::paper_preset_menu(ui, &current, saved) {
-                    size = if size.width > size.height {
-                        Size::new(paper.width.max(paper.height), paper.width.min(paper.height))
-                    } else {
-                        paper
-                    };
+                    size = dialogs::paper_in_draft_orientation(paper, size);
                 }
             })
             .response
@@ -199,6 +195,84 @@ mod tests {
         app.undo();
         assert_eq!(app.page_size(), original);
         assert_eq!(app.doc().pages.len(), 2);
+    }
+
+    #[test]
+    fn trim_presets_keep_orientation_and_reselection_adds_no_undo_step() {
+        use crate::ui::dialogs::tests::click;
+        use egui::{accesskit::Role, output::OutputEvent};
+
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let choose = |app: &mut App, name: &str| {
+            let mut frame = |events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(340.0, 700.0),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| card(app, ui));
+                out.textures_delta.clear();
+                out.platform_output
+            };
+            let tree = frame(vec![]).accesskit_update.unwrap();
+            let (combo, current) = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::ComboBox && !n.is_disabled())
+                .expect("trim preset list");
+            assert_eq!(current.value(), Some("Wide stock"));
+            frame(vec![click(*combo)]);
+            let rows = frame(vec![]).accesskit_update.unwrap();
+            let (row, _) = rows
+                .nodes
+                .iter()
+                .find(|(_, n)| {
+                    n.role() == Role::Button && n.label() == Some(name) && !n.is_disabled()
+                })
+                .expect("trim preset");
+            let selected = frame(vec![click(*row)]);
+            // A missed click would also leave the current size and history intact.
+            assert!(selected.events.iter().any(|event| {
+                matches!(event, OutputEvent::Clicked(info) if info.label.as_deref() == Some(name))
+            }));
+            egui::Popup::close_all(&ctx);
+        };
+
+        let mut app = App::headless();
+        app.add_page();
+        let other = app.doc().pages[0].size;
+        set_bleed(&mut app, 3.25);
+        let bleed = app.doc().metadata.bleed;
+        // The menu recognises a saved size in either orientation.
+        app.settings.page_sizes = vec![crate::settings::PageSizePreset {
+            name: "Wide stock".into(),
+            width_mm: 355.6,
+            height_mm: 215.9,
+        }];
+        for (before, letter) in [
+            (Size::new(215.9, 355.6), Size::new(215.9, 279.4)),
+            (Size::new(355.6, 215.9), Size::new(279.4, 215.9)),
+        ] {
+            resize(&mut app, before);
+            let revision = app.engine.revision();
+            let undo = app.engine.undo_len();
+            choose(&mut app, "Wide stock");
+            assert_eq!(app.page_size(), before);
+            assert_eq!(app.engine.revision(), revision);
+            assert_eq!(app.engine.undo_len(), undo);
+            choose(&mut app, "Letter");
+            assert_eq!(app.page_size(), letter);
+            assert_eq!(app.doc().pages[0].size, other);
+            assert_eq!(app.doc().metadata.bleed, bleed);
+            assert_eq!(app.engine.undo_len(), undo + 1);
+            app.undo();
+            assert_eq!(app.page_size(), before);
+            assert_eq!(app.engine.undo_len(), undo);
+        }
     }
 
     #[test]
