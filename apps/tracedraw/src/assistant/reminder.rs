@@ -74,6 +74,22 @@ pub fn committed(app: &mut App, scale: Option<Affine>) {
         return;
     };
     let page = app.page_rect();
+    // Select All can bring objects from the facing page into this page's
+    // coordinates. Each object must still fit wholly on one of its two pages.
+    // Page lookup scans the document, so resolve each home only once.
+    let mut sizes = std::collections::HashMap::new();
+    let borrowed: std::collections::HashMap<_, _> = app
+        .spread_adopted
+        .iter()
+        .filter(|a| a.host == app.page)
+        .filter_map(|a| {
+            let size = sizes
+                .entry(a.home)
+                .or_insert_with(|| app.doc().page(a.home).ok().map(|p| p.size));
+            let paper = Rect::from_origin_size((a.offset.x, a.offset.y), (*size)?);
+            Some((a.shape, paper))
+        })
+        .collect();
     let mut risks = Risks::default();
     for &id in &app.selection {
         let (shape, parent) = if let Ok((_, shape)) = app.doc().shape(id) {
@@ -87,7 +103,9 @@ pub fn committed(app: &mut App, scale: Option<Affine>) {
             continue;
         };
         risks.stretched |= scale.is_some_and(stretched);
-        risks.outside |= outside(parent.transform_rect_bbox(shape.bounds()), page);
+        let bounds = parent.transform_rect_bbox(shape.bounds());
+        risks.outside |= outside(bounds, page)
+            && borrowed.get(&id).is_none_or(|home| outside(bounds, *home));
         risks.low |= low_in(shape, parent, app.settings.preflight.min_dpi);
         if risks.outside && risks.low {
             break;
@@ -160,6 +178,75 @@ mod tests {
         assert!(!outside(page, page));
         assert!(outside(Rect::new(-0.1, 1., 10., 20.), page));
         assert!(outside(Rect::new(1., 1., 10., 100.1), page));
+    }
+
+    #[test]
+    fn select_all_checks_objects_against_their_own_paper_on_a_spread() {
+        use tracedraw_core::geometry::{Size, Vec2};
+        use tracedraw_core::{spreads::PageSide, Command};
+
+        let mut app = App::headless();
+        app.settings.assistant_panel = true;
+        let add = |app: &mut App, size, rect| {
+            app.run(Command::ResizePage {
+                page: app.page,
+                size,
+            });
+            app.new_shape(ShapeKind::Rect {
+                rect,
+                radius: 0.,
+                corners: None,
+            })
+            .expect("rectangle")
+        };
+        let select_all = |app: &mut App| {
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                }],
+                ..Default::default()
+            };
+            let ctx = crate::theme::ui_context();
+            let mut out = ctx.run_ui(input, |ui| app.keyboard(ui.ctx()));
+            out.textures_delta.clear();
+        };
+        let left = app.page;
+        let a = add(&mut app, Size::new(120., 160.), Rect::new(20., 30., 30., 40.));
+        select_all(&mut app);
+        assert_eq!(app.selection, vec![a]);
+        app.nudge(Vec2::new(-21., 0.));
+        assert!(current(&app).is_some_and(|r| r.outside));
+        app.nudge(Vec2::new(21., 0.));
+        assert!(current(&app).is_none());
+
+        app.add_page();
+        let b = add(&mut app, Size::new(90., 80.), Rect::new(10., 15., 30., 25.));
+        app.page = left;
+        app.set_facing_pages(true, PageSide::Left);
+        select_all(&mut app);
+        assert!(app.selection.contains(&a) && app.selection.contains(&b));
+        app.nudge(Vec2::new(1., 0.));
+        assert!(current(&app).is_none());
+        // Crossing the spine still counts, even within the spread's outer box.
+        app.nudge(Vec2::new(-12., 0.));
+        assert!(current(&app).is_some_and(|r| r.outside));
+        // The right page is narrower and shorter than the current page.
+        app.nudge(Vec2::new(72., 0.));
+        assert!(current(&app).is_some_and(|r| r.outside));
+        app.nudge(Vec2::new(-61., 56.));
+        assert!(current(&app).is_some_and(|r| r.outside));
+        // A borrowed object moved entirely onto the current page stays there.
+        app.select(vec![b]);
+        app.nudge(Vec2::new(-120., -56.));
+        assert!(current(&app).is_none());
+        // The other paper cannot hide an ordinary object's overflow.
+        app.select(vec![a]);
+        app.nudge(Vec2::new(120., 24.));
+        assert!(current(&app).is_some_and(|r| r.outside));
     }
 
     #[test]
