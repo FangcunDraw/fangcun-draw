@@ -50,40 +50,55 @@ fn size(text: &str) -> Option<((u32, u32), &str)> {
     Some(((width, height), rest))
 }
 
+fn after_count(text: &str) -> Option<&str> {
+    let (n, unit) = number(text)?;
+    if n > 1_000_000 {
+        return None;
+    }
+    unit.strip_prefix(['张', '份', '枚', '件']).map(str::trim_start)
+}
+
+fn size_only(text: &str) -> bool {
+    size(text).is_some_and(|(_, rest)| rest.is_empty())
+}
+
 /// Only recognise an A4 poster as the finished product. A model number
 /// or the sheet used to print several items is not their trim size.
-fn a4_poster(text: &str, digits: &str) -> Option<(u32, u32)> {
+fn a4_poster(text: &str, digits: &str) -> Option<Vec<(u32, u32)>> {
     // Keep any preceding digits in the same clause, including model codes.
     let before = text
         .get(..text.len().checked_sub(digits.len())?)?
         .strip_suffix('a')?;
     let boundary = ['，', ',', '。', '；', ';', '\n', '、', '或'];
     let head = before.rsplit(boundary).next()?;
-    let mut parts = digits.strip_prefix('4')?.split(boundary);
+    let sentence = digits
+        .strip_prefix('4')?
+        .split(['。', '；', ';', '\n'])
+        .next()?;
+    let mut parts = sentence.split(['，', ',', '、', '或']);
     let tail = parts.next()?.trim().trim_end_matches(['）', ')']);
-    // Only detach explicit measurements or a count, never an imposition request.
+    // A measurement and a count can follow the poster in either order.
     let tail = if let Some(at) = tail.find(|c: char| c.is_ascii_digit()) {
         let (words, values) = tail.split_at(at);
-        if !size(values).is_some_and(|(_, rest)| rest.is_empty())
-            && !number(values).is_some_and(|(_, unit)| matches!(unit, "张" | "份" | "枚" | "件"))
-        {
-            return None;
+        if let Some((_, rest)) = size(values) {
+            if !rest.is_empty() && after_count(rest) != Some("") {
+                return None;
+            }
+        } else {
+            let rest = after_count(values)?;
+            if !rest.is_empty() && !size_only(rest) {
+                return None;
+            }
         }
         words
     } else {
         tail
     };
-    let next = parts.next().unwrap_or_default().trim();
-    if next.contains("拼版") || next.contains("打印到") {
-        return None;
-    }
-    let direction = matches!(next, "横版" | "竖版").then_some(next);
     let separator = |c: char| c.is_whitespace() || matches!(c, '（' | '(' | '）' | ')');
     let phrase = head
         .split_whitespace()
         .chain(["a4"])
         .chain(tail.split(separator))
-        .chain(direction)
         .collect::<String>();
     let product = phrase
         .strip_prefix("制作")
@@ -94,15 +109,46 @@ fn a4_poster(text: &str, digits: &str) -> Option<(u32, u32)> {
     } else {
         product.strip_prefix("一张").unwrap_or(product)
     };
+    const PORTRAIT: (u32, u32) = (210, 297);
+    const LANDSCAPE: (u32, u32) = (297, 210);
+    let mut sizes = Vec::new();
     match product {
-        "a4海报" | "竖版a4海报" | "a4竖版海报" | "海报竖版a4" | "a4海报竖版" | "海报a4竖版" => {
-            Some((210, 297))
+        "a4海报" | "海报a4" => {}
+        "竖版a4海报" | "a4竖版海报" | "海报竖版a4" | "a4海报竖版" | "海报a4竖版" => {
+            sizes.push(PORTRAIT)
         }
         "横版a4海报" | "a4横版海报" | "海报横版a4" | "a4海报横版" | "海报a4横版" => {
-            Some((297, 210))
+            sizes.push(LANDSCAPE)
         }
-        _ => None,
+        _ => return None,
     }
+    // Keep both choices for clarification. Stop at the first unrelated phrase.
+    for part in parts.map(str::trim) {
+        if part.contains("拼版") || part.contains("打印到") {
+            return None;
+        }
+        // An orientation can sit on either side of a single count.
+        let direction = if let Some(at) = part.find(|c: char| c.is_ascii_digit()) {
+            let (words, count) = part.split_at(at);
+            match (words.trim_end(), after_count(count)) {
+                ("", Some("")) => continue,
+                ("", Some(suffix)) => suffix,
+                (prefix, Some("")) => prefix,
+                _ => break,
+            }
+        } else {
+            part
+        };
+        match direction {
+            "横版" => insert(&mut sizes, LANDSCAPE),
+            "竖版" => insert(&mut sizes, PORTRAIT),
+            _ => break,
+        }
+    }
+    if sizes.is_empty() && product == "a4海报" {
+        sizes.push(PORTRAIT);
+    }
+    Some(sizes)
 }
 
 impl Brief {
@@ -137,11 +183,22 @@ impl Brief {
             let (prefix, digits) = rest.split_at(start);
             rest = digits.trim_start_matches(|c: char| c.is_ascii_digit());
             if prefix.ends_with('a') && digits.starts_with('4') && digits.len() == rest.len() + 1 {
-                if let Some(pair) = a4_poster(&text, digits) {
-                    insert(&mut result.sizes, pair);
+                // Only treat A as an option label for two explicit, like-for-like choices.
+                let options = prefix.trim() == "方案a"
+                    && digits.split_once('或').is_some_and(|(a, b)| {
+                        let b = b.trim_start();
+                        (size_only(a) && size_only(b))
+                            || (after_count(a) == Some("") && after_count(b) == Some(""))
+                    });
+                if !options {
+                    if let Some(pairs) = a4_poster(&text, digits) {
+                        for pair in pairs {
+                            insert(&mut result.sizes, pair);
+                        }
+                    }
+                    // The 4 in A4 is neither a quantity nor a numeric width.
+                    continue;
                 }
-                // The 4 in A4 is neither a quantity nor a numeric width.
-                continue;
             }
             if prefix.ends_with(['-', '.', '−']) {
                 continue;
@@ -281,6 +338,82 @@ mod tests {
         let brief = Brief::parse("海报 A4 横版，30张");
         assert_eq!(brief.sizes, [(297, 210)]);
         assert_eq!(brief.quantities, [30]);
+    }
+
+    #[test]
+    fn a4_orientation_can_follow_a_count_but_not_another_product() {
+        for note in [
+            "A4海报，30张，横版",
+            "A4海报，横版30张",
+            "A4海报，横版 30 张",
+            "A4海报，30张横版",
+            "A4海报，30 张 横版",
+        ] {
+            let brief = Brief::parse(note);
+            let mut draft = OrderDraft::default();
+            assert!(brief.apply(&mut draft), "{note}");
+            assert_eq!(
+                (draft.width_mm, draft.height_mm, draft.quantity),
+                (297, 210, 30),
+                "{note}"
+            );
+        }
+        for note in [
+            "A4海报，30张，名片，横版",
+            "A4海报，30张。横版，名片",
+            "A4海报，横版30张名片",
+            "A4海报，横版型号30张",
+        ] {
+            assert_eq!(Brief::parse(note).sizes, [(210, 297)], "{note}");
+        }
+    }
+
+    #[test]
+    fn a4_orientation_choices_leave_the_draft_untouched() {
+        for note in [
+            "A4海报，横版或竖版",
+            "A4横版海报或竖版",
+            "A4海报，30张，横版或竖版",
+            "A4横版海报或竖版30张",
+            "A4横版海报或竖版 30 张",
+        ] {
+            let brief = Brief::parse(note);
+            assert_eq!(brief.sizes, [(297, 210), (210, 297)], "{note}");
+            let mut draft = OrderDraft::default();
+            assert!(!brief.apply(&mut draft));
+            assert_eq!(draft, OrderDraft::default());
+        }
+    }
+
+    #[test]
+    fn inline_measurement_and_count_keep_the_poster_orientation_in_both_orders() {
+        for note in [
+            "横版 A4 海报 210×297 mm 30张",
+            "横版 A4 海报 30张 210×297 mm",
+        ] {
+            let brief = Brief::parse(note);
+            assert_eq!(brief.sizes, [(297, 210), (210, 297)], "{note}");
+            assert_eq!(brief.quantities, [30]);
+            let mut draft = OrderDraft::default();
+            assert!(!brief.apply(&mut draft));
+            assert_eq!(draft, OrderDraft::default());
+        }
+        let brief = Brief::parse("横版 A4 海报 30张 297×210 mm");
+        assert_eq!(brief.sizes, [(297, 210)]);
+        assert_eq!(brief.quantities, [30]);
+        assert!(!brief.conflicts());
+    }
+
+    #[test]
+    fn four_after_an_explicit_option_label_can_be_a_width_or_count() {
+        let sizes = Brief::parse("方案A4×6 mm 或 5×7 mm");
+        assert_eq!(sizes.sizes, [(4, 6), (5, 7)]);
+        assert!(sizes.conflicts());
+        let copies = Brief::parse("方案A4张或30张");
+        assert_eq!(copies.quantities, [4, 30]);
+        assert!(copies.conflicts());
+        assert!(Brief::parse("方案A4张").quantities.is_empty());
+        assert_eq!(Brief::parse("型号A4张或30张").quantities, [30]);
     }
 
     #[test]
