@@ -23,6 +23,7 @@ pub struct Exporting {
     pub started: web_time::Instant,
     completed_at: Option<(usize, std::time::Duration)>,
     cancelled: Arc<AtomicBool>,
+    ignore_escape_until_release: bool,
     cancel_button: Option<egui::Id>,
     cancel_press: Option<(egui::Pos2, f64)>,
     picture_button: Option<(u64, egui::Id)>,
@@ -54,6 +55,7 @@ impl Exporting {
             started: web_time::Instant::now(),
             completed_at: None,
             cancelled,
+            ignore_escape_until_release: false,
             cancel_button: None,
             cancel_press: None,
             picture_button: None,
@@ -96,22 +98,32 @@ impl Exporting {
 
     /// Escape also works before the progress window appears.
     fn cancel_on_escape(&mut self, raw: &egui::RawInput) -> bool {
-        if raw.events.iter().any(|event| {
-            matches!(
-                event,
-                egui::Event::Key {
-                    key: egui::Key::Escape,
-                    pressed: true,
-                    repeat: false,
-                    modifiers,
-                    ..
-                } if modifiers.is_none()
-            )
-        }) {
-            self.request_cancel();
-            return true;
+        let mut cancel = false;
+        for event in &raw.events {
+            let egui::Event::Key {
+                key: egui::Key::Escape,
+                pressed,
+                repeat,
+                modifiers,
+                ..
+            } = event else {
+                continue;
+            };
+            // Before egui processes the frame, a held key may arrive as
+            // ordinary presses. Releasing Shift first must not turn a
+            // shortcut into a fresh Escape.
+            if !*pressed {
+                self.ignore_escape_until_release = false;
+            } else if *repeat || !modifiers.is_none() {
+                self.ignore_escape_until_release = true;
+            } else if !self.ignore_escape_until_release {
+                cancel = true;
+            }
         }
-        false
+        if cancel {
+            self.request_cancel();
+        }
+        cancel
     }
 
     /// Match press and release on the same visible control, even across frames.
@@ -237,6 +249,10 @@ pub(crate) fn handle_cancel_input(
             .events
             .iter()
             .any(|e| matches!(e, egui::Event::WindowFocused(false)));
+    if lost_focus {
+        // The key release may go to the newly focused window.
+        job.ignore_escape_until_release = false;
+    }
     if lost_focus || job.cancel_on_escape(raw) {
         job.cancel_press = None;
         job.picture_press = None;
@@ -465,6 +481,7 @@ mod tests {
             started: web_time::Instant::now(),
             completed_at: None,
             cancelled: Arc::new(AtomicBool::new(false)),
+            ignore_escape_until_release: false,
             cancel_button: None,
             cancel_press: None,
             picture_button: None,
@@ -739,15 +756,22 @@ mod tests {
             let job = app.exporting.as_ref().unwrap();
             assert!(job.can_cancel() && job.last_options && app.ai_image.busy());
         }
-        frame(
-            &ctx,
-            &mut app,
-            vec![
-                key(Key::Escape, true, Modifiers::NONE),
-                key(Key::Escape, false, Modifiers::SHIFT),
-            ],
-        );
-        assert!(app.exporting.as_ref().unwrap().can_cancel());
+        let release = Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        for first in [
+            key(Key::Escape, true, Modifiers::NONE),
+            key(Key::Escape, false, Modifiers::SHIFT),
+        ] {
+            frame(&ctx, &mut app, vec![first]);
+            frame(&ctx, &mut app, vec![escape.clone()]);
+            assert!(app.exporting.as_ref().unwrap().can_cancel());
+            frame(&ctx, &mut app, vec![release.clone()]);
+        }
         frame(&ctx, &mut app, vec![escape]);
         assert!(app.exporting.as_ref().unwrap().cancelled.load(Ordering::Relaxed));
         assert!(app.ai_image.busy());
