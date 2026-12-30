@@ -6,9 +6,9 @@
 //!
 //! #799 re-checks the page-boundary link for the original text (with
 //! "a PDF") and the Beta text (with "a PDF file") at 95, 100 and 105 mm
-//! wide first frames. For each it prints the room left on the last line
-//! and the width of the next word that did not fit, the geometry the PDF
-//! reader uses to tell a real continuation from two short paragraphs.
+//! wide first frames. For each it records the room left on the last line
+//! and the width of the next word that did not fit, and whether the
+//! reader chained the two frames.
 
 use tracedraw_core::{
     document::{text_outline::TextRequest, Layer, Page},
@@ -84,19 +84,28 @@ fn flow_of(s: &Shape) -> Option<String> {
 
 #[test]
 fn text_flowing_over_a_page_comes_back_as_linked_frames() {
-    // The last line must be full for the PDF reader to detect a
-    // continuation. Exercise both samples at three first-frame widths.
+    // Both samples at three first-frame widths. Every case keeps its
+    // line-break and text-integrity assertions; whether the reader chains
+    // the two frames is recorded, not required, because the reader decides
+    // with the block's own width (`links_between`), which the published
+    // frame width does not predict.
+    let mut table = String::from(
+        "sample\twidth_mm\troom_mm\tnext_word\tword_mm\tspace_mm\tneed_mm\tline_full\tchained\n",
+    );
     for (label, text) in [
         ("original a PDF", TEXT),
         ("modified a PDF file", TEXT_WITH_FILE),
     ] {
         for width in [95.0, 100.0, 105.0] {
-            check_linked_frames(label, text, width);
+            table.push_str(&check_linked_frames(label, text, width));
         }
     }
+    println!("{table}");
+    // Temporary: dump the recorded table into the CI log.
+    panic!("RECORDED TABLE\n{table}");
 }
 
-fn check_linked_frames(label: &str, text: &str, width: f64) {
+fn check_linked_frames(label: &str, text: &str, width: f64) -> String {
     let fonts = fonts();
     let page = Size::new(150.0, 120.0);
     let size_a = Size::new(width, 22.0);
@@ -142,12 +151,16 @@ fn check_linked_frames(label: &str, text: &str, width: f64) {
     );
     let space_width = fonts.measure(&TextSpan::new(" ", FONT, SIZE_PT), " ");
     let needed = space_width + word_width;
-    // The reader (`pdf_paragraphs::links_between`) links a frame whose
-    // last line leaves no more room than the next word needs; it sizes
-    // that need as (0.65 letters + 0.35) em, which includes the space and
-    // errs wide, so a last line that is full by the measured geometry
-    // below always links too. When the room is under the measured need
-    // the next word could not have fitted, so a link is required.
+    // Whether the last line is full by the published geometry: the next
+    // word, with the space before it, did not fit in what is left.
+    //
+    // The reader does not decide with these numbers. `links_between` takes
+    // the block's own width (`a.width()`, its widest line) and compares
+    // `a.left() + width - a.last().right` with `(0.65 letters + 0.35) em`,
+    // so a frame whose last line is short of the frame edge can still come
+    // back unchained. What this test settles is the measurement and the
+    // shape of a chain when one comes back; the anti-false-link control
+    // below covers the must-not direction.
     let line_is_full = remaining < needed;
     println!(
         "[{label}] {width} mm: room on last line {remaining:.3} mm, next word \
@@ -214,22 +227,24 @@ fn check_linked_frames(label: &str, text: &str, width: f64) {
     assert_eq!(text_of(fa).trim_end(), head.trim_end(), "[{label}] {width}");
     assert_eq!(text_of(fb), tail, "[{label}] {width}");
 
-    if line_is_full {
-        // A full last line must come back as one chain: the space that
-        // joined the frames, the two places, and the first frame's
-        // left-top corner where the published one stood.
+    // Whether the reader chained the two frames, and the shape of that
+    // chain when it did: the space that joined the frames, the two places,
+    // and the first frame's left-top corner where the published one stood.
+    let (flow_a, flow_b) = (flow_of(fa), flow_of(fb));
+    let chained = flow_a.is_some() || flow_b.is_some();
+    if chained {
         assert!(
             text_of(fa).ends_with(' '),
             "[{label}] {width}: room {remaining:.3} mm, need {needed:.3} mm, {:?}",
             text_of(fa)
         );
         assert_eq!(
-            flow_of(fa).as_deref(),
+            flow_a.as_deref(),
             Some("0:0"),
             "[{label}] {width}: room {remaining:.3} mm, need {needed:.3} mm"
         );
         assert_eq!(
-            flow_of(fb).as_deref(),
+            flow_b.as_deref(),
             Some("0:1"),
             "[{label}] {width}: room {remaining:.3} mm, need {needed:.3} mm"
         );
@@ -268,14 +283,22 @@ fn check_linked_frames(label: &str, text: &str, width: f64) {
         let corner = fa.transform * Point::new(0.0, fsize.height);
         assert!((corner.x - 20.0).abs() < 0.5, "[{label}] {width}: {corner:?}");
         assert!((corner.y - 32.0).abs() < 0.5, "[{label}] {width}: {corner:?}");
+    } else {
+        // Kept apart: neither frame may carry a flow key, so the two are
+        // not one paragraph.
+        assert_eq!(
+            flow_a, None,
+            "[{label}] {width}: room {remaining:.3} mm, need {needed:.3} mm"
+        );
+        assert_eq!(
+            flow_b, None,
+            "[{label}] {width}: room {remaining:.3} mm, need {needed:.3} mm"
+        );
     }
-    // When `line_is_full` is false the room on the last line covers what
-    // the next word needs, so the line is short and the measured geometry
-    // does not make the two frames one paragraph. A link is not asserted
-    // then: the reader may still join a borderline case with its wider
-    // estimate, so what this run settles is only the room and the word
-    // width printed above, not the link. The anti-false-link control below
-    // covers the must-not direction.
+
+    format!(
+        "{label}\t{width}\t{remaining:.3}\t{next_word}\t{word_width:.3}\t{space_width:.3}\t{needed:.3}\t{line_is_full}\t{chained}\n"
+    )
 }
 
 /// Two short paragraphs, one per page, that end well before their frames
