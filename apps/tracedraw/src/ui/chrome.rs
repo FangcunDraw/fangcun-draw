@@ -1545,10 +1545,14 @@ pub fn number_edit_id(id: &str) -> egui::Id {
 /// text, and whether it was actually edited.
 type LengthEdit = (f64, f64, String, bool);
 
-/// Discard pending typed text in `id`'s length field, e.g. when a preset
-/// replaces the dimension without changing its displayed value.
+/// Discard pending typed text when a preset replaces a length or number,
+/// even if the chosen value is the same as the one before editing.
 pub(crate) fn discard_pending_number(ctx: &Context, id: &str) {
-    ctx.data_mut(|d| d.remove::<LengthEdit>(egui::Id::new((id, "number_text"))));
+    let edit_id = egui::Id::new((id, "number_text"));
+    ctx.data_mut(|d| {
+        d.remove::<LengthEdit>(edit_id);
+        d.remove::<String>(edit_id);
+    });
 }
 
 /// A number as the fields show it: `decimals` places, the suffix after a
