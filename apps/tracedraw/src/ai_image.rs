@@ -1478,6 +1478,8 @@ pub struct ImageSession {
     /// The picture links being downloaded, each on its own thread.
     pending_links: Vec<PendingLink>,
     total: usize,
+    /// Pictures completed by the current order. Placing an existing result
+    /// again must not add work to the generation queue.
     pub(crate) made: usize,
     pub(crate) errors: Vec<String>,
     /// Tests: answers requests at once instead of the network.
@@ -1741,19 +1743,11 @@ impl App {
     fn ai_place_linked_picture(&mut self, img: GenImage, job: LinkJob) {
         match job {
             LinkJob::Generate { vector } => {
-                if self.ai_image.auto_place || vector {
-                    self.ai_place_image(&img, None, vector);
-                } else {
-                    self.ai_image.made += 1;
-                }
+                self.receive_picture(&img, None, vector);
                 self.ai_keep_result(img);
             }
             LinkJob::Remix { source } => {
-                if self.ai_image.auto_place {
-                    self.ai_place_image(&img, source, false);
-                } else {
-                    self.ai_image.made += 1;
-                }
+                self.receive_picture(&img, source, false);
                 self.ai_keep_result(img);
             }
             LinkJob::Compare(side) => {
@@ -1937,22 +1931,14 @@ impl App {
                 let Some(img) = self.mock_picture(self.ai_image.seed.unwrap_or(0xF00D_CAFE)) else {
                     return;
                 };
-                if self.ai_image.auto_place || vector {
-                    self.ai_place_image(&img, None, vector);
-                } else {
-                    self.ai_image.made += 1;
-                }
+                self.receive_picture(&img, None, vector);
                 self.ai_keep_result(img);
             }
             Job::Remix { source } => {
                 let Some(img) = self.mock_picture(0xC0FF_EE) else {
                     return;
                 };
-                if self.ai_image.auto_place {
-                    self.ai_place_image(&img, source, false);
-                } else {
-                    self.ai_image.made += 1;
-                }
+                self.receive_picture(&img, source, false);
                 self.ai_keep_result(img);
             }
             Job::Svg => {
@@ -2765,22 +2751,14 @@ impl App {
                     let source = crate::ai_candidates::answer_source(&answer_body)
                         .unwrap_or(crate::ai_image_result::ImageSource::Base64);
                     for img in images {
-                        if self.ai_image.auto_place || vector {
-                            self.ai_place_image(&img, None, vector);
-                        } else {
-                            self.ai_image.made += 1;
-                        }
+                        self.receive_picture(&img, None, vector);
                         self.ai_candidates.push_made(&img, source, params.clone());
                         self.ai_keep_result(img);
                     }
                 }
                 Job::Remix { source } => {
                     if let Some(img) = images.into_iter().next() {
-                        if self.ai_image.auto_place {
-                            self.ai_place_image(&img, source, false);
-                        } else {
-                            self.ai_image.made += 1;
-                        }
+                        self.receive_picture(&img, source, false);
                         // The picture goes into the candidate pool too, so
                         // it can be placed again later (E10).
                         let params = crate::ai_candidates::current_params(self);
@@ -2810,7 +2788,7 @@ impl App {
                 }
                 Job::Sketch { source } => {
                     if let Some(img) = images.into_iter().next() {
-                        self.ai_place_image(&img, Some(source), true);
+                        self.receive_picture(&img, Some(source), true);
                     }
                 }
                 Job::RemoveObject { shape } => {
@@ -3013,10 +2991,28 @@ impl App {
         );
     }
 
-    /// Put a picture on the page: over `over` (a remix, same place and
-    /// size) or centred on the page within four fifths of it. `vector`
-    /// traces it into shapes.
-    pub fn ai_place_image(&mut self, img: &GenImage, over: Option<ShapeId>, vector: bool) {
+    /// Count each new picture once, after any required placement succeeds.
+    fn receive_picture(&mut self, img: &GenImage, over: Option<ShapeId>, vector: bool) {
+        let place = self.ai_image.auto_place || vector;
+        if place {
+            let (rect, transform) = self.image_placement(img, over);
+            if let Err(message) = self.add_image_at(img, rect, transform, vector) {
+                self.ai_image.errors.push(message);
+                return;
+            }
+        }
+        self.ai_image.made += 1;
+        if place {
+            self.report_placed(self.ai_image.made);
+        }
+    }
+
+    /// Over the source of a remix, or centred within four fifths of the page.
+    fn image_placement(
+        &self,
+        img: &GenImage,
+        over: Option<ShapeId>,
+    ) -> (Rect, tracedraw_core::Affine) {
         let (rect, transform) = match over.and_then(|id| self.doc().find_shape(id).cloned()) {
             Some(src) => match &src.kind {
                 ShapeKind::Bitmap { rect, .. } => (*rect, src.transform),
@@ -3035,7 +3031,17 @@ impl App {
             let (x, y) = ((page.width - w) / 2.0, (page.height - h) / 2.0);
             Rect::new(x, y, x + w, y + h)
         };
+        (rect, transform)
+    }
+
+    /// Insert a result that the order already counted.
+    pub fn ai_place_image(&mut self, img: &GenImage, over: Option<ShapeId>, vector: bool) {
+        let (rect, transform) = self.image_placement(img, over);
         self.ai_place_image_at(img, rect, transform, vector);
+    }
+
+    fn report_placed(&mut self, count: usize) {
+        self.status = trf("status.ai_image_placed", &[("n", &count.to_string())]);
     }
 
     fn image_shape(
@@ -3063,6 +3069,7 @@ impl App {
 
     pub(crate) fn place_results(&mut self, indices: &[usize]) -> bool {
         let Some(layer) = self.active_layer() else {
+            self.status = tr("shelf.no_layer");
             return false;
         };
         if indices.is_empty() {
@@ -3096,15 +3103,12 @@ impl App {
             ids.push(id);
         }
         if let Err(error) = self.engine.run_batch(LABEL_GENERATE, &commands) {
-            self.ai_image.errors.push(error.to_string());
+            self.status = error.to_string();
             return false;
         }
-        self.ai_image.made += ids.len();
+        let placed = ids.len();
         self.select(ids);
-        self.status = trf(
-            "status.ai_image_placed",
-            &[("n", &self.ai_image.made.to_string())],
-        );
+        self.report_placed(placed);
         true
     }
 
@@ -3116,21 +3120,32 @@ impl App {
         transform: tracedraw_core::Affine,
         vector: bool,
     ) {
-        let Some(layer) = self.active_layer() else {
-            return;
-        };
+        match self.add_image_at(img, rect, transform, vector) {
+            Ok(()) => self.report_placed(1),
+            Err(message) => self.status = message,
+        }
+    }
+
+    fn add_image_at(
+        &mut self,
+        img: &GenImage,
+        rect: Rect,
+        transform: tracedraw_core::Affine,
+        vector: bool,
+    ) -> Result<(), String> {
+        let layer = self.active_layer().ok_or_else(|| tr("shelf.no_layer"))?;
         let id = self.engine.new_shape_id();
         let shape = Self::image_shape(id, img, rect, transform);
-        if let Err(e) = self
+        // Keep the intermediate bitmap, trace and name in one undo step per
+        // picture. Close the group even when the layer refuses the bitmap.
+        let group = vector.then(|| self.engine.begin_group());
+        let added = self
             .engine
-            .run_batch(LABEL_GENERATE, &[Command::AddShape { layer, shape }])
-        {
-            self.ai_image.errors.push(e.to_string());
-            return;
+            .run_batch(LABEL_GENERATE, &[Command::AddShape { layer, shape }]);
+        if added.is_ok() {
+            self.select(vec![id]);
         }
-        self.ai_image.made += 1;
-        self.select(vec![id]);
-        if vector {
+        if vector && added.is_ok() {
             let mut settings = self
                 .settings
                 .tracing
@@ -3147,10 +3162,10 @@ impl App {
             }
             let _ = self.engine.run_batch(LABEL_GENERATE, &cmds);
         }
-        self.status = trf(
-            "status.ai_image_placed",
-            &[("n", &self.ai_image.made.to_string())],
-        );
+        if let Some(mark) = group {
+            self.engine.end_group(mark, LABEL_GENERATE);
+        }
+        added.map_err(|error| error.to_string())
     }
 
     fn ai_apply_cutout(&mut self, shape: ShapeId, img: GenImage, chroma: bool) {
@@ -3866,9 +3881,99 @@ mod tests {
         assert_eq!(count_bitmaps(&app), 1);
     }
 
+    fn result_picture() -> GenImage {
+        GenImage {
+            width: 8,
+            height: 8,
+            png: png(8, 8, |_, _| [10, 20, 30, 255]),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn placing_existing_results_does_not_recount_a_completed_order() {
+        crate::i18n::with_thread_language("en", || {
+            let mut app = App::headless();
+            app.ai_image.auto_place = false;
+            app.begin_pictures(3, 3);
+            let image = result_picture();
+            for _ in 0..3 {
+                app.ai_place_linked_picture(image.clone(), LinkJob::Generate { vector: false });
+            }
+            app.ai_image_finish(3);
+            assert_eq!(app.ai_image.status, ImageStatus::Done(3));
+            assert_eq!(count_bitmaps(&app), 0);
+            let cleared = app.ai_image.made;
+            assert_eq!(cleared, 3);
+
+            assert!(app.place_results(&[2, 0]));
+            assert_eq!(app.status, trf("status.ai_image_placed", &[("n", "2")]));
+            assert_eq!(count_bitmaps(&app), 2);
+            assert_eq!(app.ai_image.made, cleared);
+            app.undo();
+            assert_eq!(count_bitmaps(&app), 0);
+            app.ai_place_image(&image, None, false);
+            assert_eq!(app.status, trf("status.ai_image_placed", &[("n", "1")]));
+            assert_eq!(app.ai_image.made, cleared);
+            app.ai_place_image_at(
+                &image,
+                Rect::new(2., 3., 10., 11.),
+                tracedraw_core::Affine::IDENTITY,
+                false,
+            );
+            assert_eq!(app.status, trf("status.ai_image_placed", &[("n", "1")]));
+            assert_eq!(count_bitmaps(&app), 2);
+            assert_eq!(app.ai_image.made, cleared);
+            app.undo();
+            assert_eq!(count_bitmaps(&app), 1);
+            assert_eq!(app.ai_image.results.len(), 3);
+            assert_eq!(app.ai_image.made, cleared);
+            assert!(app.ai_image.sent.is_empty());
+        });
+    }
+
+    #[test]
+    fn a_blocked_automatic_placement_keeps_the_result_without_counting_a_placement() {
+        let mut app = App::headless();
+        let layer = app.active_layer().expect("layer");
+        app.run(Command::SetLayerLocked { layer, locked: true });
+        assert!(app.active_layer().is_none());
+        let before = app.engine.last_step_id();
+        let image = result_picture();
+        app.ai_image_begin(1);
+        app.ai_place_linked_picture(image.clone(), LinkJob::Generate { vector: true });
+        app.ai_image_finish(1);
+        assert_eq!(app.ai_image.status, ImageStatus::Failed(tr("shelf.no_layer")));
+        assert_eq!(app.ai_image.made, 0);
+        assert_eq!(app.engine.last_step_id(), before);
+        assert_eq!(app.ai_image.results.len(), 1);
+        app.ai_place_image(&image, None, false);
+        assert_eq!(app.status, tr("shelf.no_layer"));
+        assert!(!app.place_results(&[0]));
+        assert_eq!(app.ai_image.errors, vec![tr("shelf.no_layer")]);
+        assert_eq!(app.engine.last_step_id(), before);
+        app.undo();
+        app.ai_image.auto_place = true;
+        app.ai_image_begin(1);
+        app.ai_place_linked_picture(image, LinkJob::Remix { source: None });
+        app.ai_image_finish(1);
+        assert_eq!(app.ai_image.status, ImageStatus::Done(1));
+        assert_eq!(app.ai_image.made, 1);
+        assert_eq!(count_bitmaps(&app), 1);
+        assert_eq!(app.ai_image.results.len(), 2);
+    }
+
     #[test]
     fn vectors_are_traced_from_the_picture() {
         let mut app = ready_app(ImageProvider::Gemini);
+        let prior = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(1., 1., 10., 10.),
+                radius: 0.,
+                corners: None,
+            })
+            .expect("existing object");
+        let before = app.engine.undo_len();
         app.ai_image.fake = Some(|_| {
             gemini_reply(&png(64, 64, |x, y| {
                 if (x as i32 - 32).pow(2) + (y as i32 - 32).pow(2) < 400 {
@@ -3894,6 +3999,25 @@ mod tests {
             .filter(|s| matches!(s.kind, ShapeKind::Group { .. }))
             .count();
         assert_eq!(groups, 1);
+        assert_eq!(app.engine.undo_len(), before + 1);
+        assert_eq!(app.engine.undo_label(), Some(LABEL_GENERATE));
+        let vector = app.selected_shapes().pop().expect("selected group");
+        assert!(matches!(vector.kind, ShapeKind::Group { .. }));
+        app.undo();
+        assert!(app.doc().find_shape(prior).is_some());
+        assert!(app.doc().find_shape(vector.id).is_none());
+        assert_eq!(count_bitmaps(&app), 0);
+        assert_eq!(app.engine.undo_len(), before);
+        app.redo();
+        assert!(app.doc().find_shape(prior).is_some());
+        let restored = app.doc().find_shape(vector.id).expect("restored group");
+        assert!(matches!(restored.kind, ShapeKind::Group { .. }));
+        assert_eq!(restored.name, vector.name);
+        assert_eq!(count_bitmaps(&app), 0);
+        assert_eq!(app.ai_image.made, 1);
+        // An unclosed group would still be suppressing history trimming.
+        app.engine.set_max_history(1);
+        assert_eq!(app.engine.undo_len(), 1);
     }
 
     /// Create vectors with Picture + trace (#2042) through the Gemini
