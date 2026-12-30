@@ -3285,8 +3285,9 @@ pub fn show(app: &mut App, ctx: &Context) {
                 page_size_dimensions(ui, width, height, app.units);
                 ui.horizontal(|ui| {
                     let saved = &app.settings.page_sizes;
-                    let current = paper_name(Size::new(*width, *height), saved)
-                        .unwrap_or_else(|| tr("toolbar.custom"));
+                    let draft = Size::new(*width, *height);
+                    let current =
+                        paper_name(draft, saved).unwrap_or_else(|| tr("toolbar.custom"));
                     crate::ui::tips::tip_over(
                         ui,
                         crate::ui::tips::pair("dialog.page_size", "toolbar.page_size_desc"),
@@ -3296,7 +3297,9 @@ pub fn show(app: &mut App, ctx: &Context) {
                                 .width(200.0)
                                 .height(400.0)
                                 .show_ui(ui, |ui| {
-                                    if let Some((_, s)) = paper_preset_menu(ui, &current, saved) {
+                                    if let Some((_, paper)) = paper_preset_menu(ui, &current, saved)
+                                    {
+                                        let s = paper_in_draft_orientation(paper, draft);
                                         *width = s.width;
                                         *height = s.height;
                                     }
@@ -5102,6 +5105,18 @@ fn same_size(a: Size, b: Size) -> bool {
     let close = |x: f64, y: f64| (x - y).abs() < 0.05;
     (close(a.width, b.width) && close(a.height, b.height))
         || (close(a.width, b.height) && close(a.height, b.width))
+}
+
+/// Use the draft, not the committed page: Swap may already have turned it.
+/// A square draft has no preferred orientation.
+fn paper_in_draft_orientation(paper: Size, draft: Size) -> Size {
+    if (draft.width > draft.height && paper.width < paper.height)
+        || (draft.width < draft.height && paper.width > paper.height)
+    {
+        Size::new(paper.height, paper.width)
+    } else {
+        paper
+    }
 }
 
 /// Keep the draft dimensions in page millimetres even when an entry
@@ -11521,6 +11536,78 @@ pub(crate) mod tests {
                 modifiers: Default::default(),
             }]);
         }
+    }
+
+    #[test]
+    fn page_size_presets_keep_exact_paper_dimensions_and_the_draft_orientation() {
+        let landscape = Size::new(300.0, 200.0);
+        let portrait = Size::new(200.0, 300.0);
+        let square = Size::new(100.0, 100.0);
+        let papers = paper_presets();
+        for (name, height) in [("Letter", 279.4), ("Legal", 355.6)] {
+            let paper = papers.iter().find(|(n, _)| *n == name).unwrap().1;
+            let tall = Size::new(215.9, height);
+            let wide = Size::new(height, 215.9);
+            assert_eq!(paper, tall);
+            assert_eq!(paper_in_draft_orientation(paper, landscape), wide);
+            assert_eq!(paper_in_draft_orientation(paper, portrait), tall);
+            assert_eq!(paper_in_draft_orientation(wide, portrait), tall);
+            assert_eq!(paper_in_draft_orientation(wide, square), wide);
+            assert_eq!(paper_name(wide, &[]).as_deref(), Some(name));
+        }
+    }
+
+    #[test]
+    fn page_size_dialog_keeps_a_landscape_letter_draft_until_confirmed() {
+        use egui::accesskit::{NodeId, Role};
+        type Widgets = [(Role, String, bool, NodeId)];
+        let button = |rows: &Widgets, label: &str| {
+            let row = rows
+                .iter()
+                .find(|(r, name, enabled, _)| *r == Role::Button && name == label && *enabled)
+                .unwrap_or_else(|| panic!("missing button {label}"));
+            click(row.3)
+        };
+        crate::i18n::with_thread_language("en", || {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            app.add_page();
+            let before = app.page_size();
+            let other = app.doc().pages[0].size;
+            let bleed = app.doc().metadata.bleed;
+            app.dialog = Dialog::PageSize {
+                width: 210.0,
+                height: 297.0,
+                all_pages: false,
+            };
+            frame_widgets(&ctx, &mut app, Vec::new());
+            let widgets = frame_widgets(&ctx, &mut app, Vec::new());
+            let swap = button(&widgets, &tr("dialog.swap"));
+            frame_widgets(&ctx, &mut app, vec![swap]);
+            let widgets = frame_widgets(&ctx, &mut app, Vec::new());
+            let combo = widgets
+                .iter()
+                .find(|(role, _, enabled, _)| *role == Role::ComboBox && *enabled)
+                .expect("paper preset list");
+            frame_widgets(&ctx, &mut app, vec![click(combo.3)]);
+            let rows = frame_widgets(&ctx, &mut app, Vec::new());
+            frame_widgets(&ctx, &mut app, vec![button(&rows, "Letter")]);
+            let Dialog::PageSize { width, height, .. } = app.dialog else {
+                panic!("choosing a preset should leave the dialog open");
+            };
+            let expected = Size::new(279.4, 215.9);
+            assert_eq!(Size::new(width, height), expected);
+            assert_eq!(app.page_size(), before);
+            egui::Popup::close_all(&ctx);
+            let widgets = frame_widgets(&ctx, &mut app, Vec::new());
+            let ok = button(&widgets, &tr("dialog.ok"));
+            frame_widgets(&ctx, &mut app, vec![ok]);
+            assert_eq!(app.page_size(), expected);
+            assert_eq!(app.doc().pages[0].size, other);
+            assert_eq!(app.doc().metadata.bleed, bleed);
+            app.undo();
+            assert_eq!(app.page_size(), before);
+        });
     }
 
     #[test]
