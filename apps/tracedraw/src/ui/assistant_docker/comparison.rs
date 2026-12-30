@@ -142,6 +142,7 @@ fn draw_card(ui: &mut Ui, app: &App, preview: Preview<'_>, main: bool) -> Action
     ui.strong(tr("assistant.execution_timeline"));
     let mut change = None;
     let mut previous = None;
+    let mut step_ids = [None; crate::assistant::preview_diff::MAX_ROWS];
     let mut row = |index, mut checked: bool, arrow: Option<egui::Vec2>, text: String| {
         use egui::{vec2, Align2, FontId, Stroke};
         let label = RichText::new(text).size(12.);
@@ -158,6 +159,9 @@ fn draw_card(ui: &mut Ui, app: &App, preview: Preview<'_>, main: bool) -> Action
             .show(ui, |ui| ui.checkbox(&mut checked, label))
             .inner
             .rich_tip(tr("assistant.diff_include"));
+        if let Some(slot) = step_ids.get_mut(index) {
+            *slot = Some(response.id);
+        }
         let center = response.rect.left_center() - vec2(14., 0.);
         let gap = vec2(0., 9.);
         let painter = ui.painter();
@@ -251,6 +255,9 @@ fn draw_card(ui: &mut Ui, app: &App, preview: Preview<'_>, main: bool) -> Action
             )
         }
     };
+    if main {
+        super::escape::remember_steps(app, ui.ctx(), step_ids);
+    }
     ui.add_space(4.);
     hint(
         ui,

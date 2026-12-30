@@ -20,6 +20,17 @@ fn control(key: &str) -> Id {
     Id::new(("assistant_escape_control", key))
 }
 
+type Steps = [Option<Id>; crate::assistant::preview_diff::MAX_ROWS];
+
+// Arrow navigation can move focus at the end of a pass. Retain all
+// visible steps, not just the one that had focus while being painted.
+pub(super) fn remember_steps(app: &App, ctx: &Context, steps: Steps) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| {
+        data.insert_temp(control("assistant.diff_include"), (pass, app.engine.instance(), steps));
+    });
+}
+
 pub(super) fn remember(app: &App, response: &Response, key: &str) {
     let pass = response.ctx.cumulative_pass_nr();
     response.ctx.data_mut(|data| {
@@ -59,7 +70,14 @@ pub(crate) fn reserve(app: &mut App, ctx: &Context, first_press: bool) -> bool {
                     .get_temp::<Route>(route())
                     .is_some_and(|r| r.held && r.drawing == drawing);
             }
-            CONTROLS.iter().any(|key| {
+            let step_focused = m.data
+                .get_temp::<(u64, u64, Steps)>(control("assistant.diff_include"))
+                .is_some_and(|(last, instance, ids)| {
+                    last + 1 == pass
+                        && instance == drawing
+                        && ids.into_iter().flatten().any(|id| m.had_focus_last_frame(id))
+                });
+            step_focused || CONTROLS.iter().any(|key| {
                 m.data.get_temp::<(u64, u64, Id)>(control(key)).is_some_and(
                     |(last, instance, id)| {
                         last + 1 == pass && instance == drawing && m.had_focus_last_frame(id)
@@ -374,6 +392,56 @@ mod tests {
             assert!(ctx.data(|d| d.get_temp::<Route>(route())).is_none());
             frame(&mut app, &ctx, &[true, false]);
             assert!(app.selection.is_empty(), "canvas Escape after {key}");
+        }
+    }
+
+    #[test]
+    fn escape_on_a_preview_step_keeps_the_drawing_selection() {
+        for (sequence, distance) in [(false, "10.00"), (true, "3.00"), (true, "4.00")] {
+            let mut app = if sequence { drawing() } else { previewing() };
+            if sequence {
+                app.assistant_panel.input = "上移 3 毫米，右移 4 毫米".into();
+                assert!(matches!(
+                    panel_input::submit(&mut app),
+                    panel_input::SubmitOutcome::Previewed { steps: 2, .. }
+                ));
+                app.assistant_panel.folded_sections.fold(SectionId::Instruction);
+            }
+            let ctx = crate::theme::ui_context();
+            let selection = app.selection.clone();
+            let before = (app.engine.revision(), app.engine.undo_len());
+            ctx.enable_accesskit();
+            frame(&mut app, &ctx, &[]);
+            let tree = draw(&mut app, &ctx, vec![]).accesskit_update.unwrap();
+            let (node, _) = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| {
+                    n.role() == egui::accesskit::Role::CheckBox
+                        && n.label().unwrap_or_default().contains(distance)
+                })
+                .expect("preview step");
+            let id = ctx.viewport(|v| {
+                v.prev_pass.widgets.layers()
+                    .flat_map(|(_, widgets)| widgets)
+                    .find(|w| w.id.accesskit_id() == *node)
+                    .map(|w| w.id)
+            });
+            let id = id.expect("preview checkbox");
+            ctx.memory_mut(|m| m.request_focus(id));
+            // Also cover a focus change after paint with no intervening pass.
+            if distance != "4.00" {
+                frame(&mut app, &ctx, &[]);
+            }
+            assert!(ctx.memory(|m| m.has_focus(id)));
+            frame(&mut app, &ctx, &[true, false]);
+            assert_eq!(app.selection, selection);
+            assert!(app.assistant_preview.is_none());
+            assert!(app.assistant_sequence.is_none());
+            assert!(app.assistant_panel.last_batch.is_none());
+            assert_eq!((app.engine.revision(), app.engine.undo_len()), before);
+            frame(&mut app, &ctx, &[true, false]);
+            assert!(app.selection.is_empty());
         }
     }
 
