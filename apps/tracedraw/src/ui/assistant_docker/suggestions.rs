@@ -89,9 +89,9 @@ fn candidates(app: &App, query: &SuggestQuery) -> Vec<Suggestion> {
             );
         }
     }
-    let mut ranked = filter_and_rank(&entries, query);
-    ranked.sort_by_key(|entry| entry.group);
-    ranked
+    // Group order breaks ties only. Enter must prefer an exact match
+    // over a prefix in another group.
+    filter_and_rank(&entries, query)
 }
 
 #[derive(Clone, Default)]
@@ -552,6 +552,59 @@ mod tests {
             assert!(app.assistant_sequence.is_none());
             assert!(app.assistant_preview.is_none());
             assert!(app.assistant_panel.notice.is_none());
+        }
+    }
+
+    #[test]
+    fn exact_layer_name_precedes_command_and_object_prefixes_on_enter() {
+        let mut app = App::headless();
+        app.run(tracedraw_core::Command::RenameLayer {
+            layer: app.active_layer().unwrap(),
+            name: "标题".into(),
+        });
+        app.new_shape_styled(
+            tracedraw_core::ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(1., 1., 3., 3.),
+                radius: 0.,
+                corners: None,
+            },
+            |shape| shape.name = Some("标题框".into()),
+        )
+        .unwrap();
+        crate::assistant::presets::save_custom(
+            &mut app.settings.assistant_presets,
+            "标题上移",
+            "",
+            "上移 3 毫米",
+        )
+        .unwrap();
+        let revision = app.engine.revision();
+        let selection = app.selection.clone();
+        for (input, navigation, expected) in [
+            ("标题", None, "@标题"),
+            ("@标题", None, "@标题"),
+            ("标题", Some(Key::ArrowDown), "上移 3 毫米"),
+            ("标题", Some(Key::ArrowUp), "@标题框"),
+        ] {
+            let ctx = crate::theme::ui_context();
+            app.assistant_panel.input = input.into();
+            focused_frame(&ctx, &mut app, vec![]);
+            let open = focused_frame(&ctx, &mut app, vec![]);
+            assert!(open.bounds.is_some());
+            assert_eq!(open.items.selected(), Some(0));
+            assert_eq!(open.items.candidates()[0].group, SuggestGroup::Layer);
+            let mut events = Vec::new();
+            if let Some(key) = navigation {
+                events.push(press(key));
+            }
+            events.push(press(Key::Enter));
+            let next = focused_frame(&ctx, &mut app, events);
+            assert_eq!(app.assistant_panel.input, expected);
+            assert!(!next.items.is_open());
+            assert!(app.assistant_sequence.is_none());
+            assert!(app.assistant_preview.is_none());
+            assert_eq!(app.engine.revision(), revision);
+            assert_eq!(app.selection, selection);
         }
     }
 
