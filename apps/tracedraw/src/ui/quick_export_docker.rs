@@ -87,6 +87,31 @@ fn format_combo(ui: &mut Ui, format: &mut usize, width: f32) -> Response {
         .rich_tip(keyed("quick_export.format"))
 }
 
+enum FolderEdit {
+    Type(String),
+    Select(PathBuf),
+    Remove(PathBuf),
+}
+
+/// The next recent folder can become active just by removing the first.
+/// Only a change of destination invalidates the current overwrite choice.
+fn edit_folder(app: &mut App, edit: FolderEdit) {
+    let previous = app.quick_export_folder();
+    match edit {
+        FolderEdit::Type(text) => app.quick_export.folder_input = Some(text),
+        FolderEdit::Select(folder) => app.remember_quick_export_folder(&folder),
+        FolderEdit::Remove(folder) => app.remove_quick_export_folder(&folder),
+    }
+    if let Some(previous) = previous {
+        if !app
+            .quick_export_folder()
+            .is_some_and(|p| files::same_path(&previous, &p))
+        {
+            app.quick_export.overwrite_same_name = false;
+        }
+    }
+}
+
 fn file_fields(ui: &mut Ui, app: &mut App, label_w: f32) {
     let gap = ui.spacing().item_spacing.x;
     let name = app.quick_export_default_name();
@@ -127,7 +152,7 @@ fn file_fields(ui: &mut Ui, app: &mut App, label_w: f32) {
                 .clicked()
             {
                 files::pick_folder_with(token, folder.as_deref(), |app, folder| {
-                    app.remember_quick_export_folder(&folder);
+                    edit_folder(app, FolderEdit::Select(folder));
                 });
             }
             let open = path_button(
@@ -238,7 +263,7 @@ fn folder_field(ui: &mut Ui, app: &mut App, label: Id, width: f32) {
     );
     let field = field.rich_tip(keyed("quick_export.destination_desc"));
     if field.changed() {
-        app.quick_export.folder_input = Some(path);
+        edit_folder(app, FolderEdit::Type(path));
     }
     if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
         if let Some(folder) = app.quick_export_folder() {
@@ -299,11 +324,11 @@ fn folder_field(ui: &mut Ui, app: &mut App, label: Id, width: f32) {
         }
     });
     if let Some(folder) = removed {
-        app.remove_quick_export_folder(&folder);
+        edit_folder(app, FolderEdit::Remove(folder));
     }
     if let Some(folder) = chosen {
         if files::is_dir(&folder) {
-            app.remember_quick_export_folder(&folder);
+            edit_folder(app, FolderEdit::Select(folder));
         } else {
             app.notify_missing_export_folder();
         }
@@ -552,6 +577,60 @@ pub fn quick_export_docker(app: &mut App, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_the_active_folder_keeps_the_next_folders_existing_proof() {
+        let mut app = App::headless();
+        app.add_page_frame();
+        app.quick_export.name = "Proof".into();
+        app.quick_export.export.format = format_index("pdf");
+        app.quick_export.scope = QuickExportScope::Page;
+        app.quick_export.separate_objects = false;
+        files::zip_written("proofs", |folder| {
+            let proof = folder.join("Proof.pdf");
+            files::write(&proof, b"original").unwrap();
+            let other = folder.join("other");
+            files::create_dir(&other).unwrap();
+            edit_folder(&mut app, FolderEdit::Select(folder.to_path_buf()));
+            let fallback = app.quick_export_folder();
+            edit_folder(&mut app, FolderEdit::Select(other));
+            let active = app.quick_export_folder().unwrap();
+            app.quick_export.overwrite_same_name = true;
+            edit_folder(&mut app, FolderEdit::Remove(active));
+            assert_eq!(app.quick_export_folder(), fallback);
+            assert!(!app.quick_export.overwrite_same_name);
+            app.quick_export_start();
+            assert_eq!(files::read(&proof).unwrap().as_slice(), b"original");
+            let copy = files::read(folder.join("Proof (2).pdf")).expect("separate proof");
+            assert!(copy.starts_with(b"%PDF-"));
+
+            app.quick_export.overwrite_same_name = true;
+            app.quick_export_start();
+            assert!(files::read(proof).unwrap().starts_with(b"%PDF-"));
+        })
+        .expect("export after removing a recent folder");
+    }
+
+    #[test]
+    fn overwrite_stays_with_the_same_folder_and_clears_on_an_edit() {
+        let mut app = App::headless();
+        app.quick_export.overwrite_same_name = true;
+        edit_folder(&mut app, FolderEdit::Select("proofs".into()));
+        let other = app.quick_export_folder().unwrap();
+        assert!(app.quick_export.overwrite_same_name);
+        edit_folder(&mut app, FolderEdit::Select("final".into()));
+        assert!(!app.quick_export.overwrite_same_name);
+
+        app.quick_export.overwrite_same_name = true;
+        edit_folder(&mut app, FolderEdit::Select("final".into()));
+        edit_folder(&mut app, FolderEdit::Remove(other));
+        assert!(app.quick_export.overwrite_same_name);
+        edit_folder(&mut app, FolderEdit::Type("drafts".into()));
+        assert!(!app.quick_export.overwrite_same_name);
+        app.quick_export.overwrite_same_name = true;
+        edit_folder(&mut app, FolderEdit::Type(String::new()));
+        assert!(!app.quick_export.overwrite_same_name);
+    }
 
     #[test]
     fn quick_export_fields_fit_both_narrow_and_wide_panels() {
