@@ -28,13 +28,15 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tracedraw_core::{Document, Engine, PageId, ShapeId};
 
-/// Source of the ids that tell open drawings apart.
+/// Source of the ids that tell open drawings and their windows apart.
 static NEXT_DRAWING: AtomicU64 = AtomicU64::new(1);
 
 /// Everything that belongs to one window of an open drawing.
 pub struct DocSlot {
     /// Which drawing this window shows (shared by all its windows).
     pub drawing: u64,
+    /// Stable for this window even when its tab number changes.
+    pub(crate) window_id: u64,
     /// The window's number among its drawing's windows (from 1), shown
     /// as "name:n" while the drawing has more than one.
     pub window: u32,
@@ -98,8 +100,10 @@ pub struct DocSlot {
 impl Default for DocSlot {
     /// A window of a drawing of its own.
     fn default() -> Self {
+        let window_id = NEXT_DRAWING.fetch_add(1, Ordering::Relaxed);
         DocSlot {
-            drawing: NEXT_DRAWING.fetch_add(1, Ordering::Relaxed),
+            drawing: window_id,
+            window_id,
             window: 1,
             holds: false,
             engine: Engine::default(),
