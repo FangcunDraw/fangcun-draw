@@ -5109,7 +5109,7 @@ fn same_size(a: Size, b: Size) -> bool {
 
 /// Use the draft, not the committed page: Swap may already have turned it.
 /// A square draft has no preferred orientation.
-fn paper_in_draft_orientation(paper: Size, draft: Size) -> Size {
+pub(super) fn paper_in_draft_orientation(paper: Size, draft: Size) -> Size {
     if (draft.width > draft.height && paper.width < paper.height)
         || (draft.width < draft.height && paper.width > paper.height)
     {
@@ -12847,7 +12847,7 @@ pub(crate) mod tests {
             .unwrap_or_default()
     }
 
-    fn click(id: egui::accesskit::NodeId) -> egui::Event {
+    pub(in crate::ui) fn click(id: egui::accesskit::NodeId) -> egui::Event {
         egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
             action: egui::accesskit::Action::Click,
             target_node: id,
