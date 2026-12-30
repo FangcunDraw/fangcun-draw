@@ -266,6 +266,8 @@ pub struct CommandSearch {
     entries_language: Option<String>,
     /// The text box takes the keyboard on the next frame.
     focus: bool,
+    /// Start the next result list at the top, even if the last one was scrolled.
+    reset_scroll: bool,
     /// Wait for the newly opened panel to take its share of the canvas.
     pub(super) locate_in: Option<u64>,
 }
@@ -291,6 +293,7 @@ impl CommandSearch {
         self.entries.clear();
         self.entries_language = None;
         self.focus = true;
+        self.reset_scroll = true;
     }
 
     pub fn close(&mut self) {
@@ -823,6 +826,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 .collect();
             if edit.changed() {
                 st.selected = 0;
+                st.reset_scroll = true;
             } else if translated {
                 st.selected = previous
                     .as_ref()
@@ -874,6 +878,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     if (response.clicked() && !translated) || (chosen && enter) {
                         st.query = name;
                         st.selected = 0;
+                        st.reset_scroll = true;
                         edit.request_focus();
                         ctx.request_repaint();
                         break;
@@ -885,16 +890,30 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             // frame's size as its room, so a list that shrank to the one
             // or two rows of a narrow search stayed that small after.
             ui.set_min_height(size.y);
-            let mut scroll = egui::ScrollArea::vertical()
+            const LIST: &str = "command_search_list";
+            let scroll = egui::ScrollArea::vertical()
+                .id_salt(LIST)
                 .max_height(size.y)
                 .auto_shrink([false, false]);
-            // show_rows only builds visible rows. Bring the retained
-            // selection into the new viewport even if it moved far away.
-            if let Some(n) = chosen_line.filter(|_| translated) {
-                let top = n as f32 * (row_h + ui.spacing().item_spacing.y);
-                scroll = scroll.vertical_scroll_offset((top - size.y * 0.5).max(0.));
-            }
             ui.push_id(results_id, |ui| {
+                // show_rows only builds visible rows. Bring a distant selection
+                // into view before drawing, without interrupting normal browsing.
+                let reset = std::mem::take(&mut st.reset_scroll);
+                if reset || translated || up || down {
+                    let id = ui.make_persistent_id(egui::IdSalt::new(LIST));
+                    let top = chosen_line.unwrap_or(0) as f32 * (row_h + ui.spacing().item_spacing.y);
+                    let offscreen = || egui::scroll_area::State::load(ui.ctx(), id).is_some_and(|s| {
+                        top + row_h <= s.offset.y || top >= s.offset.y + size.y
+                    });
+                    if reset || translated || offscreen() {
+                        // Clear any animation targeting the old list.
+                        let mut state = egui::scroll_area::State::default();
+                        if translated || !reset {
+                            state.offset.y = (top - size.y * 0.5).max(0.);
+                        }
+                        state.store(ui.ctx(), id);
+                    }
+                }
                 scroll.show_rows(ui, row_h, list.len(), |ui, lines| {
                     for n in lines {
                         let (rect, resp) = ui.allocate_exact_size(
@@ -1126,6 +1145,84 @@ mod tests {
 
     fn entry(key: &str, name: &str, place: &str, shortcut: &str) -> Found {
         Found::new(key, name.into(), place.into(), shortcut.into())
+    }
+
+    #[test]
+    fn filtering_or_reopening_a_scrolled_list_shows_the_first_choice_before_enter() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.settings.search_box_size = Some([360., 180.]);
+        app.settings.search_recent.clear();
+        app.settings.search_favorites.clear();
+        let frame = |app: &mut App, events, label: &str| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO, egui::vec2(760., 620.),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| show(app, ui.ctx()));
+            out.textures_delta.clear();
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    let pos = t.pos + egui::vec2(4., 6.);
+                    s.clip_rect.contains(pos).then_some(pos)
+                }
+                _ => None,
+            })
+        };
+        let wheel = |phase| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0., -420.),
+            modifiers: Modifiers::NONE,
+            phase,
+        };
+        let key = |key| egui::Event::Key {
+            key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE,
+        };
+        let scroll_away = |app: &mut App, first: &str| {
+            let pos = frame(app, vec![], first).expect("first row visible");
+            frame(
+                app,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    wheel(egui::TouchPhase::Start),
+                    wheel(egui::TouchPhase::Move),
+                ],
+                first,
+            );
+            assert!(frame(app, vec![wheel(egui::TouchPhase::End)], first).is_none());
+            assert!(frame(app, vec![], first).is_none());
+        };
+        crate::i18n::with_thread_language("en", || {
+            for pass in 0..2 {
+                app.command_search.open();
+                app.command_search.entries = (0..64)
+                    .map(|i| {
+                        let prefix = if i % 2 == 0 { "Other" } else { "Match" };
+                        entry(&format!("item.{i}"), &format!("{prefix} {i}"), "", "")
+                    })
+                    .collect();
+                let first = "Other 0";
+                frame(&mut app, vec![], first);
+                frame(&mut app, vec![], first);
+                scroll_away(&mut app, first);
+                if pass == 0 {
+                    app.command_search.close();
+                }
+            }
+            let first = "Match 1";
+            let edit = egui::Event::Text("match".into());
+            assert!(frame(&mut app, vec![edit], first).is_some());
+            assert_eq!(app.command_search.query, "match");
+            scroll_away(&mut app, first);
+            assert!(frame(&mut app, vec![key(Key::ArrowDown)], "Match 3").is_some());
+            assert!(frame(&mut app, vec![key(Key::ArrowUp)], first).is_some());
+            assert_eq!(app.command_search.selected, 0);
+            frame(&mut app, vec![key(Key::Enter)], first);
+            assert_eq!(app.pending_command.as_deref(), Some("item.1"));
+        });
     }
 
     #[test]
