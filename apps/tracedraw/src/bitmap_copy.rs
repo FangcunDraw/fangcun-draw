@@ -8,6 +8,15 @@ pub(crate) fn available(app: &App) -> bool {
     app.selection.len() == 1 && app.selected_bitmap().is_some()
 }
 
+/// Comparing again cannot repair a working copy tied to an old revision.
+pub(crate) fn stale_message() -> String {
+    let action = tr("menu.bitmaps.edit_copy");
+    trf(
+        "status.bitmap_copy_stale",
+        &[("action", action.trim_end_matches(['.', '…']))],
+    )
+}
+
 pub(crate) fn start(app: &mut App) {
     if !available(app) {
         return;
@@ -29,7 +38,7 @@ pub(crate) fn start(app: &mut App) {
 
 fn launch(app: &mut App, target: SelectionSnapshot, editor: String) {
     if !target.still_holds(app) {
-        app.status = tr("assistant.notice_stale");
+        app.status = stale_message();
         return;
     }
     let Some(id) = app.selected_bitmap() else {

@@ -1,6 +1,7 @@
 //! Explicit import of the last working copy. No file watcher or implicit apply.
 use crate::app::App;
 use crate::assistant::snapshot::SelectionSnapshot;
+use crate::bitmap_copy::stale_message;
 use crate::i18n::{tr, trf};
 use crate::ui::btn_icons::Ib;
 use egui::{Context, TextureHandle};
@@ -11,6 +12,8 @@ pub(crate) struct Work {
     target: SelectionSnapshot,
     path: PathBuf,
     preview: Option<Preview>,
+    // A retry can happen in another language. Only dismiss our own last error.
+    last_error: Option<String>,
 }
 
 struct Preview {
@@ -26,6 +29,7 @@ impl Work {
             target,
             path,
             preview: None,
+            last_error: None,
         }
     }
 
@@ -39,16 +43,16 @@ impl Work {
 
     fn prepare(&self, app: &App, ctx: &Context) -> Result<Preview, String> {
         if !self.valid(app) {
-            return Err(tr("assistant.notice_stale"));
+            return Err(stale_message());
         }
         let shape = app
             .selected_bitmap()
             .and_then(|id| app.doc().find_shape(id))
-            .ok_or_else(|| tr("assistant.notice_stale"))?;
+            .ok_or_else(stale_message)?;
         let ShapeKind::Bitmap { png, rect, fx, .. } = &shape.kind else {
-            return Err(tr("assistant.notice_stale"));
+            return Err(stale_message());
         };
-        let old = crate::bitmap_fx::decode(png).ok_or_else(|| tr("assistant.notice_stale"))?;
+        let old = crate::bitmap_fx::decode(png).ok_or_else(|| tr("pixel.status.unreadable"))?;
         let bytes = crate::files::read(&self.path).map_err(|e| e.to_string())?;
         let next = crate::bitmap_file::read(&bytes)?;
         let sizes = [old.dimensions(), next.rgba.dimensions()];
@@ -106,8 +110,14 @@ fn thumbnail(ctx: &Context, image: &image::RgbaImage) -> TextureHandle {
 pub(crate) fn compare(app: &mut App, ctx: &Context) {
     if let Some(mut work) = app.bitmap_work.take() {
         work.preview = match work.prepare(app, ctx) {
-            Ok(preview) => Some(preview),
+            Ok(preview) => {
+                if work.last_error.take().as_deref() == Some(app.status.as_str()) {
+                    app.status.clear();
+                }
+                Some(preview)
+            }
             Err(error) => {
+                work.last_error = Some(error.clone());
                 app.status = error;
                 None
             }
@@ -129,7 +139,8 @@ pub(crate) fn finish(app: &mut App, apply: bool) {
         return;
     }
     if !work.valid(app) {
-        app.status = tr("assistant.notice_stale");
+        app.status = stale_message();
+        work.last_error = Some(app.status.clone());
         app.bitmap_work = Some(work);
         return;
     }
@@ -173,7 +184,7 @@ pub(crate) fn show(app: &mut App, ctx: &Context) {
             ui.label(tr("menu.bitmaps.break_link"));
         }
         if !valid {
-            ui.label(tr("assistant.notice_stale"));
+            ui.label(stale_message());
         }
         ui.horizontal_wrapped(|ui| {
             let cancel = ui.add(Ib::new("assistant.preview_cancel")).clicked();
@@ -237,7 +248,25 @@ mod tests {
         let rev = app.engine.revision();
         finish(&mut app, false);
         assert_eq!(rev, app.engine.revision());
-        compare(&mut app, &Context::default());
+        // A selection change alone is reversible. Keep the old working copy.
+        for newer_status in ["", "Unrelated operation"] {
+            app.select(vec![]);
+            crate::i18n::with_thread_language("zh-CN", || {
+                compare(&mut app, &Context::default());
+                assert_eq!(app.status, stale_message());
+            });
+            assert!(app.bitmap_work.as_ref().unwrap().preview.is_none());
+            app.select(vec![id]);
+            if !newer_status.is_empty() {
+                app.status = newer_status.into();
+            }
+            crate::i18n::with_thread_language("en", || {
+                compare(&mut app, &Context::default());
+            });
+            assert!(app.bitmap_work.as_ref().unwrap().preview.is_some());
+            assert_eq!(app.status, newer_status);
+            assert_eq!(rev, app.engine.revision());
+        }
         std::fs::write(&file, b"newer file").unwrap();
         finish(&mut app, true);
         assert_eq!(std::fs::read(&file).unwrap(), b"newer file");
@@ -270,8 +299,38 @@ mod tests {
             let rev = app.engine.revision();
             finish(&mut app, true);
             assert_eq!(app.engine.revision(), rev);
-            assert_eq!(app.status, tr("assistant.notice_stale"));
+            let action = tr("menu.bitmaps.edit_copy");
+            assert_eq!(app.status, stale_message());
+            assert!(app.status.contains(action.trim_end_matches(['.', '…'])));
+            assert!(!app.status.contains("{action}"));
+            assert_ne!(app.status, tr("assistant.notice_stale"));
+            // Comparing again still has the original, invalid target.
+            app.status.clear();
+            compare(&mut app, &Context::default());
+            assert_eq!(app.status, stale_message());
+            assert!(app.bitmap_work.as_ref().unwrap().preview.is_none());
+            assert_eq!(app.engine.revision(), rev);
             std::fs::remove_file(file).unwrap();
         }
+    }
+
+    #[test]
+    fn unreadable_original_pixels_are_not_a_stale_target() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Bitmap {
+                rect: Rect::new(0., 0., 10., 10.),
+                width_px: 1,
+                height_px: 1,
+                png: Vec::new().into(),
+                fx: None,
+            })
+            .unwrap();
+        app.select(vec![id]);
+        let work = Work::new(SelectionSnapshot::take(&app), PathBuf::new());
+        assert_eq!(
+            work.prepare(&app, &Context::default()).err(),
+            Some(tr("pixel.status.unreadable"))
+        );
     }
 }

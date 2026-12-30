@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "فُتحت الصورة في محرر الصور؛ الحفظ هناك يحدّث الصورة هنا" # mt
 status.bitmap_updated = "تم تحديث الصورة من ملفها"
 status.bitmap_replaced = "تم استبدال الصورة" # mt
+status.bitmap_copy_stale = "الصورة النقطية غير متاحة. لم يتغير الأصل. تحقّق من التحديد أو اختر «{action}» لإنشاء نسخة جديدة." # mt
 status.cancelled = "تم الإلغاء"
 status.click_blend_path = "انقر على المنحنى لاستخدامه كمسار للمزج"
 status.rotate_lines_base = "انقر طرفي الخط الأساسي على التحديد (النقر الأيمن يلغي)"

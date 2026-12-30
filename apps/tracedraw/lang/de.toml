@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "Bitmap im Bildeditor geöffnet; Speichern dort aktualisiert die Bitmap hier" # mt
 status.bitmap_updated = "Bitmap aus der Datei aktualisiert"
 status.bitmap_replaced = "Bild ersetzt" # mt
+status.bitmap_copy_stale = "Die Bitmap ist nicht verfügbar. Das Original ist unverändert. Prüfen Sie die Auswahl oder erstellen Sie mit „{action}“ eine neue Kopie." # mt
 status.cancelled = "Abgebrochen"
 status.click_blend_path = "Klicken Sie auf die Kurve, die als Überblendungsstrecke dienen soll"
 status.rotate_lines_base = "Klicken Sie auf die beiden Enden der Grundlinie an der Auswahl (Rechtsklick bricht ab)"

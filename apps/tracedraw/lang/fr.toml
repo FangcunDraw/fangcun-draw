@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "Image ouverte dans l'éditeur d'images ; l'enregistrer là-bas met l'image à jour ici" # mt
 status.bitmap_updated = "Image mise à jour depuis son fichier"
 status.bitmap_replaced = "Image remplacée" # mt
+status.bitmap_copy_stale = "L’image bitmap est indisponible. L’original est intact. Vérifiez la sélection ou choisissez « {action} » pour créer une nouvelle copie." # mt
 status.cancelled = "Annulé"
 status.click_blend_path = "Cliquez sur la courbe à utiliser comme trajet du dégradé"
 status.rotate_lines_base = "Cliquez sur les deux extrémités de la ligne de base sur la sélection (clic droit pour annuler)"

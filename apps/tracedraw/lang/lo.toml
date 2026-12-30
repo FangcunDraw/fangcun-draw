@@ -5043,6 +5043,7 @@ status.bitmap_mode = "{k} ({mode})"
 status.bitmap_sent_to_editor = "ເປີດຮູບພາບໃນໂປຣແກຣມແກ້ໄຂຮູບແລ້ວ; ການບັນທຶກຢູ່ນັ້ນຈະອັບເດດຮູບພາບຢູ່ນີ້" # mt
 status.bitmap_updated = "ອັບເດດຮູບພາບຈາກໄຟລ໌ແລ້ວ"
 status.bitmap_replaced = "ແທນທີ່ຮູບພາບແລ້ວ" # mt
+status.bitmap_copy_stale = "ບໍ່ສາມາດໃຊ້ຮູບບິດແມັບໄດ້. ຕົ້ນສະບັບບໍ່ໄດ້ປ່ຽນແປງ. ກວດສອບການເລືອກ ຫຼື ເລືອກ “{action}” ເພື່ອສ້າງສຳເນົາໃໝ່." # mt
 status.cancelled = "ຍົກເລີກແລ້ວ"
 status.click_blend_path = "ກົດເສັ້ນໂຄ້ງທີ່ຈະໃຊ້ເປັນເສັ້ນທາງການປະສົມຮູບຮ່າງ"
 status.rotate_lines_base = "ຄລິກສອງປາຍຂອງເສັ້ນພື້ນຖານເທິງສິ່ງທີ່ເລືອກ (ຄລິກຂວາເພື່ອຍົກເລີກ)"

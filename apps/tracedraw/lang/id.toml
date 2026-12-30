@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "Bitmap dibuka di editor gambar; menyimpannya di sana memperbarui bitmap di sini" # mt
 status.bitmap_updated = "Bitmap diperbarui dari berkasnya"
 status.bitmap_replaced = "Gambar diganti" # mt
+status.bitmap_copy_stale = "Bitmap tidak tersedia. Gambar asli tidak berubah. Periksa pilihan atau pilih “{action}” untuk membuat salinan baru." # mt
 status.cancelled = "Dibatalkan"
 status.click_blend_path = "Klik kurva yang akan digunakan sebagai jalur campuran"
 status.rotate_lines_base = "Klik kedua ujung garis dasar pada seleksi (klik kanan membatalkan)"

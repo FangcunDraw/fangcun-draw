@@ -4569,6 +4569,7 @@ status.bitmap_mode = "{k} ({mode})"
 status.bitmap_sent_to_editor = "Зображення відкрито в системному редакторі. Після редагування виберіть «Оновити за посиланням»" # mt
 status.bitmap_updated = "Зображення оновлено з файлу" # mt
 status.bitmap_replaced = "Зображення замінено" # mt
+status.bitmap_copy_stale = "Растрове зображення недоступне. Оригінал не змінено. Перевірте виділення або виберіть «{action}», щоб створити нову копію." # mt
 status.cancelled = "Скасовано" # mt
 status.click_blend_path = "Клацніть криву для контуру перетікання" # mt
 status.click_frame = "Клацніть об'єкт, який буде рамкою" # mt

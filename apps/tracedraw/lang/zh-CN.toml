@@ -5033,6 +5033,7 @@ status.bitmap_mode = "{k} ({mode})" # mt
 status.bitmap_sent_to_editor = "位图已在图像编辑器中打开；在那里保存会更新这里的位图" # mt
 status.bitmap_updated = "已从文件更新位图"
 status.bitmap_replaced = "图像已替换" # mt
+status.bitmap_copy_stale = "目标位图不可用，原图未改动。请检查选区，或用“{action}”新建副本。" # mt
 status.cancelled = "已取消"
 status.click_blend_path = "单击要用作调和路径的曲线"
 status.rotate_lines_base = "单击所选对象上基准线的两端（右键取消）"
