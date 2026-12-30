@@ -117,6 +117,17 @@ fn summary(rows: [Row; 2], is_running: impl Fn(Cap) -> bool) -> (&'static str, C
     (key, ink, online)
 }
 
+fn overview_button(enabled: bool, busy: bool, task: Option<Cap>) -> (&'static str, bool) {
+    // Discarded probes still occupy their slots, but are no longer checking
+    // the current configuration. Keep retries blocked until they finish.
+    let key = if enabled && task.is_some() {
+        "conn.cap_checking"
+    } else {
+        "conn.overview_check"
+    };
+    (key, enabled && !busy)
+}
+
 fn repair(ui: &mut Ui, target: Jump, jump: &mut Option<Jump>) {
     if ui
         .add(Ib::with_text("preflight.show_settings", tr("conn.overview_fix")).small())
@@ -285,13 +296,12 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ready: [(Channel, bool); 2]) -> O
     let panel = &mut app.assistant_capabilities;
     ui.add_space(4.);
     ui.horizontal_wrapped(|ui| {
-        let busy = panel.busy();
-        let key = if busy {
-            "conn.cap_checking"
-        } else {
-            "conn.overview_check"
-        };
-        let can_check = !busy && rows.iter().any(|row| row.probe.is_some());
+        let (key, available) = overview_button(
+            enabled,
+            panel.busy(),
+            panel.running().or_else(|| panel.next_overview()),
+        );
+        let can_check = available && rows.iter().any(|row| row.probe.is_some());
         if ui
             .add_enabled(can_check, Ib::with_text("aiui.test", tr(key)).small())
             .rich_tip_always(tips::pair(
@@ -423,6 +433,22 @@ mod tests {
         assert_eq!(heading(&app, &[]), ("conn.overview_all", 2));
     }
 
+    #[test]
+    fn discarded_checks_block_retries_without_showing_progress() {
+        let blocked = ("conn.overview_check", false);
+        assert_eq!(overview_button(true, true, None), blocked);
+        assert_eq!(overview_button(false, true, None), blocked);
+        assert_eq!(overview_button(false, true, Some(Cap::Text)), blocked);
+        assert_eq!(
+            overview_button(true, true, Some(Cap::Image)),
+            ("conn.cap_checking", false)
+        );
+        assert_eq!(
+            overview_button(true, false, None),
+            ("conn.overview_check", true)
+        );
+    }
+
     // Deliberately omit dispatch at the end of section. Even a successful
     // synthetic click can only leave capability IDs in the queue.
     fn frame(
@@ -523,7 +549,8 @@ mod tests {
             .iter()
             .any(|(text, _)| *text == tr("conn.cap_checking")));
         app.settings.ai_enabled = false;
-        let _ = frame(&mut app, &ctx, 320., vec![]);
+        let (off, _) = frame(&mut app, &ctx, 320., vec![]);
+        assert!(!off.iter().any(|(text, _)| *text == tr("conn.cap_checking")));
         assert!(!app.assistant_capabilities.busy());
         assert_eq!(click(&mut app, &ctx, "conn.overview_check"), None);
         assert!(!app.assistant_capabilities.busy());
