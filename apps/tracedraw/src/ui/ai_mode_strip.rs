@@ -159,7 +159,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     if segment(ui, info, None, app.ai_image.info).clicked() {
         app.ai_image.info = !app.ai_image.info;
     } else if let Some(mode) = next {
-        app.ai_image.mode = mode;
+        app.ai_image.choose_mode(mode);
         app.ai_image.info = false;
         ui.memory_mut(|m| m.request_focus(tab_id(mode)));
     }
