@@ -277,7 +277,10 @@ impl App {
     /// A plugin's source in the Scripts panel, to change and install
     /// again (New Plugin: the template).
     pub fn edit_plugin(&mut self, src: &str) {
-        self.macros.scripts_vba = false;
+        if self.macros.scripts_vba {
+            std::mem::swap(&mut self.script_source, &mut self.macros.other_source);
+            self.macros.scripts_vba = false;
+        }
         self.script_source = src.to_string();
         self.show_dockers = true;
         self.docker_tab = crate::app::DockerTab::Scripts;
@@ -591,6 +594,33 @@ mod tests {
         assert_eq!(app.settings.plugins[0].name, "My Plugin");
         assert!(app.settings.plugins[0].enabled);
         assert!(app.install_plugin(&TEMPLATE.replace("My Plugin", "排版 工具")));
+    }
+
+    #[test]
+    fn editing_or_starting_a_plugin_keeps_the_vba_draft() {
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        let draft = "Sub Main()\n    Debug.Print \"unsaved\"\nEnd Sub\n";
+        let plugin = TEMPLATE.replace("My Plugin", "Existing");
+        app.macros.scripts_vba = true;
+        app.script_source = draft.into();
+        app.macros.other_source = "print('previous script');".into();
+
+        let mut close = false;
+        installed::Action::Edit(plugin.clone()).apply(&mut app, &ctx, &mut close);
+        assert!(close);
+        assert!(!app.macros.scripts_vba);
+        assert_eq!(app.script_source, plugin);
+        assert_eq!(app.macros.other_source, draft);
+
+        // New Plugin replaces the JavaScript buffer only.
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            assert!(crate::ui::menus::run_command(&mut app, ui.ctx(), "menu.tools.plugin_new"));
+        });
+        output.textures_delta.clear();
+        assert_eq!(app.script_source, TEMPLATE);
+        assert!(!app.macros.scripts_vba);
+        assert_eq!(app.macros.other_source, draft);
     }
 
     #[test]
