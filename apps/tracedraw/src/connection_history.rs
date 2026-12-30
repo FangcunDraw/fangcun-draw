@@ -126,7 +126,11 @@ impl History {
     }
     pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
         let id = ui.make_persistent_id("connection_history_clear");
-        let mut confirm = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+        // A check may finish between pressing and releasing Yes. At the limit
+        // a new row replaces an old one without changing the length.
+        let mut confirm = ui
+            .data_mut(|d| d.remove_temp::<History>(id))
+            .filter(|seen| seen.0 == self.0);
         let response = ui.collapsing(tr("conn.history"), |ui| {
             if self.is_empty() {
                 ui.label(tr("conn.history_empty"));
@@ -137,18 +141,18 @@ impl History {
                     .on_hover_text(tr(key))
                     .clicked()
             };
-            if confirm {
+            if confirm.is_some() {
                 ui.label(tr("conn.history_confirm"));
                 if button(ui, "docker.apply", "dialog.yes") {
                     self.0.clear();
-                    confirm = false;
+                    confirm = None;
                     return;
                 }
                 if button(ui, "assistant.preview_cancel", "dialog.cancel") {
-                    confirm = false;
+                    confirm = None;
                 }
             } else if button(ui, "shelf.delete_folder", "sessions.clear") {
-                confirm = true;
+                confirm = Some(self.clone());
             }
             let zone = crate::time_tracker::local_zone();
             for (i, entry) in self.0.iter().enumerate() {
@@ -177,7 +181,9 @@ impl History {
                 });
             }
         });
-        ui.data_mut(|d| d.insert_temp(id, confirm && response.body_returned.is_some()));
+        if let Some(seen) = confirm.filter(|_| response.body_returned.is_some()) {
+            ui.data_mut(|d| d.insert_temp(id, seen));
+        }
     }
 }
 
@@ -231,6 +237,57 @@ mod tests {
         assert_eq!(loaded.0.last().unwrap().at_ms, 1);
     }
 
+    fn click_history(
+        ctx: &egui::Context,
+        history: &mut History,
+        key: &str,
+        after_press: impl FnOnce(&mut History),
+    ) {
+        let frame = |history: &mut History, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(180., 900.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    history.show(ui);
+                    assert!(ui.min_rect().width() <= 181.);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let _ = frame(history, vec![]);
+        let pos = frame(history, vec![])
+            .shapes
+            .into_iter()
+            .find_map(|s| match s.shape {
+                egui::Shape::Text(t) if t.galley.text() == tr(key) => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {key}"));
+        let pointer = |pressed| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        let _ = frame(history, pointer(true));
+        after_press(history);
+        let _ = frame(history, pointer(false));
+    }
+
     #[test]
     fn narrow_history_requires_confirmation_and_supports_cancel() {
         crate::i18n::with_thread_language("en", || {
@@ -251,47 +308,42 @@ mod tests {
                 "sessions.clear",
                 "dialog.yes",
             ] {
-                let mut frame = |events| {
-                    let mut output = ctx.run_ui(
-                        egui::RawInput {
-                            events,
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                egui::vec2(180., 900.),
-                            )),
-                            ..Default::default()
-                        },
-                        |ui| {
-                            history.show(ui);
-                            assert!(ui.min_rect().width() <= 181.);
-                        },
-                    );
-                    output.textures_delta.clear();
-                    output
-                };
-                let _ = frame(vec![]);
-                let pos = frame(vec![])
-                    .shapes
-                    .into_iter()
-                    .find_map(|s| match s.shape {
-                        egui::Shape::Text(t) if t.galley.text() == tr(key) => {
-                            Some(t.pos + t.galley.rect.center().to_vec2())
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| panic!("missing {key}"));
-                for pressed in [true, false] {
-                    let _ = frame(vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            pressed,
-                            button: egui::PointerButton::Primary,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ]);
-                }
+                click_history(&ctx, &mut history, key, |_| {});
                 assert_eq!(history.is_empty(), key == "dialog.yes");
+            }
+        });
+    }
+
+    #[test]
+    fn new_check_during_confirmation_click_requires_reconfirmation_even_at_capacity() {
+        crate::i18n::with_thread_language("en", || {
+            for count in [1, LIMIT] {
+                let ctx = egui::Context::default();
+                ctx.all_styles_mut(|style| style.animation_time = 0.0);
+                let prior = Entry {
+                    at_ms: 0,
+                    capability: Capability::Text,
+                    elapsed_ms: None,
+                    detail: Detail::Config,
+                };
+                let mut history = History::from(vec![prior; count]);
+                click_history(&ctx, &mut history, "conn.history", |_| {});
+                click_history(&ctx, &mut history, "sessions.clear", |_| {});
+                click_history(&ctx, &mut history, "dialog.yes", |history| {
+                    let mut recent = History::default();
+                    recent.record(
+                        Capability::Image,
+                        &Outcome::Failed(Failure::Timeout),
+                        Some(42),
+                        web_time::Instant::now(),
+                    );
+                    history.collect(&mut recent);
+                });
+                assert_eq!(history.0.len(), (count + 1).min(LIMIT));
+                assert_eq!(history.0[0].capability, Capability::Image);
+                click_history(&ctx, &mut history, "sessions.clear", |_| {});
+                click_history(&ctx, &mut history, "dialog.yes", |_| {});
+                assert!(history.is_empty());
             }
         });
     }
