@@ -61,6 +61,7 @@ fn stage_workflow(app: &mut App, card: WorkflowCard) -> Result<(), &'static str>
         instance: app.engine.instance(),
         revision: app.engine.revision(),
         page: app.page,
+        scope: panel_input::scope::Scope::Selection,
         ids: preview.snapshot.objects.iter().map(|o| o.id).collect(),
         intents: preview.steps.iter().map(|step| step.intent).collect(),
         applied: false,
@@ -223,7 +224,9 @@ mod tests {
     use crate::app::App;
     use crate::assistant::batch::BatchError;
     use crate::assistant::movement::MoveDirection;
-    use crate::assistant::panel_input::{self, ApplyOutcome};
+    use crate::assistant::panel_input::{
+        self, scope::Scope, ApplyOutcome, ClarifyChoice, ClarifyOutcome, SubmitOutcome,
+    };
     use crate::assistant::workflow_cards::{WorkflowCard, WorkflowTemplate};
     use tracedraw_core::{Point, ShapeId, ShapeKind, TextSpan};
 
@@ -360,8 +363,210 @@ mod tests {
     }
 
     #[test]
+    fn card_follow_ups_only_move_the_title_even_with_page_input_scope() {
+        let mut app = App::headless();
+        let other = title(&mut app);
+        let id = title(&mut app);
+        app.assistant_panel.scope = Scope::Page;
+        app.assistant_panel.input = "再往下 2 毫米".into();
+        let card = WorkflowCard::for_template(WorkflowTemplate::TitleUpFontScale);
+        stage_workflow(&mut app, card).expect("preview");
+        assert_eq!(app.assistant_panel.input, "再往下 2 毫米");
+        assert_eq!(app.assistant_panel.scope, Scope::Page);
+        assert_eq!(
+            panel_input::submit(&mut app),
+            SubmitOutcome::Previewed { steps: 3, merged: true }
+        );
+        check_title(&app, id, 40.0, 24.0);
+        check_title(&app, other, 40.0, 24.0);
+        assert_eq!(
+            panel_input::apply_current(&mut app),
+            ApplyOutcome::Applied { steps: 3, count: 1 }
+        );
+        check_title(&app, id, 41.0, 28.8);
+        check_title(&app, other, 40.0, 24.0);
+
+        app.assistant_panel.input = "再往上 2 毫米".into();
+        assert_eq!(
+            panel_input::submit(&mut app),
+            SubmitOutcome::Previewed { steps: 1, merged: false }
+        );
+        assert_eq!(
+            panel_input::apply_current(&mut app),
+            ApplyOutcome::Applied { steps: 1, count: 1 }
+        );
+        assert_eq!(app.assistant_panel.scope, Scope::Page);
+        check_title(&app, id, 43.0, 28.8);
+        check_title(&app, other, 40.0, 24.0);
+    }
+
+    #[test]
+    fn clarifying_a_follow_up_keeps_the_card_steps_and_the_selected_title() {
+        use crate::assistant::sessions::{submit, Summary};
+
+        let mut app = App::headless();
+        let other = title(&mut app);
+        let id = title(&mut app);
+        app.assistant_panel.scope = Scope::Page;
+        let undo = app.engine.undo_len();
+        let card = WorkflowCard::for_template(WorkflowTemplate::TitleUpFontScale);
+        stage_workflow(&mut app, card).expect("preview");
+        app.assistant_panel.input = "再放大".into();
+        assert_eq!(submit(&mut app), SubmitOutcome::NeedsClarification);
+        app.assistant_panel.input = "new draft".into();
+        assert_eq!(
+            panel_input::choose(&mut app, ClarifyChoice::FontSize),
+            ClarifyOutcome::Previewed { steps: 3 }
+        );
+        assert!(app.assistant_panel.clarification.is_none());
+        assert_eq!(app.assistant_panel.input, "new draft");
+        assert_eq!(app.assistant_panel.scope, Scope::Page);
+        let rows = &app.settings.assistant_sessions.entries;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].turns, [Summary::Clarification]);
+        let turns = &app.assistant_panel.conversation.turns;
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns.back().expect("choice").rows(&app).len(), 5);
+        check_title(&app, id, 40.0, 24.0);
+        assert_eq!(
+            panel_input::apply_current(&mut app),
+            ApplyOutcome::Applied { steps: 3, count: 1 }
+        );
+        check_title(&app, id, 43.0, 34.56);
+        check_title(&app, other, 40.0, 24.0);
+        assert_eq!(app.engine.undo_len(), undo + 1);
+        app.undo();
+        check_title(&app, id, 40.0, 24.0);
+    }
+
+    #[test]
+    fn a_clarified_follow_up_rechecks_selection_before_replacing_the_preview() {
+        let mut app = App::headless();
+        let other = title(&mut app);
+        let id = title(&mut app);
+        app.assistant_panel.scope = Scope::Page;
+        let card = WorkflowCard::for_template(WorkflowTemplate::TitleUpFontScale);
+        stage_workflow(&mut app, card).expect("preview");
+        let preview = app.assistant_sequence.clone();
+        app.assistant_panel.input = "接着缩小".into();
+        assert_eq!(
+            panel_input::submit(&mut app),
+            SubmitOutcome::NeedsClarification
+        );
+        app.select(vec![other]);
+        assert_eq!(
+            panel_input::choose(&mut app, ClarifyChoice::FontSize),
+            ClarifyOutcome::FollowUpInvalid
+        );
+        assert_eq!(
+            app.assistant_panel.notice,
+            Some(panel_input::Notice::FollowUpInvalid)
+        );
+        assert_eq!(app.assistant_sequence, preview);
+        assert!(app.assistant_panel.clarification.is_none());
+        let turns = &app.assistant_panel.conversation.turns;
+        assert_eq!(turns.len(), 2);
+        let turn = turns.back().expect("choice");
+        assert_eq!(
+            turn.rows_with_reply(&app).1,
+            crate::i18n::tr("assistant.notice_follow_up_invalid")
+        );
+        panel_input::cancel_pending(&mut app);
+        assert!(app.assistant_panel.last_batch.is_none());
+        check_title(&app, id, 40.0, 24.0);
+        check_title(&app, other, 40.0, 24.0);
+
+        app.assistant_panel.input = "放大".into();
+        assert_eq!(
+            panel_input::submit(&mut app),
+            SubmitOutcome::NeedsClarification
+        );
+        assert_eq!(
+            panel_input::choose(&mut app, ClarifyChoice::FontSize),
+            ClarifyOutcome::Previewed { steps: 1 }
+        );
+        assert_eq!(
+            panel_input::apply_current(&mut app),
+            ApplyOutcome::Applied { steps: 1, count: 2 }
+        );
+        check_title(&app, id, 40.0, 28.8);
+        check_title(&app, other, 40.0, 28.8);
+    }
+
+    #[test]
+    fn a_direct_move_clears_a_folded_question_about_another_title() {
+        let mut app = App::headless();
+        let second = title(&mut app);
+        let first = title(&mut app);
+        let card = WorkflowCard::for_template(WorkflowTemplate::TitleUpFontScale);
+        stage_workflow(&mut app, card).expect("preview");
+        assert_eq!(
+            panel_input::apply_current(&mut app),
+            ApplyOutcome::Applied { steps: 2, count: 1 }
+        );
+        app.assistant_panel.input = "再放大".into();
+        assert_eq!(
+            panel_input::submit(&mut app),
+            SubmitOutcome::NeedsClarification
+        );
+        let action = panel_input::box_action(
+            egui::Key::Escape,
+            egui::Modifiers::NONE,
+            panel_input::BoxContext {
+                overlay_open: true,
+                ..Default::default()
+            },
+        );
+        let ctx = crate::theme::ui_context();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            super::super::escape::handle(&mut app, ui.ctx(), None, action);
+        });
+        out.textures_delta.clear();
+        let question = app.assistant_panel.clarification.as_ref().expect("question");
+        assert!(!question.overlay_open);
+
+        app.assistant_panel.input = "new draft".into();
+        app.select(vec![second]);
+        let direction = MoveDirection::Down;
+        let moved = crate::assistant::movement::apply(&mut app, direction, 2.0).expect("move");
+        crate::assistant::preview::cancel(&mut app);
+        panel_input::remember_move_applied(&mut app, direction, 2.0, moved);
+        assert!(app.assistant_panel.clarification.is_none());
+        assert_eq!(
+            panel_input::choose(&mut app, ClarifyChoice::FontSize),
+            ClarifyOutcome::Failed(crate::assistant::sequence::SequenceError::Empty)
+        );
+        assert_eq!(app.assistant_panel.input, "new draft");
+        assert!(app.assistant_sequence.is_none());
+        let batch = app.assistant_panel.last_batch.as_ref().expect("new move");
+        assert!(batch.applied && batch.still_valid(&app));
+        assert_eq!(batch.ids, vec![second]);
+        check_title(&app, first, 43.0, 28.8);
+        check_title(&app, second, 38.0, 24.0);
+    }
+
+    #[test]
+    fn page_scope_cannot_revive_a_deselected_card_target() {
+        let mut app = App::headless();
+        let id = title(&mut app);
+        app.assistant_panel.scope = Scope::Page;
+        let card = WorkflowCard::for_template(WorkflowTemplate::TitleUpFontScale);
+        stage_workflow(&mut app, card).expect("preview");
+        assert_eq!(
+            panel_input::apply_current(&mut app),
+            ApplyOutcome::Applied { steps: 2, count: 1 }
+        );
+        app.select(vec![]);
+        app.assistant_panel.input = "再往下 2 毫米".into();
+        assert_eq!(panel_input::submit(&mut app), SubmitOutcome::FollowUpInvalid);
+        assert!(app.assistant_sequence.is_none());
+        assert_eq!(app.assistant_panel.input, "再往下 2 毫米");
+        assert_eq!(app.assistant_panel.scope, Scope::Page);
+        check_title(&app, id, 43.0, 28.8);
+    }
+
+    #[test]
     fn a_card_follow_up_does_not_append_to_an_earlier_session() {
-        use crate::assistant::panel_input::SubmitOutcome;
         use crate::assistant::sessions::{submit, Summary};
 
         let mut app = App::headless();

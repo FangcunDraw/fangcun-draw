@@ -240,6 +240,8 @@ impl ClarifyChoice {
 pub enum ClarifyOutcome {
     /// A font-size preview was built; the original is still untouched.
     Previewed { steps: usize },
+    /// The previous targets are no longer valid for this follow-up.
+    FollowUpInvalid,
     /// Scaling an object's own size is not offered locally yet.
     ObjectSizeUnsupported,
     /// The preview could not be built (for example, no text selected).
@@ -294,34 +296,17 @@ pub fn choose(app: &mut App, choice: ClarifyChoice) -> ClarifyOutcome {
     let Some(clarification) = app.assistant_panel.clarification.take() else {
         return ClarifyOutcome::Failed(SequenceError::Empty);
     };
-    app.assistant_panel.input.clear();
+    // The ambiguous instruction was already consumed. Keep any newer draft.
     let started = web_time::Instant::now();
     let outcome = match choice {
         ClarifyChoice::FontSize => {
             let intent = Intent::ScaleFont {
                 factor: clarification.direction.factor(),
             };
-            match sequence::build_for(app, app.assistant_panel.scope, &[intent]) {
-                Ok(preview) => {
-                    let steps = preview.len();
-                    let ids = ids_of(&preview);
-                    app.assistant_preview = None;
-                    app.assistant_sequence = Some(preview);
-                    app.assistant_panel.last_batch = Some(LastBatch {
-                        instance: app.engine.instance(),
-                        revision: app.engine.revision(),
-                        page: app.page,
-                        ids,
-                        intents: vec![intent],
-                        applied: false,
-                    });
-                    app.assistant_panel.notice = None;
-                    ClarifyOutcome::Previewed { steps }
-                }
-                Err(error) => {
-                    app.assistant_panel.notice = Some(Notice::Sequence(error));
-                    ClarifyOutcome::Failed(error)
-                }
+            match stage_intents(app, vec![intent], is_follow_up(&clarification.text)) {
+                Staged::Previewed { steps, .. } => ClarifyOutcome::Previewed { steps },
+                Staged::FollowUpInvalid => ClarifyOutcome::FollowUpInvalid,
+                Staged::Failed(error) => ClarifyOutcome::Failed(error),
             }
         }
         ClarifyChoice::ObjectSize => {
@@ -342,6 +327,8 @@ pub struct LastBatch {
     /// Revision at preview time or immediately after the last successful apply.
     pub revision: u64,
     pub page: tracedraw_core::PageId,
+    /// Cards and exact moves target the selection even when the input box targets a page.
+    pub(crate) scope: scope::Scope,
     /// The objects the batch acts on.
     pub ids: Vec<ShapeId>,
     /// The intents of the batch, merged when a pending preview continues.
@@ -351,14 +338,13 @@ pub struct LastBatch {
 }
 
 impl LastBatch {
-    /// Whether the batch's targets still hold in `app`: the same drawing,
-    /// every object still on the page and the same selection. A new
-    /// document has another instance, so it never inherits the old
-    /// document's object references.
+    /// Check the same drawing, revision, page and targets in the original scope.
+    /// A new document has another instance and cannot inherit the old targets.
     pub fn still_valid(&self, app: &App) -> bool {
         if app.engine.instance() != self.instance
             || app.engine.revision() != self.revision
             || app.page != self.page
+            || (self.scope != scope::Scope::Selection && self.scope != app.assistant_panel.scope)
         {
             return false;
         }
@@ -372,7 +358,7 @@ impl LastBatch {
         {
             return false;
         }
-        same_selection(&app.assistant_panel.scope.ids(app), &self.ids)
+        same_selection(&self.scope.ids(app), &self.ids)
     }
 }
 
@@ -734,58 +720,46 @@ fn submit_inner(app: &mut App) -> SubmitOutcome {
 
     let follow = is_follow_up(&text);
     app.assistant_panel.sessions.parsed(follow, &intents);
-    if follow {
-        let Some(last) = app.assistant_panel.last_batch.clone() else {
-            app.assistant_panel.notice = Some(Notice::FollowUpInvalid);
-            return SubmitOutcome::FollowUpInvalid;
-        };
-        if !last.still_valid(app) {
-            app.assistant_panel.notice = Some(Notice::FollowUpInvalid);
-            return SubmitOutcome::FollowUpInvalid;
-        }
-        let (combined, merged) = if last.applied {
-            // Applied: start from the current state.
-            (intents, false)
-        } else {
-            // Pending: merge with the preview the user is looking at.
-            if !pending_preview_valid(app, &last) {
-                app.assistant_panel.notice = Some(Notice::FollowUpInvalid);
-                return SubmitOutcome::FollowUpInvalid;
-            }
-            (merge_intents(&last.intents, &intents), true)
-        };
-        if combined.is_empty() {
-            cancel_pending(app);
+    match stage_intents(app, intents, follow) {
+        Staged::Previewed { steps, merged } => {
             app.assistant_panel.input.clear();
-            app.assistant_panel.notice = None;
-            return SubmitOutcome::Previewed { steps: 0, merged };
+            SubmitOutcome::Previewed { steps, merged }
         }
-        return match sequence::build_for(app, app.assistant_panel.scope, &combined) {
-            Ok(preview) => {
-                let steps = preview.len();
-                let ids = ids_of(&preview);
-                app.assistant_preview = None;
-                app.assistant_sequence = Some(preview);
-                app.assistant_panel.last_batch = Some(LastBatch {
-                    instance: app.engine.instance(),
-                    revision: app.engine.revision(),
-                    page: app.page,
-                    ids,
-                    intents: combined,
-                    applied: false,
-                });
-                app.assistant_panel.notice = None;
-                app.assistant_panel.input.clear();
-                SubmitOutcome::Previewed { steps, merged }
-            }
-            Err(error) => {
-                app.assistant_panel.notice = Some(Notice::Sequence(error));
-                SubmitOutcome::Failed(error)
-            }
+        Staged::FollowUpInvalid => SubmitOutcome::FollowUpInvalid,
+        Staged::Failed(error) => SubmitOutcome::Failed(error),
+    }
+}
+
+enum Staged {
+    Previewed { steps: usize, merged: bool },
+    FollowUpInvalid,
+    Failed(SequenceError),
+}
+
+// A clarification can outlive the selection. Recheck the targets when the
+// user chooses an option, just as for a fully specified follow-up.
+fn stage_intents(app: &mut App, intents: Vec<Intent>, follow: bool) -> Staged {
+    let (scope, intents, merged) = if follow {
+        let Some(last) = app.assistant_panel.last_batch.as_ref().filter(|last| {
+            last.still_valid(app) && (last.applied || pending_preview_valid(app, last))
+        }) else {
+            app.assistant_panel.notice = Some(Notice::FollowUpInvalid);
+            return Staged::FollowUpInvalid;
         };
+        if last.applied {
+            (last.scope, intents, false)
+        } else {
+            (last.scope, merge_intents(&last.intents, &intents), true)
+        }
+    } else {
+        (app.assistant_panel.scope, intents, false)
+    };
+    if merged && intents.is_empty() {
+        cancel_pending(app);
+        return Staged::Previewed { steps: 0, merged };
     }
 
-    match sequence::build_for(app, app.assistant_panel.scope, &intents) {
+    match sequence::build_for(app, scope, &intents) {
         Ok(preview) => {
             let steps = preview.len();
             let ids = ids_of(&preview);
@@ -795,20 +769,17 @@ fn submit_inner(app: &mut App) -> SubmitOutcome {
                 instance: app.engine.instance(),
                 revision: app.engine.revision(),
                 page: app.page,
+                scope,
                 ids,
                 intents,
                 applied: false,
             });
             app.assistant_panel.notice = None;
-            app.assistant_panel.input.clear();
-            SubmitOutcome::Previewed {
-                steps,
-                merged: false,
-            }
+            Staged::Previewed { steps, merged }
         }
         Err(error) => {
             app.assistant_panel.notice = Some(Notice::Sequence(error));
-            SubmitOutcome::Failed(error)
+            Staged::Failed(error)
         }
     }
 }
@@ -964,6 +935,7 @@ pub fn remember_move_preview(app: &mut App) {
         instance: app.engine.instance(),
         revision: app.engine.revision(),
         page: app.page,
+        scope: scope::Scope::Selection,
         ids,
         intents: vec![intent],
         applied: false,
@@ -981,10 +953,12 @@ pub fn remember_move_applied(
     let ids = app.selection.clone();
     app.assistant_sequence = None;
     app.assistant_panel.conversation.skipped();
+    app.assistant_panel.clarification = None;
     app.assistant_panel.last_batch = Some(LastBatch {
         instance: app.engine.instance(),
         revision: app.engine.revision(),
         page: app.page,
+        scope: scope::Scope::Selection,
         ids,
         intents: vec![Intent::Move {
             direction,
@@ -1472,6 +1446,31 @@ mod tests {
         assert!((bounds(&app, id).y0 - 15.0).abs() < 0.01);
         app.assistant_panel.input = "再往上 2 毫米".to_string();
         assert_eq!(submit(&mut app), SubmitOutcome::FollowUpInvalid);
+    }
+
+    #[test]
+    fn a_typed_page_follow_up_still_moves_the_whole_page() {
+        let mut app = App::headless();
+        let first = rect(&mut app);
+        let second = rect(&mut app);
+        app.select(vec![first]);
+        app.assistant_panel.scope = scope::Scope::Page;
+        app.assistant_panel.input = "上移 3 毫米".into();
+        assert!(matches!(submit(&mut app), SubmitOutcome::Previewed { .. }));
+        app.select(vec![second]);
+        app.assistant_panel.input = "再往上 2 毫米".into();
+        assert_eq!(
+            submit(&mut app),
+            SubmitOutcome::Previewed { steps: 1, merged: true }
+        );
+        assert_eq!(
+            apply_current(&mut app),
+            ApplyOutcome::Applied { steps: 1, count: 2 }
+        );
+        assert_eq!(app.selection, vec![second]);
+        for id in [first, second] {
+            assert!((bounds(&app, id).y0 - 15.0).abs() < 0.01);
+        }
     }
 
     #[test]
