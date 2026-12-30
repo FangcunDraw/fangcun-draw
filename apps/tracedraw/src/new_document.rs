@@ -115,6 +115,12 @@ pub struct SavedPreset {
     pub values: PresetValues,
 }
 
+/// A name alone cannot distinguish the Web destination from a saved "web".
+enum PresetChoice {
+    BuiltIn(Destination),
+    Saved(usize),
+}
+
 /// The dialog's last used settings, kept in the settings file so the next
 /// drawing (with or without the dialog) starts from them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,6 +128,9 @@ pub struct SavedPreset {
 pub struct NewDocSettings {
     /// A built-in preset id, a saved preset's name, or [`CUSTOM`].
     pub preset: String,
+    /// Confirm the saved row against its name and values before using it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_preset_index: Option<usize>,
     pub pages: u32,
     pub bleed_mm: f64,
     /// Most recently created trim sizes in millimetres, orientation included.
@@ -140,6 +149,7 @@ impl Default for NewDocSettings {
     fn default() -> Self {
         NewDocSettings {
             preset: Destination::Default.id().into(),
+            saved_preset_index: None,
             pages: 1,
             bleed_mm: 0.0,
             recent_sizes: Vec::new(),
@@ -233,38 +243,55 @@ impl NewDocSettings {
         doc
     }
 
-    /// The values a preset name stands for, if it names one.
-    fn preset_values(&self, name: &str) -> Option<PresetValues> {
+    fn matches_builtin(&self) -> bool {
         Destination::ALL
             .iter()
-            .find(|d| d.id() == name)
-            .map(|d| d.values())
-            .or_else(|| {
-                self.saved_presets
-                    .iter()
-                    .find(|p| p.name == name)
-                    .map(|p| p.values.clone())
-            })
+            .any(|d| d.id() == self.preset && d.values() == self.values)
     }
 
-    fn preset_label(&self, name: &str) -> String {
+    fn preset_label(&self) -> String {
+        if self.selected_saved_index().is_some() {
+            return self.preset.clone();
+        }
         Destination::ALL
             .iter()
-            .find(|d| d.id() == name)
+            .find(|d| d.id() == self.preset)
             .map(|d| d.label())
             .unwrap_or_else(|| {
-                if name == CUSTOM {
+                if self.preset == CUSTOM {
                     tr("newdoc.preset_custom")
                 } else {
-                    name.to_string()
+                    self.preset.clone()
                 }
             })
     }
 
+    fn selected_saved_index(&self) -> Option<usize> {
+        let index = self.saved_preset_index?;
+        let p = self.saved_presets.get(index)?;
+        (p.name == self.preset && p.values == self.values).then_some(index)
+    }
+
+    /// An order or an edit is a custom choice, even when a saved preset
+    /// called "Custom" happens to have exactly the same dimensions.
+    pub(crate) fn mark_custom(&mut self) {
+        self.preset = CUSTOM.into();
+        self.saved_preset_index = None;
+    }
+
+    fn delete_saved_preset(&mut self) {
+        if let Some(index) = self.selected_saved_index() {
+            self.saved_presets.remove(index);
+            self.mark_custom();
+        }
+    }
+
     /// After an edit: the preset still applies only if every value matches.
     fn refresh_preset(&mut self) {
-        if self.preset_values(&self.preset).as_ref() != Some(&self.values) {
-            self.preset = CUSTOM.into();
+        if self.selected_saved_index().is_none()
+            && (self.saved_preset_index.is_some() || !self.matches_builtin())
+        {
+            self.mark_custom();
         }
     }
 }
@@ -287,11 +314,24 @@ pub struct NewDocState {
 
 impl NewDocState {
     pub fn from_settings(settings: &NewDocSettings, name: String) -> Self {
+        let mut settings = settings.clone();
+        // Old files used the raw name. Recover a colliding saved choice
+        // only when the values distinguish it from the built-in.
+        settings.saved_preset_index = settings.selected_saved_index();
+        if settings.saved_preset_index.is_none()
+            && settings.preset != CUSTOM
+            && !settings.matches_builtin()
+        {
+            settings.saved_preset_index = settings
+                .saved_presets
+                .iter()
+                .position(|p| p.name == settings.preset && p.values == settings.values);
+        }
         NewDocState {
             name,
-            settings: settings.clone(),
             dont_show: false,
             color_settings_open: settings.color_settings_open,
+            settings,
             saving_preset: None,
             found: None,
             focus_width: true,
@@ -342,11 +382,22 @@ impl NewDocState {
         }
     }
 
-    fn apply_preset(&mut self, name: &str) {
-        if let Some(values) = self.settings.preset_values(name) {
-            self.settings.values = values;
+    fn apply_preset(&mut self, choice: &PresetChoice) {
+        let settings = &mut self.settings;
+        match *choice {
+            PresetChoice::BuiltIn(d) => {
+                settings.preset = d.id().into();
+                settings.values = d.values();
+                settings.saved_preset_index = None;
+            }
+            PresetChoice::Saved(index) => {
+                if let Some(p) = settings.saved_presets.get(index) {
+                    settings.preset = p.name.clone();
+                    settings.values = p.values.clone();
+                    settings.saved_preset_index = Some(index);
+                }
+            }
         }
-        self.settings.preset = name.to_string();
     }
 
     /// Drop pending typed dimensions before a size or preset is applied
@@ -523,6 +574,7 @@ fn dialog_with_help(
                 if let Some(n) = done {
                     let values = st.settings.values.clone();
                     st.settings.saved_presets.retain(|p| p.name != n);
+                    st.settings.saved_preset_index = Some(st.settings.saved_presets.len());
                     st.settings.saved_presets.push(SavedPreset {
                         name: n.clone(),
                         values,
@@ -763,6 +815,7 @@ pub fn create(app: &mut App, st: &NewDocState) {
             .unwrap_or_else(|| CUSTOM.into());
         saved.refresh_preset();
     }
+    saved.saved_preset_index = saved.selected_saved_index();
     saved.remember_size(size);
     app.settings.new_document = saved;
     if st.dont_show {
@@ -771,29 +824,36 @@ pub fn create(app: &mut App, st: &NewDocState) {
 }
 
 fn preset_row(ui: &mut Ui, st: &mut NewDocState, rect: egui::Rect, menu_at: egui::Pos2) {
-    let current = st.settings.preset_label(&st.settings.preset);
+    let current = st.settings.preset_label();
+    let selected = st.settings.selected_saved_index();
     let mut chosen = None;
     let combo_rect = rect;
     crate::ui::chrome::combo(ui, "newdoc_preset", rect, current, |ui| {
         for d in Destination::ALL {
             if ui
-                .selectable_label(st.settings.preset == d.id(), d.label())
+                .selectable_label(selected.is_none() && st.settings.preset == d.id(), d.label())
                 .clicked()
             {
-                chosen = Some(d.id().to_string());
+                chosen = Some(PresetChoice::BuiltIn(d));
             }
         }
-        for p in &st.settings.saved_presets {
+        if !st.settings.saved_presets.is_empty() {
+            ui.separator();
+        }
+        for (index, p) in st.settings.saved_presets.iter().enumerate() {
             if ui
-                .selectable_label(st.settings.preset == p.name, &p.name)
+                .selectable_label(selected == Some(index), &p.name)
                 .clicked()
             {
-                chosen = Some(p.name.clone());
+                chosen = Some(PresetChoice::Saved(index));
             }
         }
         ui.add_enabled(
             false,
-            crate::ui::btn_icons::Ib::selectable(st.settings.preset == CUSTOM, "newdoc.preset_custom"),
+            crate::ui::btn_icons::Ib::selectable(
+                selected.is_none() && st.settings.preset == CUSTOM,
+                "newdoc.preset_custom",
+            ),
         );
     });
     if let Some(name) = chosen {
@@ -830,15 +890,9 @@ fn preset_row(ui: &mut Ui, st: &mut NewDocState, rect: egui::Rect, menu_at: egui
                 if crate::ui::menus::item(ui, "newdoc.save_preset", "", true) {
                     st.saving_preset = Some(String::new());
                 }
-                let saved = st
-                    .settings
-                    .saved_presets
-                    .iter()
-                    .any(|p| p.name == st.settings.preset);
+                let saved = st.settings.selected_saved_index().is_some();
                 if crate::ui::menus::item(ui, "newdoc.delete_preset", "", saved) {
-                    let name = st.settings.preset.clone();
-                    st.settings.saved_presets.retain(|p| p.name != name);
-                    st.settings.preset = CUSTOM.into();
+                    st.settings.delete_saved_preset();
                 }
             })
         });
@@ -1375,7 +1429,7 @@ mod tests {
         let ctx = crate::theme::ui_context();
         let mut app = App::headless();
         let mut st = NewDocState::from_settings(&NewDocSettings::default(), "Mixed".into());
-        st.apply_preset("web");
+        st.apply_preset(&PresetChoice::BuiltIn(Destination::Web));
         let mut frame = |events| wizard_frame(&ctx, &mut app, &mut st, events);
         frame(vec![]);
         frame(vec![]);
@@ -1568,7 +1622,7 @@ mod tests {
         st.settings.values.dpi = 600.0;
         st.settings.refresh_preset();
         assert_eq!(st.settings.preset, CUSTOM);
-        st.apply_preset("web");
+        st.apply_preset(&PresetChoice::BuiltIn(Destination::Web));
         assert_eq!(st.settings.values.units, "px");
         assert!(st.settings.values.rgb);
         assert_eq!(st.settings.values.dpi, 72.0);
@@ -1782,6 +1836,176 @@ mod tests {
     }
 
     #[test]
+    fn saving_and_reselecting_web_creates_the_saved_size_not_the_builtin() {
+        let mut app = App::headless();
+        let mut st = NewDocState::from_settings(&NewDocSettings::default(), "Card".into());
+        st.recall_size([90., 54.], &[]);
+        st.saving_preset = Some(" web ".into());
+        let ok = tr("dialog.ok");
+        assert_eq!(press_enter(&mut app, &mut st, Some(&ok)), (false, false));
+        let saved = &st.settings.saved_presets[0];
+        assert_eq!(saved.name, "web");
+        assert_eq!(st.settings.preset, "web");
+        assert_eq!(st.settings.preset_label(), "web");
+
+        st.apply_preset(&PresetChoice::BuiltIn(Destination::Web));
+        assert_eq!(st.settings.values, Destination::Web.values());
+        assert_eq!(st.settings.selected_saved_index(), None);
+        st.settings.delete_saved_preset();
+        assert_eq!(st.settings.saved_presets.len(), 1);
+        st.apply_preset(&PresetChoice::Saved(0));
+        st.settings.refresh_preset();
+        assert_eq!(st.settings.selected_saved_index(), Some(0));
+        create(&mut app, &st);
+        assert_eq!(app.page_size(), Size::new(90., 54.));
+        assert_eq!(app.units, Units::Millimeters);
+        assert_eq!(app.settings.new_document.recent_sizes, vec![[90., 54.]]);
+
+        let json = serde_json::to_string(&app.settings.new_document).unwrap();
+        let loaded = serde_json::from_str(&json).unwrap();
+        let mut next = NewDocState::from_settings(&loaded, "Next".into());
+        assert_eq!(next.settings.preset, "web");
+        assert_eq!(next.settings.selected_saved_index(), Some(0));
+        next.settings.delete_saved_preset();
+        assert!(next.settings.saved_presets.is_empty());
+        assert_eq!(next.settings.preset, CUSTOM);
+        next.apply_preset(&PresetChoice::BuiltIn(Destination::Web));
+        assert_eq!(next.settings.values, Destination::Web.values());
+    }
+
+    #[test]
+    fn old_preset_names_and_custom_stay_independently_selectable() {
+        let mut settings = NewDocSettings::default();
+        for (i, name) in ["web", "saved:web", CUSTOM, "rgb", "cmyk", "default"]
+            .into_iter()
+            .enumerate()
+        {
+            let values = PresetValues {
+                width_mm: 90. + i as f64,
+                height_mm: 54.,
+                page_size: CUSTOM.into(),
+                ..Default::default()
+            };
+            settings.saved_presets.push(SavedPreset {
+                name: name.into(),
+                values,
+            });
+        }
+        // An old literal "saved:web" remains distinct even with identical values.
+        settings.saved_presets[1].values = settings.saved_presets[0].values.clone();
+        // Older settings kept the raw name of the saved preset.
+        settings.preset = "web".into();
+        settings.values = settings.saved_presets[0].values.clone();
+        let mut st = NewDocState::from_settings(&settings, "Card".into());
+        assert_eq!(st.settings.selected_saved_index(), Some(0));
+        for d in Destination::ALL {
+            st.apply_preset(&PresetChoice::BuiltIn(d));
+            assert_eq!(st.settings.values, d.values());
+            assert_eq!(st.settings.selected_saved_index(), None);
+        }
+        for (i, saved) in settings.saved_presets.iter().enumerate() {
+            st.apply_preset(&PresetChoice::Saved(i));
+            assert_eq!(st.settings.preset_label(), saved.name);
+            assert_eq!(st.settings.values, saved.values);
+            assert_eq!(st.settings.selected_saved_index(), Some(i));
+        }
+        st.recall_size([120., 100.], &[]);
+        assert_eq!(st.settings.preset, CUSTOM);
+        assert_eq!(st.settings.selected_saved_index(), None);
+        st.settings.delete_saved_preset();
+        assert_eq!(st.settings.saved_presets, settings.saved_presets);
+    }
+
+    #[test]
+    fn identical_legacy_web_choices_require_reselecting_the_saved_row_to_delete() {
+        let settings = NewDocSettings {
+            preset: "web".into(),
+            values: Destination::Web.values(),
+            saved_presets: vec![SavedPreset {
+                name: "web".into(),
+                values: Destination::Web.values(),
+            }],
+            ..Default::default()
+        };
+        let mut st = NewDocState::from_settings(&settings, "Web".into());
+        assert_eq!(st.settings.selected_saved_index(), None);
+        st.settings.delete_saved_preset();
+        assert_eq!(st.settings.saved_presets, settings.saved_presets);
+        st.apply_preset(&PresetChoice::Saved(0));
+        let mut next = NewDocState::from_settings(&st.settings, "Web".into());
+        assert_eq!(next.settings.selected_saved_index(), Some(0));
+        // A quick-start order replaces the name and size outside the picker.
+        next.settings.mark_custom();
+        next.settings.values.width_mm = 100.;
+        next.settings.delete_saved_preset();
+        assert_eq!(next.settings.saved_presets, settings.saved_presets);
+        st.settings.delete_saved_preset();
+        assert!(st.settings.saved_presets.is_empty());
+    }
+
+    #[test]
+    fn creating_an_order_of_the_same_size_releases_a_saved_custom_preset() {
+        use egui::accesskit::{Action, ActionRequest, Role, TreeId};
+        let mut app = App::headless();
+        let mut st = NewDocState::from_settings(&NewDocSettings::default(), "Card".into());
+        st.settings.saved_presets.push(SavedPreset {
+            name: CUSTOM.into(),
+            values: PresetValues {
+                width_mm: 90.,
+                height_mm: 54.,
+                page_size: CUSTOM.into(),
+                ..Default::default()
+            },
+        });
+        st.apply_preset(&PresetChoice::Saved(0));
+        assert_eq!(st.settings.selected_saved_index(), Some(0));
+        app.settings.new_document = st.settings;
+        app.welcome_tab = crate::app::WelcomeTab::GetStarted;
+        app.quick.editing = true;
+        app.quick.draft.width_mm = 90;
+        app.quick.draft.height_mm = 54;
+
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let mut frame = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400., 900.),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| crate::ui::welcome::welcome_screen(&mut app, ui));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.unwrap()
+        };
+        frame(vec![]);
+        let tree = frame(vec![]);
+        let label = tr("welcome.create_order");
+        let create = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(label.as_str()))
+            .expect("Create to size")
+            .0;
+        frame(vec![egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target_node: create,
+            target_tree: TreeId::ROOT,
+            data: None,
+        })]);
+        let crate::ui::dialogs::Dialog::NewDocument(order) = &mut app.dialog else {
+            panic!("order should open the wizard");
+        };
+        assert_eq!(order.settings.preset, CUSTOM);
+        assert_eq!(order.settings.values, app.settings.new_document.values);
+        assert_eq!(order.settings.saved_preset_index, None);
+        order.settings.delete_saved_preset();
+        assert_eq!(order.settings.saved_presets, app.settings.new_document.saved_presets);
+    }
+
+    #[test]
     fn enter_still_creates_from_width_no_focus_and_the_dialog_ok() {
         let ok = tr("dialog.ok");
         for (focus_width, label) in [(true, None), (false, None), (false, Some(ok.as_str()))] {
@@ -1900,7 +2124,7 @@ mod tests {
         let before = app.docs.len();
         let mut st =
             NewDocState::from_settings(&app.settings.new_document, app.peek_untitled_name());
-        st.apply_preset("web");
+        st.apply_preset(&PresetChoice::BuiltIn(Destination::Web));
         st.dont_show = true;
         create(&mut app, &st);
         assert_eq!(app.docs.len(), before + 1);
