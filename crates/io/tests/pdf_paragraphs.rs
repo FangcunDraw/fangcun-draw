@@ -82,6 +82,26 @@ fn flow_of(s: &Shape) -> Option<String> {
         .map(|(_, v)| v.clone())
 }
 
+/// The recorded run (bundled Selawik Regular, 11 pt, first frame 22 mm
+/// high, second frame on page 2), in millimetres:
+///
+/// ```text
+/// sample                width  room   next word  word    space  need    chained
+/// original a PDF          95   5.984  published  16.796  1.063  17.859  yes
+/// original a PDF         100   8.113  from.       9.021  1.063  10.084  no
+/// original a PDF         105   2.158  body        8.718  1.063   9.781  yes
+/// modified a PDF file     95   5.685  was         6.425  1.063   7.488  yes
+/// modified a PDF file    100  10.984  published  16.796  1.063  17.859  yes
+/// modified a PDF file    105   2.158  body        8.718  1.063   9.781  yes
+/// ```
+///
+/// Every case is full by the published geometry, yet the original text at
+/// 100 mm comes back unchained. The reader decides with the block's own
+/// width (`links_between`: `a.left() + a.width() - a.last().right` against
+/// `(0.65 letters + 0.35) em`), which the published frame width does not
+/// predict, so the frame width alone cannot tell a real continuation from
+/// two short paragraphs here. That limit is why the link is recorded
+/// rather than required; the control below covers the must-not direction.
 #[test]
 fn text_flowing_over_a_page_comes_back_as_linked_frames() {
     // Both samples at three first-frame widths. Every case keeps its
@@ -101,8 +121,6 @@ fn text_flowing_over_a_page_comes_back_as_linked_frames() {
         }
     }
     println!("{table}");
-    // Temporary: dump the recorded table into the CI log.
-    panic!("RECORDED TABLE\n{table}");
 }
 
 fn check_linked_frames(label: &str, text: &str, width: f64) -> String {
