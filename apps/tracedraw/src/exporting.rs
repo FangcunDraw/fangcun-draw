@@ -23,6 +23,7 @@ pub struct Exporting {
     pub started: web_time::Instant,
     completed_at: Option<(usize, std::time::Duration)>,
     cancelled: Arc<AtomicBool>,
+    ignore_escape_until_release: bool,
     cancel_button: Option<egui::Id>,
     cancel_press: Option<(egui::Pos2, f64)>,
     picture_button: Option<(u64, egui::Id)>,
@@ -54,6 +55,7 @@ impl Exporting {
             started: web_time::Instant::now(),
             completed_at: None,
             cancelled,
+            ignore_escape_until_release: false,
             cancel_button: None,
             cancel_press: None,
             picture_button: None,
@@ -96,20 +98,32 @@ impl Exporting {
 
     /// Escape also works before the progress window appears.
     fn cancel_on_escape(&mut self, raw: &egui::RawInput) -> bool {
-        if raw.events.iter().any(|event| {
-            matches!(
-                event,
-                egui::Event::Key {
-                    key: egui::Key::Escape,
-                    pressed: true,
-                    ..
-                }
-            )
-        }) {
-            self.request_cancel();
-            return true;
+        let mut cancel = false;
+        for event in &raw.events {
+            let egui::Event::Key {
+                key: egui::Key::Escape,
+                pressed,
+                repeat,
+                modifiers,
+                ..
+            } = event else {
+                continue;
+            };
+            // Before egui processes the frame, a held key may arrive as
+            // ordinary presses. Releasing Shift first must not turn a
+            // shortcut into a fresh Escape.
+            if !*pressed {
+                self.ignore_escape_until_release = false;
+            } else if *repeat || !modifiers.is_none() {
+                self.ignore_escape_until_release = true;
+            } else if !self.ignore_escape_until_release {
+                cancel = true;
+            }
         }
-        false
+        if cancel {
+            self.request_cancel();
+        }
+        cancel
     }
 
     /// Match press and release on the same visible control, even across frames.
@@ -121,14 +135,17 @@ impl Exporting {
         press: &mut Option<(egui::Pos2, f64)>,
     ) -> bool {
         use egui::{Event, Key, PointerButton};
-        let Some(button) = id.and_then(|id| ctx.read_response(id)) else {
+        // This runs before begin_pass. read_response can still prefer the
+        // hidden sizing pass over the button the user actually saw.
+        let Some(button) = id.and_then(|id| ctx.viewport(|v| v.prev_pass.widgets.get(id).copied()))
+        else {
             *press = None;
             return false;
         };
         let hit = |pos| {
             button.interact_rect.contains(pos) && ctx.layer_id_at(pos) == Some(button.layer_id)
         };
-        if !raw.focused || !button.enabled() || !hit(button.interact_rect.center()) {
+        if !button.enabled || !hit(button.interact_rect.center()) {
             *press = None;
             return false;
         }
@@ -167,10 +184,6 @@ impl Exporting {
                         *press = None;
                     }
                 }
-                Event::WindowFocused(false) => {
-                    *press = None;
-                    return false;
-                }
                 Event::PointerGone
                 | Event::Touch {
                     phase: egui::TouchPhase::Cancel,
@@ -182,7 +195,12 @@ impl Exporting {
                     repeat: false,
                     modifiers,
                     ..
-                } if modifiers.is_none() && button.has_focus() => return true,
+                } if modifiers.is_none()
+                    && ctx.input(|i| i.focused)
+                    && ctx.memory(|m| m.has_focus(button.id)) =>
+                {
+                    return true;
+                }
                 Event::AccessKitActionRequest(action)
                     if action.target_node == button.id.accesskit_id()
                         && action.target_tree == egui::accesskit::TreeId::ROOT
@@ -233,7 +251,17 @@ pub(crate) fn handle_cancel_input(
     let Some(job) = &mut app.exporting else {
         return;
     };
-    if job.cancel_on_escape(raw) {
+    // Check the whole frame before Escape or Tab can bypass a focus loss.
+    let lost_focus = !raw.focused
+        || raw
+            .events
+            .iter()
+            .any(|e| matches!(e, egui::Event::WindowFocused(false)));
+    if lost_focus {
+        // The key release may go to the newly focused window.
+        job.ignore_escape_until_release = false;
+    }
+    if lost_focus || job.cancel_on_escape(raw) {
         job.cancel_press = None;
         job.picture_press = None;
         return;
@@ -245,7 +273,7 @@ pub(crate) fn handle_cancel_input(
     // Process the keys on each side of Tab with their own focus, even
     // when the OS delivers both Tab and Enter in a single input frame.
     let tab = |event: &egui::Event| {
-        picture.is_some() && raw.focused && matches!(
+        picture.is_some() && matches!(
             event,
             egui::Event::Key { key: egui::Key::Tab, pressed: true, repeat: false, modifiers, .. }
                 if modifiers.is_none() || *modifiers == egui::Modifiers::SHIFT
@@ -461,6 +489,7 @@ mod tests {
             started: web_time::Instant::now(),
             completed_at: None,
             cancelled: Arc::new(AtomicBool::new(false)),
+            ignore_escape_until_release: false,
             cancel_button: None,
             cancel_press: None,
             picture_button: None,
@@ -668,7 +697,7 @@ mod tests {
         frame(&ctx, &mut app, vec![]);
         let (batch, id) = app.exporting.as_ref().unwrap().picture_button.unwrap();
         let started = app.ai_image.generation_started;
-        let pos = ctx.read_response(id).unwrap().interact_rect.center();
+        let pos = ctx.viewport(|v| v.prev_pass.widgets.get(id).unwrap().interact_rect.center());
         frame(&ctx, &mut app, vec![primary(pos, true)]);
         assert!(app.exporting.as_ref().unwrap().picture_press.is_some());
         app.ai_image_cancel();
@@ -683,6 +712,83 @@ mod tests {
         let export = app.exporting.as_ref().unwrap();
         assert!(!export.cancelled.load(Ordering::Relaxed));
         assert!(export.picture_button.is_none());
+    }
+
+    #[test]
+    fn losing_focus_disarms_both_cancel_buttons_before_escape_or_tab() {
+        use crate::i18n::tr;
+        use egui::{Event, Key, Modifiers};
+        let ctx = crate::theme::ui_context();
+        let mut app = crate::app::App::headless();
+        start_pictures(&mut app);
+        app.exporting = Some(visible_job(2));
+        frame(&ctx, &mut app, vec![]);
+        let out = render(&ctx, &mut app, vec![], 720.0);
+        let export_label = format!("{} · {} (Esc)", tr("dialog.export"), tr("dialog.cancel"));
+        let picture_label = format!("{} · {}", tr("docker.ai_generate"), tr("dialog.cancel"));
+        let (export_pos, export_enabled) = button(&out, &export_label).unwrap();
+        let (picture_pos, picture_enabled) = button(&out, &picture_label).unwrap();
+        assert!(export_enabled && picture_enabled);
+        let job = app.exporting.as_ref().unwrap();
+        let export = job.cancel_button.unwrap();
+        let picture = job.picture_button.unwrap().1;
+        let key = |key, repeat, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers,
+        };
+        let escape = key(Key::Escape, false, Modifiers::NONE);
+        let tab = key(Key::Tab, false, Modifiers::NONE);
+        let enter = key(Key::Enter, false, Modifiers::NONE);
+        for (id, focused, events) in [
+            (export, false, vec![escape.clone()]),
+            (picture, false, vec![tab.clone(), enter.clone()]),
+            (picture, true, vec![Event::WindowFocused(false), escape.clone()]),
+            (export, true, vec![Event::WindowFocused(false), tab, enter]),
+        ] {
+            let pos = if id == export { export_pos } else { picture_pos };
+            frame(&ctx, &mut app, vec![primary(pos, true)]);
+            let job = app.exporting.as_ref().unwrap();
+            assert_eq!(job.cancel_press.is_some(), id == export);
+            assert_eq!(job.picture_press.is_some(), id == picture);
+            let raw = egui::RawInput {
+                focused,
+                events,
+                ..Default::default()
+            };
+            handle_cancel_input(&mut app, &ctx, &raw);
+            let job = app.exporting.as_ref().unwrap();
+            assert!(job.cancel_press.is_none() && job.picture_press.is_none());
+            assert!(ctx.memory(|m| m.has_focus(export)));
+            frame(
+                &ctx,
+                &mut app,
+                vec![Event::WindowFocused(true), primary(pos, false)],
+            );
+            let job = app.exporting.as_ref().unwrap();
+            assert!(job.can_cancel() && job.last_options && app.ai_image.busy());
+        }
+        let release = Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        for first in [
+            key(Key::Escape, true, Modifiers::NONE),
+            key(Key::Escape, false, Modifiers::SHIFT),
+        ] {
+            frame(&ctx, &mut app, vec![first]);
+            frame(&ctx, &mut app, vec![escape.clone()]);
+            assert!(app.exporting.as_ref().unwrap().can_cancel());
+            frame(&ctx, &mut app, vec![release.clone()]);
+        }
+        frame(&ctx, &mut app, vec![escape]);
+        assert!(app.exporting.as_ref().unwrap().cancelled.load(Ordering::Relaxed));
+        assert!(app.ai_image.busy());
     }
 
     #[test]
