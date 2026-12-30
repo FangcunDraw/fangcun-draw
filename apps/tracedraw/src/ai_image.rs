@@ -1446,6 +1446,8 @@ pub struct ImageSession {
     /// Per drawing. Two starts can share a clock tick or produce identical pixels.
     pub(crate) picture_batch: u64,
     pub(crate) generation_started: Option<web_time::Instant>,
+    /// The drawing and page an automatic insertion was requested on.
+    placement_target: Option<(u64, tracedraw_core::PageId)>,
     pub(crate) queue_summary: String,
     /// The candidate previewed in Results. Previewing never changes the drawing.
     pub result_index: usize,
@@ -1549,6 +1551,7 @@ impl Default for ImageSession {
             results: Vec::new(),
             picture_batch: 0,
             generation_started: None,
+            placement_target: None,
             queue_summary: String::new(),
             result_index: 0,
             result_filter: ResultFilter::default(),
@@ -1665,6 +1668,9 @@ impl App {
     /// Take in the picture links that came. True while some are still on
     /// their way.
     pub fn ai_image_poll_links(&mut self) -> bool {
+        if !self.ai_image.pending_links.is_empty() && self.cancel_stale_placement() {
+            return false;
+        }
         let mut index = 0;
         let mut came = false;
         while index < self.ai_image.pending_links.len() {
@@ -1892,6 +1898,22 @@ impl App {
             }
             return;
         }
+        // A late reply can still start a picture download. Keep the original
+        // target through both stages, independent of the visible docker tab.
+        let places = match job {
+            Job::Generate { vector } => vector || self.ai_image.auto_place,
+            Job::Remix { .. } => self.ai_image.auto_place,
+            Job::Svg | Job::Sketch { .. } | Job::Turn { .. } => true,
+            Job::Depth { place, .. } => place,
+            Job::Compare(_)
+            | Job::Cutout { .. }
+            | Job::Models
+            | Job::RemoveObject { .. }
+            | Job::EditArea { .. } => false,
+        };
+        if places {
+            self.ai_image.placement_target = Some((self.engine.instance(), self.page));
+        }
         self.ai_image.remember_sent(http.clone());
         let call = crate::ai_retry::Call::start(http, MAX_REPLY, self.ai_image.fake);
         let model_scope = if matches!(job, Job::Models) {
@@ -2030,6 +2052,7 @@ impl App {
 
     pub(crate) fn ai_image_begin(&mut self, total: usize) {
         self.ai_image.generation_started = None;
+        self.ai_image.placement_target = None;
         self.ai_image.queue_summary.clear();
         self.ai_image.progress = None;
         self.ai_image.outcome = None;
@@ -2597,6 +2620,7 @@ impl App {
             self.ai_image.end_order(true);
             self.ai_image.pending.clear();
             self.ai_image.pending_links.clear();
+            self.ai_image.placement_target = None;
             self.ai_image.samples = None;
             if let Some(mut progress) = self.ai_image.progress.take() {
                 progress.cancel();
@@ -2617,6 +2641,9 @@ impl App {
         }
         if self.ai_image.samples.is_some() {
             return self.poll_samples();
+        }
+        if !self.ai_image.pending.is_empty() && self.cancel_stale_placement() {
+            return false;
         }
         use crate::ai_retry::Polled;
         let (fake, fake_wait) = (self.ai_image.fake, self.ai_image.fake_wait);
