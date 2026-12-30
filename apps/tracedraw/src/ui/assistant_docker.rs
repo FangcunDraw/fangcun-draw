@@ -941,9 +941,14 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     // The name and optional category for saving what the instruction box
     // holds now.
     ui.horizontal_wrapped(|ui| {
+        // Keep text undo separate for the draft and each rename target.
+        let name_id = egui::Id::new((
+            "assistant_preset_name",
+            app.assistant_panel.preset_renaming.as_deref(),
+        ));
         ui.add(
             egui::TextEdit::singleline(&mut app.assistant_panel.preset_name)
-                .id(egui::Id::new("assistant_preset_name"))
+                .id(name_id)
                 .desired_width(120.0)
                 .char_limit(presets::MAX_NAME_CHARS + 1)
                 .hint_text(tr("preset.name_hint")),
@@ -964,8 +969,7 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     if app.assistant_panel.preset_renaming.is_some()
         && ui.add(Ib::with_text("dialog.cancel", tr("dialog.cancel"))).clicked()
     {
-        app.assistant_panel.preset_renaming = None;
-        app.assistant_panel.preset_name.clear();
+        app.assistant_panel.end_preset_rename();
         app.assistant_panel.preset_notice = None;
     }
 
@@ -1099,8 +1103,7 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
     if let Some(name) = pending_delete {
         if let Some(removed) = presets::remove_custom(&mut app.settings.assistant_presets, &name) {
             if app.assistant_panel.preset_renaming.as_deref() == Some(removed.as_str()) {
-                app.assistant_panel.preset_renaming = None;
-                app.assistant_panel.preset_name.clear();
+                app.assistant_panel.end_preset_rename();
             }
             app.assistant_panel.preset_notice = Some(PresetNotice::Deleted { name: removed });
             app.save_settings();
@@ -1110,8 +1113,7 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         // The name goes into the field, so the user can change it and
         // press Save. The preset it belongs to is remembered, so Save
         // renames it instead of adding another one.
-        app.assistant_panel.preset_renaming = Some(name.clone());
-        app.assistant_panel.preset_name = name;
+        app.assistant_panel.begin_preset_rename(name);
         // The list shows all categories, so the preset stays visible
         // while it is being renamed.
         app.assistant_panel.preset_filter = None;
@@ -1132,10 +1134,8 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
                 );
                 match renamed {
                     Ok(notice) => {
-                        app.assistant_panel.preset_renaming = None;
+                        app.assistant_panel.end_preset_rename();
                         app.assistant_panel.preset_notice = Some(notice);
-                        app.assistant_panel.preset_name.clear();
-                        app.assistant_panel.preset_category.clear();
                         app.save_settings();
                     }
                     Err(error) => {
@@ -3435,6 +3435,58 @@ mod render_tests {
             app.assistant_panel.preset_notice.is_some(),
             "the panel says why"
         );
+    }
+
+    #[test]
+    fn renaming_presets_preserves_an_unfinished_instruction_preset() {
+        use crate::assistant::presets::save_custom;
+
+        let mut app = App::headless();
+        let saved = &mut app.settings.assistant_presets;
+        save_custom(saved, "One", "First", "上移 3 毫米").unwrap();
+        save_custom(saved, "Two", "Second", "下移 3 毫米").unwrap();
+        app.assistant_panel.preset_name = "Poster".into();
+        app.assistant_panel.preset_category = "Print".into();
+        app.assistant_panel.input = "右移 9 毫米".into();
+        let press = |app: &mut App, key: &str| {
+            assert!(press_button(app, 320., &tr(key)), "missing {key}");
+        };
+        let check_draft = |app: &App| {
+            assert!(app.assistant_panel.preset_renaming.is_none());
+            assert_eq!(app.assistant_panel.preset_name, "Poster");
+            assert_eq!(app.assistant_panel.preset_category, "Print");
+            assert_eq!(app.assistant_panel.input, "右移 9 毫米");
+        };
+
+        press(&mut app, "preset.rename");
+        app.assistant_panel.preset_name = "Two".into();
+        press(&mut app, "preset.save");
+        assert_eq!(app.assistant_panel.preset_renaming.as_deref(), Some("One"));
+        app.assistant_panel.preset_filter = Some("Second".into());
+        press(&mut app, "preset.rename");
+        assert_eq!(app.assistant_panel.preset_renaming.as_deref(), Some("Two"));
+        press(&mut app, "dialog.cancel");
+        check_draft(&app);
+
+        press(&mut app, "preset.rename");
+        app.assistant_panel.preset_name = "Three".into();
+        press(&mut app, "preset.save");
+        check_draft(&app);
+        assert_eq!(app.settings.assistant_presets[0].name, "Three");
+        assert_eq!(app.settings.assistant_presets[0].instruction, "上移 3 毫米");
+        press(&mut app, "preset.rename");
+        press(&mut app, "preset.delete");
+        check_draft(&app);
+        press(&mut app, "preset.save");
+        let saved = &app.settings.assistant_presets;
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].name, "Two");
+        assert_eq!(saved[0].instruction, "下移 3 毫米");
+        assert_eq!(saved[1].name, "Poster");
+        assert_eq!(saved[1].category, "Print");
+        assert_eq!(saved[1].instruction, "右移 9 毫米");
+        assert!(app.assistant_panel.preset_name.is_empty());
+        assert!(app.assistant_panel.preset_category.is_empty());
     }
 
     /// E11: a saved preset can be renamed. The rename button puts the
