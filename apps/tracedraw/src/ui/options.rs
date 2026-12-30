@@ -435,6 +435,19 @@ impl OptionsSnapshot {
         }
     }
 
+    /// A version check can finish while Options is open. Remember its
+    /// result even on Cancel, but write only confirmed preferences (#478).
+    pub(crate) fn settings_for_update(
+        &mut self,
+        live: &crate::settings::Settings,
+    ) -> &crate::settings::Settings {
+        self.settings.pending_update.clone_from(&live.pending_update);
+        self.settings.last_update_check = live.last_update_check;
+        // Keep image replies received since the dialog opened, as on Cancel.
+        self.settings.connections.usage = live.connections.usage;
+        &self.settings
+    }
+
     /// Put everything back (Cancel).
     pub fn restore(self, app: &mut App) {
         if app.has_document() {
