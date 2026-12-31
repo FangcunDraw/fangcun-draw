@@ -218,6 +218,22 @@ impl Aspect {
         }
     }
 
+    /// Exact ratios within the original 512 by 384 sample's pixel budget.
+    fn mock_dimensions(self) -> (u32, u32) {
+        match self {
+            Self::Square | Self::MatchSource => (384, 384),
+            Self::Landscape54 => (480, 384),
+            Self::Landscape43 => (512, 384),
+            Self::Landscape32 => (510, 340),
+            Self::Wide169 => (512, 288),
+            Self::Ultrawide219 => (504, 216),
+            Self::Portrait45 => (384, 480),
+            Self::Portrait34 => (384, 512),
+            Self::Portrait23 => (340, 510),
+            Self::Tall916 => (288, 512),
+        }
+    }
+
     fn landscape(self) -> Option<bool> {
         match self {
             Aspect::Square | Aspect::MatchSource => None,
@@ -1419,6 +1435,9 @@ pub struct ImageSession {
     pub count: u8,
     /// Reference pictures of Create (up to [`MAX_REFERENCES`]).
     pub references: Vec<SourceImage>,
+    /// The picker owns this token until cancellation or the last file.
+    /// Importing must not start the service's progress or polling loop.
+    reference_pick: std::sync::Weak<()>,
     /// Resolution and batching chosen in the new panel.
     pub resolution: ImageResolution,
     pub gen_mode: ImageGenMode,
@@ -1537,6 +1556,7 @@ impl Default for ImageSession {
             vector_engine: VectorEngine::Trace,
             count: 1,
             references: Vec::new(),
+            reference_pick: Default::default(),
             resolution: ImageResolution::default(),
             gen_mode: ImageGenMode::default(),
             per_round: 1,
@@ -1580,8 +1600,19 @@ impl Default for ImageSession {
 }
 
 impl ImageSession {
+    pub(crate) fn picking_references(&self) -> bool {
+        self.reference_pick.strong_count() != 0
+    }
+
+    pub(crate) fn cancel_reference_pick(&mut self) {
+        self.reference_pick = Default::default();
+    }
+
     /// A single picture selected in Remix or Vector is not a Create attachment.
     pub(crate) fn choose_mode(&mut self, mode: Mode) {
+        if mode != self.mode {
+            self.cancel_reference_pick();
+        }
         if mode == Mode::Create && self.mode != Mode::Create {
             self.source = self.references.first().cloned();
         }
@@ -1939,6 +1970,17 @@ impl App {
     /// drawings a fixed sample SVG; every other job fails with a message
     /// saying the mock cannot do it.
     fn ai_image_mock(&mut self, job: Job) {
+        // Panel orders can span several frames and rounds. Script calls
+        // finish synchronously, while Remix and tracing keep their sample.
+        let aspect = match &job {
+            Job::Generate { vector: false } | Job::Compare(_) => self
+                .ai_image
+                .order
+                .as_ref()
+                .and_then(|order| order.mock_aspect)
+                .unwrap_or_else(|| self.ai_aspect()),
+            _ => Aspect::Landscape43,
+        };
         match job {
             Job::Compare(side) => {
                 let seed = self.ai_image.seed.unwrap_or(0xF00D_CAFE);
@@ -1946,7 +1988,8 @@ impl App {
                     crate::ai_model_compare::Side::A => seed,
                     crate::ai_model_compare::Side::B => seed.rotate_left(17) ^ 0x1357_9BDF,
                 };
-                let Some(img) = self.mock_picture(seed.wrapping_add(self.ai_image.made as u64)) else {
+                let seed = seed.wrapping_add(self.ai_image.made as u64);
+                let Some(img) = self.mock_picture(seed, aspect) else {
                     return;
                 };
                 self.ai_image.keep_comparison(side, img, crate::ai_image_result::ImageSource::Base64);
@@ -1955,14 +1998,15 @@ impl App {
                 // The session seed (its default when none was drawn)
                 // picks the sample, so a locked seed gives the same
                 // picture every time (#419).
-                let Some(img) = self.mock_picture(self.ai_image.seed.unwrap_or(0xF00D_CAFE)) else {
+                let seed = self.ai_image.seed.unwrap_or(0xF00D_CAFE);
+                let Some(img) = self.mock_picture(seed, aspect) else {
                     return;
                 };
                 self.receive_picture(&img, None, vector);
                 self.ai_keep_result(img);
             }
             Job::Remix { source } => {
-                let Some(img) = self.mock_picture(0xC0FF_EE) else {
+                let Some(img) = self.mock_picture(0xC0FF_EE, aspect) else {
                     return;
                 };
                 self.receive_picture(&img, source, false);
@@ -2003,9 +2047,9 @@ impl App {
     }
 
     /// The sample picture for `seed`, or records why none was made.
-    fn mock_picture(&mut self, seed: u64) -> Option<GenImage> {
+    fn mock_picture(&mut self, seed: u64, aspect: Aspect) -> Option<GenImage> {
         let started = web_time::Instant::now();
-        match Self::mock_png(seed) {
+        match Self::mock_png(seed, aspect) {
             Some(mut img) => {
                 img.meta.seed = Some(seed);
                 img.meta.elapsed_ms = Some(started.elapsed().as_millis() as u64);
@@ -2019,11 +2063,9 @@ impl App {
         }
     }
 
-    /// A fixed-seed sample PNG: a coloured grid whose pixels depend only on
-    /// `seed` and the coordinates, so every run gives the same bytes.
-    fn mock_png(seed: u64) -> Option<GenImage> {
-        let width = 512u32;
-        let height = 384u32;
+    /// The same seed and dimensions always produce the same sample PNG.
+    fn mock_png(seed: u64, aspect: Aspect) -> Option<GenImage> {
+        let (width, height) = aspect.mock_dimensions();
         let mut px = Vec::with_capacity((width * height * 4) as usize);
         let mut s = seed;
         for y in 0..height {
@@ -2060,6 +2102,9 @@ impl App {
     }
 
     fn ai_generate_order(&mut self, panel: bool) {
+        if self.ai_image.mode == Mode::Create && self.ai_image.picking_references() {
+            return;
+        }
         if self.ai_image.mode != Mode::Draw && self.ai_image.busy() {
             return;
         }
@@ -2146,28 +2191,48 @@ impl App {
 
     /// Pick a picture file as the reference picture.
     pub fn ai_source_from_file(&mut self) {
-        self.ai_pick_picture(Self::ai_source_from_bytes);
+        self.ai_pick_picture(false);
     }
 
     // The picker drops its callback on cancellation. Keep the destination
     // with that callback so the next import cannot inherit it.
-    fn ai_pick_picture(&mut self, apply: fn(&mut App, &[u8])) {
+    fn ai_pick_picture(&mut self, add_reference: bool) {
+        let batch = add_reference.then(|| {
+            let token = std::sync::Arc::new(());
+            self.ai_image.reference_pick = std::sync::Arc::downgrade(&token);
+            token
+        });
         let drawing = self.engine.instance();
         let mode = self.ai_image.mode;
-        crate::files::Dialog::new()
-            .add_filter(
-                tr("aiimg.picture_files"),
-                &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"],
-            )
-            .pick_file(self, move |app, path| {
-                if app.engine.instance() != drawing || app.ai_image.mode != mode {
-                    return;
-                }
-                match crate::files::read(&path) {
-                    Ok(bytes) => apply(app, &bytes),
-                    Err(e) => app.ai_image.status = ImageStatus::Failed(e.to_string()),
-                }
+        let picker = crate::files::Dialog::new().add_filter(
+            tr("aiimg.picture_files"),
+            &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"],
+        );
+        let visit = move |app: &mut App, path: &std::path::Path| {
+            if app.engine.instance() != drawing
+                || app.ai_image.mode != mode
+                || batch.as_ref().is_some_and(|token| {
+                    app.ai_image.busy()
+                        || !app.ai_image.reference_pick.ptr_eq(&std::sync::Arc::downgrade(token))
+                })
+            {
+                return false;
+            }
+            match crate::files::read(path) {
+                Ok(bytes) if add_reference => app.ai_import_picture(&bytes, true),
+                Ok(bytes) => app.ai_source_from_bytes(&bytes),
+                Err(e) => app.ai_image.status = ImageStatus::Failed(e.to_string()),
+            }
+            // A bad picture does not consume a slot or stop the rest.
+            app.ai_image.references.len() < MAX_REFERENCES
+        };
+        if add_reference {
+            picker.pick_files_while(self, visit);
+        } else {
+            picker.pick_file(self, move |app, path| {
+                visit(app, &path);
             });
+        }
     }
 
     /// Switch the picture service from the new panel's provider list:
@@ -2209,6 +2274,9 @@ impl App {
     /// Add the selected picture (or the selection drawn as one) to the
     /// new panel's reference list, up to [`MAX_REFERENCES`].
     pub fn ai_reference_from_selection(&mut self) {
+        if self.ai_image.picking_references() {
+            return;
+        }
         if self.ai_image.references.len() >= MAX_REFERENCES {
             self.ai_image.status = ImageStatus::Failed(tr("aigen.refs_full"));
             return;
@@ -2221,13 +2289,16 @@ impl App {
         self.ai_image.source = self.ai_image.references.first().cloned();
     }
 
-    /// Pick a file as another reference picture of Create.
+    /// Append picked pictures in order until the Create list is full.
     pub fn ai_reference_from_file(&mut self) {
+        if self.ai_image.picking_references() || self.ai_image.busy() {
+            return;
+        }
         if self.ai_image.references.len() >= MAX_REFERENCES {
             self.ai_image.status = ImageStatus::Failed(tr("aigen.refs_full"));
             return;
         }
-        self.ai_pick_picture(|app, bytes| app.ai_import_picture(bytes, true));
+        self.ai_pick_picture(true);
     }
 
     /// Take one reference picture out of the new panel's list.
@@ -2625,6 +2696,7 @@ impl App {
 
     /// Stop waiting (answers are dropped when they come).
     pub fn ai_image_cancel(&mut self) {
+        self.ai_image.cancel_reference_pick();
         if self.ai_image.busy() {
             self.ai_image.end_order(true);
             self.ai_image.pending.clear();
@@ -4660,6 +4732,44 @@ mod tests {
     }
 
     #[test]
+    fn mock_sizes_match_every_panel_ratio_within_the_sample_budget() {
+        for aspect in Aspect::ALL {
+            let (w, h) = aspect.mock_dimensions();
+            assert!((1..=512).contains(&w) && (1..=512).contains(&h));
+            assert!(w * h <= 512 * 384);
+            let ratio = f64::from(w) / f64::from(h);
+            assert!((ratio - aspect.value()).abs() < f64::EPSILON, "{aspect:?}");
+        }
+    }
+
+    #[test]
+    fn mock_png_matches_the_default_selected_and_reference_aspects() {
+        let mut app = App::headless();
+        app.settings.ai_enabled = true;
+        app.settings.ai.mock = true;
+        app.ai_image.auto_place = false;
+        app.ai_image.prompt = "a cat".into();
+        let check = |app: &mut App, expected| {
+            app.ai_create(false);
+            assert_eq!(app.ai_image.status, ImageStatus::Done(1));
+            assert!(app.ai_image.sent.is_empty());
+            let image = &app.ai_image.results[0];
+            assert_eq!((image.width, image.height), expected);
+            let png = crate::bitmap_fx::decode(&image.png).expect("sample PNG");
+            assert_eq!(png.dimensions(), expected);
+        };
+        check(&mut app, (384, 384));
+        app.ai_image.aspect = Aspect::Wide169;
+        check(&mut app, (512, 288));
+        app.ai_image.aspect = Aspect::Square;
+        check(&mut app, (384, 384));
+        app.ai_image.aspect = Aspect::MatchSource;
+        check(&mut app, (384, 384));
+        app.ai_source_from_bytes(&png(9, 16, |_, _| [10, 20, 30, 255]));
+        check(&mut app, (288, 512));
+    }
+
+    #[test]
     fn mock_generate_needs_no_key_and_repeats_exactly() {
         // The default service makes no pictures and no key is set: the
         // mock still runs generate, result and placement.
@@ -4670,7 +4780,8 @@ mod tests {
         assert!(app.ai_image_ready());
         assert!(app.ai_image_tip().is_none());
         assert!(app.ai_image_problem().is_none());
-        // The seed locked: every run asks for the same picture.
+        // Keep the original 4:3 sample and lock its seed for both runs.
+        app.ai_image.aspect = Aspect::Landscape43;
         app.ai_image.seed = Some(0xF00D_CAFE);
         app.ai_image.seed_locked = true;
         app.ai_image.prompt = "a cat".into();
@@ -4685,6 +4796,7 @@ mod tests {
         let mut again = App::headless();
         again.settings.ai_enabled = true;
         again.settings.ai.mock = true;
+        again.ai_image.aspect = Aspect::Landscape43;
         again.ai_image.seed = Some(0xF00D_CAFE);
         again.ai_image.seed_locked = true;
         again.ai_image.prompt = "a cat".into();
@@ -4751,10 +4863,13 @@ mod tests {
         assert_eq!(app.ai_image.results.len(), 1);
         assert_eq!(count_bitmaps(&app), 1);
         assert!(app.ai_image.sent.is_empty(), "nothing was sent");
-        // Remix has its own seed, unlike Generate's sample.
+        // Compare equal sizes so a different seed is what changes the PNG.
+        let remix = &app.ai_image.results[0];
+        assert_eq!((remix.width, remix.height), (512, 384));
         let mut gen = App::headless();
         gen.settings.ai_enabled = true;
         gen.settings.ai.mock = true;
+        gen.ai_image.aspect = Aspect::Landscape43;
         gen.ai_image.prompt = "a cat".into();
         gen.ai_create(false);
         assert_ne!(gen.ai_image.results[0].png, app.ai_image.results[0].png);
@@ -4828,6 +4943,96 @@ mod tests {
         }
 
         #[test]
+        fn partial_reference_batch_blocks_another_pick_and_generation() {
+            let mut app = reference_app(0);
+            app.settings.ai_enabled = true;
+            app.settings.ai.mock = true;
+            app.ai_image.prompt = "Sample".into();
+            let jpeg = picture().with_file_name("progressive-rgb.jpg");
+            test_pick::answer(vec![jpeg]);
+            app.ai_reference_from_file();
+            // Model a web frame after the first picture arrived, with
+            // the remaining callback still owned by the picker.
+            app.ai_import_picture(&crate::files::read(picture()).expect("png"), true);
+            assert!(app.ai_image.picking_references());
+            test_pick::answer(vec![picture()]);
+            app.ai_reference_from_file();
+            app.ai_reference_from_selection();
+            app.generate_from_panel();
+            assert!(!app.ai_image.busy() && app.ai_image.sent.is_empty());
+            test_save::finish(&mut app);
+            assert_eq!(widths(&app), [8, 24]);
+            assert!(!app.ai_image.picking_references());
+            // The blocked click did not consume the next picker answer.
+            app.ai_reference_from_file();
+            test_save::finish(&mut app);
+            assert_eq!(widths(&app), [8, 24, 8]);
+        }
+
+        #[test]
+        fn cancelling_a_batch_disowns_late_answers_even_after_a_new_pick() {
+            let mut app = reference_app(1);
+            test_pick::answer(vec![picture()]);
+            app.ai_reference_from_file();
+            app.ai_image.cancel_reference_pick();
+            assert!(!app.ai_image.picking_references());
+            test_pick::answer(vec![picture().with_file_name("progressive-rgb.jpg")]);
+            app.ai_reference_from_file();
+            test_save::finish(&mut app);
+            assert_eq!(widths(&app), [1, 24]);
+            assert!(!app.ai_image.picking_references());
+        }
+
+        #[test]
+        fn reference_picker_appends_four_in_order_but_remix_stays_single() {
+            let mut app = reference_app(0);
+            let jpeg = picture().with_file_name("progressive-rgb.jpg");
+            test_pick::answer(vec![picture(), jpeg.clone(), picture(), jpeg.clone(), PathBuf::new()]);
+            app.ai_reference_from_file();
+            assert!(app.ai_image.references.is_empty());
+            test_save::finish(&mut app);
+            assert_eq!(widths(&app), [8, 24, 8, 24]);
+            assert_eq!(app.ai_image.source.as_ref(), app.ai_image.references.first());
+            assert!(!matches!(app.ai_image.status, ImageStatus::Failed(_)));
+
+            app.ai_image.choose_mode(Mode::Remix);
+            test_pick::answer(vec![jpeg, picture()]);
+            app.ai_source_from_file();
+            test_save::finish(&mut app);
+            assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(24));
+            assert_eq!(widths(&app), [8, 24, 8, 24]);
+        }
+
+        #[test]
+        fn unreadable_and_invalid_pictures_leave_room_for_later_references() {
+            let mut app = reference_app(2);
+            test_pick::answer(vec![
+                PathBuf::new(),
+                picture(),
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+                picture().with_file_name("progressive-rgb.jpg"),
+                picture(),
+            ]);
+            app.ai_reference_from_file();
+            test_save::finish(&mut app);
+            assert_eq!(widths(&app), [1, 2, 8, 24]);
+            assert_eq!(app.ai_image.source.as_ref(), app.ai_image.references.first());
+            assert!(matches!(app.ai_image.status, ImageStatus::Failed(ref message)
+                if message == &tr("aiimg.unreadable_image")));
+        }
+
+        #[test]
+        fn multiple_references_do_not_follow_the_user_into_another_drawing() {
+            let mut app = reference_app(0);
+            let mut other = reference_app(1);
+            test_pick::answer(vec![picture(), picture()]);
+            app.ai_reference_from_file();
+            test_save::finish(&mut other);
+            assert_eq!(widths(&other), [1]);
+            assert_eq!(other.ai_image.source.as_ref(), other.ai_image.references.first());
+        }
+
+        #[test]
         fn cancelled_or_unreadable_reference_does_not_redirect_the_next_source() {
             for paths in [Vec::new(), vec![PathBuf::new()]] {
                 let mut app = reference_app(1);
@@ -4835,10 +5040,12 @@ mod tests {
                 app.ai_reference_from_file();
                 test_save::finish(&mut app);
                 assert_eq!(widths(&app), vec![1]);
+                assert!(!app.ai_image.picking_references());
 
                 app.ai_image.mode = Mode::Remix;
                 test_pick::answer(vec![picture()]);
                 app.ai_source_from_file();
+                assert!(!app.ai_image.picking_references());
                 test_save::finish(&mut app);
                 assert_eq!(widths(&app), vec![1]);
                 assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(8));
