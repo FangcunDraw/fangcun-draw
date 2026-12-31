@@ -201,7 +201,10 @@ fn badge_state(app: &App) -> BadgeState {
         can_save_proof: app.drawing_shown() && !app.doc().pages.is_empty(),
         connections_ready,
         connections_total,
-        connections_busy: app.assistant_capabilities.busy(),
+        // Discarded probes still block retries but no longer check this connection.
+        connections_busy: app.ai_features_on()
+            && (app.assistant_capabilities.running().is_some()
+                || app.assistant_capabilities.next_overview().is_some()),
     }
 }
 
@@ -3215,6 +3218,29 @@ mod render_tests {
         ));
         let preview = heading_texts(&mut app, 320.0, SectionId::Sequence);
         assert!(preview.iter().any(|t| *t == "1"), "{preview:?}");
+    }
+
+    #[test]
+    fn the_connection_badge_hides_disabled_and_cancelled_checks() {
+        use crate::assistant::capability_check::Capability;
+
+        let mut app = App::headless();
+        let label = |app: &App| sections::badge_for(SectionId::Connections, &badge_state(app)).text;
+        app.settings.ai_enabled = true;
+        let idle = label(&app);
+        // Queue IDs only. Reading the badge must never dispatch a probe.
+        app.assistant_capabilities.queue_overview([Capability::Text]);
+        assert_eq!(label(&app), tr("assistant.badge_busy"));
+        assert_eq!(app.assistant_capabilities.next_overview(), Some(Capability::Text));
+
+        // Simulate the switch being off while the slot is still occupied.
+        app.settings.ai_enabled = false;
+        assert_eq!(label(&app), idle);
+        assert!(app.assistant_capabilities.busy());
+        app.assistant_capabilities.cancel_queued();
+        app.settings.ai_enabled = true;
+        assert_eq!(label(&app), idle);
+        assert!(!app.assistant_capabilities.busy());
     }
 
     /// E15: a narrow panel shortens the badge instead of pushing the
