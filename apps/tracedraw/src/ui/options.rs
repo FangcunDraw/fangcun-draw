@@ -5371,6 +5371,9 @@ fn palette_layout_grid(app: &mut App, ui: &mut Ui) {
 #[derive(Debug, Clone, Default)]
 pub struct ShortcutEditor {
     pub entries: Vec<crate::ui::menus::invoke::Entry>,
+    // The hints panel can outlive this editor. A fresh editor must never
+    // match its previous command list, even with the same key bindings.
+    plugin_revision: std::sync::Arc<()>,
     pub filter: String,
     pub capture: Option<String>,
     pub note: Option<String>,
@@ -5400,6 +5403,13 @@ pub struct ShortcutEditor {
     /// command, the keys and the names of the commands that have them,
     /// waiting for Assign Anyway or Cancel (#4974).
     pub pending: Option<(String, String, String)>,
+}
+
+impl ShortcutEditor {
+    pub(crate) fn plugin_commands_changed(&mut self) {
+        self.entries.clear();
+        self.plugin_revision = std::sync::Arc::new(());
+    }
 }
 
 /// A click on a bar's button (a tool of the toolbox, a toolbar's button)

@@ -10,7 +10,15 @@ type Table = Vec<(String, String)>;
 struct Overview {
     tables: [Table; 4],
     language: String,
+    plugin_revision: Arc<()>,
     rows: Vec<Row>,
+}
+impl Overview {
+    fn is_current(&self, app: &App) -> bool {
+        Arc::ptr_eq(&self.plugin_revision, &app.shortcut_editor.plugin_revision)
+            && self.language == crate::i18n::shown_language()
+            && self.tables.each_ref() == tables(app)
+    }
 }
 struct Row {
     group: String,
@@ -77,6 +85,7 @@ fn build(app: &App) -> Overview {
     Overview {
         tables: tables.map(Clone::clone),
         language: crate::i18n::shown_language(),
+        plugin_revision: app.shortcut_editor.plugin_revision.clone(),
         rows,
     }
 }
@@ -96,9 +105,7 @@ pub(in crate::ui) fn show(app: &mut App, ui: &mut Ui) {
     }
     let cached = ui.data(|d| d.get_temp::<Arc<Overview>>(id));
     let list = cached
-        .filter(|c| {
-            c.language == crate::i18n::shown_language() && c.tables.each_ref() == tables(app)
-        })
+        .filter(|c| c.is_current(app))
         .unwrap_or_else(|| {
             if app.shortcut_editor.entries.is_empty() {
                 app.shortcut_editor.entries = crate::ui::menus::commands(app, ui.ctx());
@@ -126,6 +133,31 @@ pub(in crate::ui) fn show(app: &mut App, ui: &mut Ui) {
     if last.is_none() {
         panel_style::muted_hint(ui, &tr("hint.keys_empty"));
     }
+}
+
+#[test]
+fn shortcut_overview_expires_on_plugin_change_or_editor_replacement() {
+    crate::i18n::with_thread_language("en", || {
+        let mut app = App::headless();
+        let key = crate::plugins::command_key("Guides", "Guide preview");
+        app.settings.shortcuts = vec![(key.clone(), "Ctrl+F8".into())];
+        app.shortcut_editor.entries.push(crate::ui::menus::invoke::Entry {
+            key,
+            shortcut: String::new(),
+            path: vec!["menu.tools".into(), "menu.tools.plugins".into()],
+        });
+        let original = build(&app);
+        assert!(original.is_current(&app));
+        assert!(original.rows.iter().any(|r| r.name == "Guide preview"));
+        app.shortcut_editor.plugin_commands_changed();
+        assert!(!original.is_current(&app));
+        let refreshed = build(&app);
+        assert!(refreshed.is_current(&app));
+        assert!(!refreshed.rows.iter().any(|r| r.name == "Guide preview"));
+        app.shortcut_editor = Default::default();
+        assert!(!original.is_current(&app));
+        assert!(!refreshed.is_current(&app));
+    });
 }
 
 #[test]
