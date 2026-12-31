@@ -435,6 +435,18 @@ impl OptionsSnapshot {
         }
     }
 
+    /// Keep a reopened file on Cancel. Apply the confirmed list limit,
+    /// even when the user is previewing a shorter list in Options.
+    pub(crate) fn settings_for_recent(
+        &mut self,
+        path: &std::path::Path,
+        live: &crate::settings::Settings,
+    ) -> &crate::settings::Settings {
+        self.settings.touch_recent(path);
+        self.settings.connections.usage = live.connections.usage;
+        &self.settings
+    }
+
     /// A version check can finish while Options is open. Remember its
     /// result even on Cancel, but write only confirmed preferences (#478).
     pub(crate) fn settings_for_update(
