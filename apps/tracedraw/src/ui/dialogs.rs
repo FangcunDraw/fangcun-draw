@@ -2575,10 +2575,12 @@ pub fn show(app: &mut App, ctx: &Context) {
     // drawing on exit must not confirm the theme for the next autosave.
     if !matches!(app.dialog, Dialog::Options) {
         let exiting = app.quit_after_closing && matches!(app.dialog, Dialog::ConfirmClose);
-        if let Some(snapshot) = app.options_snapshot.as_ref().filter(|_| exiting) {
-            snapshot.restore_theme(&mut app.settings);
+        if let Some(snapshot) = app.options_snapshot.take() {
+            if exiting {
+                snapshot.restore_theme(&mut app.settings);
+            }
+            snapshot.keep_document(app);
         }
-        app.options_snapshot = None;
         app.shortcut_editor.capture = None;
     }
     crate::ui::line_style::apply_units_request(app, ctx);
