@@ -116,9 +116,8 @@ pub struct SaveAsState {
     pub recent: Vec<PathBuf>,
     /// The column the list is sorted by, and whether downwards (#3858).
     pub sort: (ListSort, bool),
-    /// The file the system's save dialog chose, when Options asks for
-    /// the version and the options after it (#5237): the folder list is
-    /// left out, and that file is not asked about again.
+    /// The exact file the system picker chose. The short options window
+    /// omits the folder list and skips replacement only for that path.
     pub system_chosen: Option<PathBuf>,
 }
 
@@ -715,16 +714,15 @@ impl App {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            // The system dialog asked about replacing already.
             st.package = false;
-            if app.settings.system_save_options {
-                // The version and the options of the type chosen, in a
-                // short window (#5237).
-                st.system_chosen = Some(st.target());
+            // The native picker did not confirm overwriting a different
+            // path after cleaning a name or normalizing its extension.
+            if app.settings.system_save_options || st.target() != path {
+                st.system_chosen = Some(path);
                 app.dialog = crate::ui::dialogs::Dialog::SaveAs(st);
                 return;
             }
-            st.replace = Some(st.target());
+            st.replace = Some(path);
             app.finish_save_as(&mut st);
         });
     }
@@ -860,9 +858,10 @@ impl App {
         // The file the drawing was opened from (a `.cdr`, say) is the one
         // Save writes back to: the dialog already showed it, so it is not
         // asked about again (#3618).
-        // A legacy selection copy would replace the whole original.
-        let legacy_copy = st.cdr && st.version < 12 && st.selected_only && st.has_selection;
-        let own = !legacy_copy && self.file.is_none()
+        // A selection copy replaces the entire source, in every version.
+        let own = st.selected_objects().is_none()
+            && st.system_chosen.is_none()
+            && self.file.is_none()
             && self
                 .opened_from
                 .as_deref()
@@ -2187,6 +2186,32 @@ mod tests {
         .expect("delayed native save");
     }
 
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn native_overwrite_consent_does_not_follow_a_normalized_name() {
+        files::zip_written("save-normalized-target", |dir| {
+            let picked = dir.join("poster.CDR");
+            let target = dir.join("poster.cdr");
+            files::write(&target, b"original").unwrap();
+            for options in [false, true] {
+                let mut app = drawing();
+                app.opened_from = Some(files::canonical(&target));
+                app.settings.system_save_dialog = true;
+                app.settings.system_save_options = options;
+                files::test_save::answer(Some(picked.clone()));
+                app.save_as_dialog();
+                files::test_save::finish(&mut app);
+                let mut st = state(&mut app).clone();
+                assert_eq!(st.system_chosen.as_ref(), Some(&picked));
+                assert_eq!(st.target(), target);
+                assert!(!app.finish_save_as(&mut st));
+                assert_eq!(st.replace.as_ref(), Some(&target));
+                assert_eq!(files::read(&target).unwrap(), b"original");
+            }
+        })
+        .expect("only replace the confirmed file");
+    }
+
     #[test]
     fn both_save_entries_keep_the_primary_action_visible_when_options_fold() {
         fn find(shape: &egui::Shape, text: &str) -> Option<Pos2> {
@@ -3344,6 +3369,35 @@ mod tests {
         assert_eq!(st.replace, Some(st.target()));
         assert_eq!(std::fs::read(path).unwrap(), bytes);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_modern_selection_copy_must_confirm_replacing_the_full_cdr() {
+        files::zip_written("selection-confirm-cdr", |dir| {
+            let path = dir.join("poster.cdr");
+            let mut app = drawing();
+            let original = tracedraw_cdr::write::document_to_cdr_version(app.doc(), 24);
+            files::write(&path, &original).unwrap();
+            app.open_path(path.clone());
+            assert!(app.file.is_none() && app.opened_from.is_some());
+            app.add_page_frame();
+            assert_eq!(app.selection.len(), 1);
+            let revision = app.engine.revision();
+            for version in [12, 24] {
+                let mut st = SaveAsState::new(&app);
+                st.set_cdr(true);
+                st.selected_only = true;
+                st.version = version;
+                assert!(files::same_path(&files::canonical(&st.target()), &files::canonical(&path)));
+                assert!(!app.finish_save_as(&mut st));
+                assert_eq!(st.replace, Some(st.target()));
+                assert_eq!(files::read(&path).unwrap(), original);
+                assert_eq!(app.engine.revision(), revision);
+                assert!(app.engine.is_dirty());
+            }
+        })
+        .expect("save selection over the source");
     }
 
     #[test]
