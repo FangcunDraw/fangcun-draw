@@ -84,6 +84,8 @@ jiff = "0.2"
 # docs/behavior/android.md).
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rfd.workspace = true
+# Read a picked browser file as a Blob so a rejected read can finish.
+rfd.features = ["file-handle-inner"]
 
 # Nonblocking, bounded printer-list output on CUPS desktops.
 [target.'cfg(all(unix, not(any(target_arch = "wasm32", target_os = "android"))))'.dependencies]
