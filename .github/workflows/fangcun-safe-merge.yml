@@ -116,6 +116,8 @@ jobs:
               return result
 
           def report(line):
+              # Only fixed policy text, PR numbers and commit IDs reach this log.
+              print(line)
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
                   print(line, file=f)
 
@@ -137,7 +139,16 @@ jobs:
               need(role.get("permission") in {"write", "admin"} and
                    (role.get("user") or {}).get("id") == user["id"], "author lacks write access")
 
+          def check_size(files):
+              # Allow up to one existing translation set in addition to 36 files.
+              # New locales still consume a normal slot. Inspect every file below.
+              locales = sum(f["status"] == "modified" and
+                            bool(re.fullmatch(r"apps/tracedraw/lang/[\w-]+\.toml", f["filename"]))
+                            for f in files)
+              need(0 < len(files) <= 36 + min(24, locales), "file count outside policy")
+
           def scope(files):
+              check_size(files)
               # Compare actual edits, excluding hunk coordinates and surrounding context.
               # This permits unrelated edits to shared translations when main advances.
               edits = {}
@@ -154,8 +165,8 @@ jobs:
                           sibling = SIBLING.fullmatch(line)
                           if sibling and path.rsplit("/", 1)[0] + "/" + sibling[1] in added:
                               continue
-                          need(not RISK.search(line) and not (line.startswith("-") and TEST.search(line)),
-                               "sensitive change or test removal")
+                          need(not RISK.search(line), "manual review of sensitive code")
+                          need(not (line.startswith("-") and TEST.search(line)), "manual review of removed test code")
                   edits[path] = (f["status"], delta)
               need(edits, "empty change")
               return edits
@@ -295,7 +306,7 @@ jobs:
                   p = api(f"pulls/{n}")
               need(trusted(p) and p["head"]["sha"] == sha and p["mergeable"] is True
                    and p["mergeable_state"] == "clean", "conflict, changed revision or checks not ready")
-              need(0 < p["changed_files"] <= 36, "file count outside policy")
+              need(0 < p["changed_files"] <= 60, "file count outside policy")
               files = api(f"pulls/{n}/files?per_page=100")
               need(len(files) == p["changed_files"], "missing files")
               edits = scope(files)
@@ -317,19 +328,45 @@ jobs:
                   raise RuntimeError("Expected protected main")
               return branch["commit"]["sha"]
 
+          def select_rows(queue, target, catch_up, turn):
+              if target is None:
+                  return queue
+              primary = [r for r in queue if r["head"]["sha"] == target]
+              if not catch_up or len(primary) != 1 or not trusted(primary[0]):
+                  return primary
+              # A newer workflow_run can replace a waiting event. Revisit two
+              # other requests on build success, rotating past persistent holds.
+              others = [r for r in queue if r["head"]["sha"] != target and trusted(r)]
+              if not others:
+                  return primary
+              start = turn % len(others)
+              return primary + (others[start:] + others[:start])[:2]
+
+          def same_policy(prior, base, compare=changes_since):
+              if prior == base:
+                  return True
+              # Never keep using an older policy after a workflow change.
+              try:
+                  paths = compare(prior, base)
+              except Hold:
+                  return False
+              return not any(path.startswith(".github/") or path.split("/")[-1] == ".gitattributes"
+                             for path in paths)
+
           def run():
               if os.environ["GITHUB_REPOSITORY"] != REPO or (WRITE and (
                       os.environ["GITHUB_REF"] != "refs/heads/main" or
                       os.environ["GITHUB_EVENT_NAME"] not in ("schedule", "workflow_dispatch", "push", "workflow_run"))):
                   raise RuntimeError("Unexpected origin")
               base = current()
-              if WRITE and os.environ["GITHUB_SHA"] != base:
-                  report("Main moved while queued. A fresh run will recheck.")
+              if WRITE and not same_policy(os.environ["GITHUB_SHA"], base):
+                  report("Policy changed or comparison incomplete. A fresh run will recheck.")
                   return
               queue = api("pulls?state=open&per_page=100&sort=created&direction=asc")
-              # An event can only nominate a revision. All decisions still
-              # use live PR, review, tree and Actions data from this repo.
+              # The event determines priority only. Always pass the full live
+              # queue to candidate() for duplicate and dependency checks.
               target = None
+              catch_up = False
               if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
                   with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
                       trigger = json.load(f)["workflow_run"]
@@ -340,14 +377,13 @@ jobs:
                   target = trigger["head_sha"]
                   if not re.fullmatch("[0-9a-f]{40}", target):
                       return
+                  catch_up = trigger["path"] == ".github/workflows/build.yml"
               if not WRITE and queue:
                   api("graphql", {"query": QUERY, "variables": {"n": queue[0]["number"]}})
               report("### Fangcun safe merge" if WRITE else "### Read-only merge preview")
               count = 0
-              for row in queue:
+              for row in select_rows(queue, target, catch_up, int(os.environ["GITHUB_RUN_NUMBER"])):
                   n, sha = row["number"], row["head"]["sha"]
-                  if target and sha != target:
-                      continue
                   tag = f"- [#{n}](https://github.com/{REPO}/pull/{n})"
                   try:
                       candidate(row, queue, base)
@@ -426,6 +462,32 @@ jobs:
                        requested_reviewers=[], requested_teams=[], base=dict(ref="main", repo=repo),
                        head=dict(ref="translation", repo=repo, sha="a" * 40))
               assert trusted(p)
+              def row(number):
+                  return dict(p, number=number, head=dict(p["head"], sha=f"{number:040x}"))
+              first, second, third, fourth = map(row, range(1, 5))
+              waiting = [first, second, dict(row(5), draft=True), third, fourth]
+              target = third["head"]["sha"]
+              assert select_rows(waiting, None, False, 0) == waiting
+              assert select_rows(waiting, target, False, 0) == [third]
+              assert select_rows(waiting, target, True, 2) == [third, fourth, first]
+              assert select_rows(waiting, head, True, 2) == []
+              assert select_rows([first, third, third], target, True, 1) == [third, third]
+              assert select_rows([first, dict(third, draft=True)], target, True, 1) == [dict(third, draft=True)]
+              assert same_policy(old, tip, lambda *_: {ui})
+              assert not same_policy(old, tip, lambda *_: {".github/workflows/fangcun-safe-merge.yml"})
+              assert not same_policy(old, tip, lambda *_: {"apps/.gitattributes"})
+              assert not same_policy(old, tip, lambda *_: changed_paths(dict(sample, behind_by=1), old))
+              pages = [file(f"docs/page{i}.md") for i in range(37)]
+              languages = [file(f"apps/tracedraw/lang/l{i}.toml") for i in range(25)]
+              assert len(scope(pages[:36] + languages[:24])) == 60
+              for invalid in (pages, pages[:36] + languages,
+                              pages[:36] + [dict(languages[0], status="added")],
+                              languages + [file("Cargo.toml")], languages + [file(ui, "+std::fs::read(p)")]):
+                  try:
+                      scope(invalid)
+                  except Hold:
+                      continue
+                  raise RuntimeError("Unsafe translation batch accepted")
               for change in (dict(draft=True), dict(title="[hold] Translate"), dict(requested_teams=[1]),
                              dict(labels=[{"name": "do-not-merge"}]), dict(author_association="NONE"),
                              dict(base=dict(ref="dev", repo=repo)), dict(head=dict(p["head"], repo=None))):
