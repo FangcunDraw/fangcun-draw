@@ -244,6 +244,7 @@ impl App {
         let state = run.session.side(side);
         self.ai_image.comparing()
             && !self.ai_image.busy()
+            && !self.ai_image.picking_references()
             && self.ai_image_ready()
             && self.has_document()
             && run.mock == self.settings.ai.mock

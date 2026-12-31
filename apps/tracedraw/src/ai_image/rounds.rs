@@ -494,6 +494,31 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn comparison_cannot_replace_references_during_an_import() {
+        let mut app = ready(ImageProvider::OpenAi);
+        app.settings.ai.mock = true;
+        app.ai_image.count = 1;
+        app.ai_image.toggle_comparison();
+        app.sync_comparison();
+        app.generate_from_panel();
+        for _ in 0..8 {
+            if !app.poll_ai_image() {
+                break;
+            }
+        }
+        assert!(app.can_continue_comparison(Side::A));
+        crate::files::test_pick::answer(Vec::new());
+        app.ai_reference_from_file();
+        assert!(app.ai_image.picking_references());
+        assert!(!app.continue_comparison(Side::A));
+        assert!(app.ai_image.comparing());
+        crate::files::test_save::finish(&mut app);
+        assert!(app.continue_comparison(Side::A));
+        assert!(app.ai_image.sent.is_empty());
+    }
+
+    #[test]
     fn paired_rounds_share_the_prompt_and_keep_separate_picture_budgets() {
         let mut app = ready(ImageProvider::OpenAi);
         app.settings.ai.image_model = "gpt-image-1".to_owned();
