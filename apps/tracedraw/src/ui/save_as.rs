@@ -286,6 +286,36 @@ impl SaveAsState {
         }
     }
 
+    /// The desktop dialog takes the folder and file name separately.
+    /// Recognize Windows paths on Unix too, while allowing an ordinary
+    /// colon or backslash in a Unix name.
+    fn path_in_name(&self) -> bool {
+        if files::WEB || files::ANDROID {
+            return false;
+        }
+        // A package also uses the cleaned stem as a directory. A name
+        // such as "...tdraw" would put its contents in the parent folder.
+        if self.packaged()
+            && matches!(self.file_name().rsplit_once('.'), Some(("." | "..", _)))
+        {
+            return true;
+        }
+        let name = self.name.trim().trim_matches('"');
+        name.contains(std::path::is_separator)
+            || name.strip_prefix(r"\\").is_some_and(|s| s.contains('\\'))
+            || matches!(name.as_bytes(), [drive, b':', rest @ ..]
+                if drive.is_ascii_alphabetic() && (cfg!(windows) || rest.starts_with(b"\\")))
+    }
+
+    fn reject_path_in_name(&mut self) -> bool {
+        if !self.path_in_name() {
+            return false;
+        }
+        self.replace = None;
+        self.note = Some(tr("dialog.bad_name"));
+        true
+    }
+
     /// The name with the chosen type's extension (one it already has of
     /// either type is replaced). Typed in any script: the direction marks
     /// a right-to-left keyboard leaves and what no file name can hold
@@ -317,6 +347,9 @@ impl SaveAsState {
     /// Preview the same path the writer will use. Never turn a shortened
     /// preview into the destination, or expose a fictitious download folder.
     fn path_preview(&mut self) -> String {
+        if self.reject_path_in_name() {
+            return String::new();
+        }
         let name = self.file_name();
         let mut folder = PathBuf::new();
         if !files::WEB && !files::ANDROID {
@@ -406,6 +439,9 @@ impl SaveAsState {
     pub fn select(&mut self, path: PathBuf) {
         if let Some(e) = self.entries.iter().find(|e| e.path == path) {
             if !e.is_dir {
+                if self.path_in_name() {
+                    self.note = None;
+                }
                 self.name = e.name.clone();
                 self.replace = None;
             }
@@ -530,7 +566,9 @@ impl SaveAsState {
     /// The type changed: the name takes its extension.
     pub fn set_cdr(&mut self, cdr: bool) {
         self.cdr = cdr;
-        self.name = self.file_name();
+        if !self.path_in_name() {
+            self.name = self.file_name();
+        }
         self.replace = None;
     }
 
@@ -660,6 +698,11 @@ impl App {
             return;
         }
         let mut st = SaveAsState::new(self);
+        // A drawing title can contain separators. Offer the same safe
+        // suggestion as before, without interpreting a title as a path.
+        if st.path_in_name() {
+            st.name = st.file_name();
+        }
         if kind != st.template.kind() {
             st.template = SaveDialogTemplate::new(kind, "", "");
             st.template.set_options_open(true);
@@ -741,6 +784,13 @@ impl App {
     /// replacing a file, keep the properties, then write. True when the
     /// dialog is done.
     pub fn finish_save_as(&mut self, st: &mut SaveAsState) -> bool {
+        // The optional settings window after a system picker has an
+        // editable name too. The direct picker result has no such field.
+        if (!self.settings.system_save_dialog || st.system_chosen.is_some() || st.packaged())
+            && st.reject_path_in_name()
+        {
+            return false;
+        }
         let stem_empty = st
             .file_name()
             .strip_suffix(&format!(".{}", st.extension()))
@@ -1707,6 +1757,7 @@ pub fn name_edit_at(ui: &mut Ui, rect: egui::Rect, text: &mut String, id: egui::
 
 /// File name, type, version and the document's properties.
 fn fields(ui: &mut Ui, st: &mut SaveAsState) {
+    let packaged = st.packaged();
     grid("save_as_fields").show(ui, |ui| {
         row_label(ui, &tr("dialog.file_name"));
         let id = egui::Id::new("save_as_name");
@@ -1883,6 +1934,12 @@ fn fields(ui: &mut Ui, st: &mut SaveAsState) {
                     });
                 });
                 ui.end_row();
+            }
+        }
+        if packaged != st.packaged() {
+            st.replace = None;
+            if st.note.as_ref() == Some(&tr("dialog.bad_name")) {
+                st.note = None;
             }
         }
         row_label(ui, &tr("dialog.title"));
@@ -2488,10 +2545,123 @@ mod tests {
         };
         assert!(st.cdr);
         assert_eq!(st.system_chosen.as_deref(), Some(target.as_path()));
+        let mut edited = st.clone();
+        edited.name = r"D:\art\poster.cdr".into();
+        assert!(edited.path_preview().is_empty());
+        assert!(!app.finish_save_as(&mut edited));
+        assert_eq!(edited.note, Some(tr("dialog.bad_name")));
+        assert_eq!(std::fs::read(&target).expect("unchanged"), b"old");
         st.version = 16;
         assert!(app.finish_save_as(&mut st), "no question about replacing");
         assert_eq!(version_of(&target), Some(16));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_pasted_windows_path_cannot_save_or_replace_a_flattened_name() {
+        let dir = temp_dir("save-as-pasted-path");
+        let typed = r"D:\art\card.tdraw";
+        let flattened = dir.join(files::clean_file_name(typed));
+        let card = dir.join("card.tdraw");
+        std::fs::write(&flattened, b"untouched").expect("existing file");
+        std::fs::write(&card, b"old").expect("existing drawing");
+        let mut app = drawing();
+        app.settings.system_save_dialog = false;
+        app.save(false);
+        let st = state(&mut app);
+        st.open_dir(dir.clone());
+        st.set_cdr(false);
+        st.name.clear();
+        let ctx = crate::theme::ui_context();
+        frame(&ctx, &mut app, false);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new("save_as_name")));
+        frame(&ctx, &mut app, false);
+        frame_with(&ctx, &mut app, vec![egui::Event::Paste(typed.into())]);
+        let mut st = state(&mut app).clone();
+        assert_eq!(st.name, typed);
+        assert_eq!(st.note, Some(tr("dialog.bad_name")));
+        assert!(st.path_preview().is_empty());
+        for cdr in [true, false] {
+            st.set_cdr(cdr);
+            st.replace = Some(flattened.clone());
+            assert!(!app.finish_save_as(&mut st));
+            assert_eq!(st.name, typed);
+            assert_eq!(st.dir, dir);
+            assert_eq!(st.dir_text, dir.display().to_string());
+            assert!(st.replace.is_none());
+            assert!(app.file.is_none());
+        }
+        // Picking a valid name clears the warning but still needs confirmation.
+        st.select(card.clone());
+        assert!(st.note.is_none());
+        assert!(st.path_preview().ends_with("card.tdraw"));
+        assert!(!app.finish_save_as(&mut st));
+        assert_eq!(st.replace.as_ref(), Some(&card));
+        assert_eq!(std::fs::read(&card).expect("not replaced yet"), b"old");
+        assert!(app.finish_save_as(&mut st));
+        let bytes = std::fs::read(&card).expect("saved drawing");
+        assert!(tracedraw_core::Document::from_tdraw_bytes(&bytes).is_ok());
+        assert_eq!(std::fs::read(&flattened).expect("untouched"), b"untouched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_package_name_must_designate_a_child_folder_after_cleaning() {
+        let root = temp_dir("save-package-stem");
+        let dir = root.join("selected");
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = drawing();
+        app.settings.system_save_dialog = false;
+        let mut st = SaveAsState::new(&app);
+        st.open_dir(dir.clone());
+        st.set_cdr(false);
+        st.package = true;
+        for typed in ["..tdraw", "...TDRAW", "...cdr", ".\u{200f}..tdraw"] {
+            st.name = typed.into();
+            st.replace = Some(st.target());
+            assert!(!app.finish_save_as(&mut st));
+            assert!(st.replace.is_none());
+            assert_eq!(st.note, Some(tr("dialog.bad_name")));
+            assert!(st.path_preview().is_empty());
+            assert_eq!(st.name, typed);
+        }
+        assert!(app.file.is_none());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        st.name = ".draft.tdraw".into();
+        assert!(!st.path_in_name());
+        assert_eq!(st.target(), dir.join(".draft").join(".draft.tdraw"));
+        st.package = false;
+        st.name = "...tdraw".into();
+        assert!(!st.path_in_name());
+        assert_eq!(st.target(), dir.join("...tdraw"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_title_suggests_a_safe_name_but_typed_paths_are_rejected() {
+        let mut app = drawing();
+        app.settings.system_save_dialog = false;
+        app.settings.formats.save_new_as_cdr = false;
+        app.run(Command::SetTitle { title: "Art/Front".into() });
+        app.save_as_dialog();
+        let st = state(&mut app);
+        assert_eq!(st.title, "Art/Front");
+        assert_eq!(st.name, "Art_Front.tdraw");
+        assert!(!st.path_in_name());
+        for name in ["../card", "D:/art/card", r"\\server\share\card", r#""C:\art\card""#] {
+            st.name = name.into();
+            assert!(st.path_preview().is_empty());
+            assert_eq!(st.name, name);
+        }
+        #[cfg(unix)]
+        for name in ["A:front", r"left\right"] {
+            st.name = name.into();
+            assert!(!st.path_in_name());
+        }
     }
 
     #[test]
