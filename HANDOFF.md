@@ -2,7 +2,7 @@
 
 ## E49 第 10 轮进度报告
 
-[第 10 轮离线报告](docs/fangcun/reports/progress-10.html)已通过 [#267](https://github.com/FangcunDraw/fangcun-draw/pull/267) 合入主分支。[#745](https://github.com/FangcunDraw/fangcun-draw/pull/745) 已校正统计基线，报告按 `b0d449f` 的任务表统计，未改动任务状态。报告附有网页版新建 A4 文档、绘制矩形和撤销的实测截图。桌面预览版安装、离线运行和导出仍待验收，进展见 [#215](https://github.com/FangcunDraw/fangcun-draw/issues/215)。
+[第 10 轮离线报告](docs/fangcun/reports/progress-10.html)已通过 [#267](https://github.com/FangcunDraw/fangcun-draw/pull/267) 合入主分支。[#745](https://github.com/FangcunDraw/fangcun-draw/pull/745) 已校正统计基线，报告按 `b0d449f` 的任务表统计，未改动任务状态。报告附有网页版新建 A4 文档、绘制矩形和撤销的实测截图。2026-12-31，测试者在 Windows 11 核对了[离线报告的文字、图片和统计](https://github.com/FangcunDraw/fangcun-draw/issues/215#issuecomment-8247589594)，并在 [381e898 便携版](https://github.com/FangcunDraw/fangcun-draw/issues/215#issuecomment-8249055061)完成首次启动、建稿和 35 页 PNG 导出。安装向导、macOS 和 Linux 预览包仍待验收。
 
 ## 接手入口
 
@@ -11,7 +11,7 @@
 主分支 `93344c0` 已包含 B10 [编辑链路验证](docs/fangcun/reports/b10-edit-chain.md)和 Q01 [快速开始首页](https://github.com/mxl2498/fangcun-draw/pull/53)。以下两项在本次核对时仍为 `REVIEW`，补齐验收证据后再更新任务表。
 
 - **U10 新手试用**。按[试用记录](docs/fangcun/reports/u10-trial.md)跟进 [#102](https://github.com/FangcunDraw/fangcun-draw/issues/102)，记录三位首次使用者独立建稿、导出和复测的结果。
-- **P08 中断恢复**。核对 [#129](https://github.com/mxl2498/fangcun-draw/pull/129) 的云端检查和人工验收，确认恢复时跳过已验证的输出，配方变化时要求重新确认。
+- **P08 中断恢复**。[#129](https://github.com/FangcunDraw/fangcun-draw/pull/129) 已合入，提交 `fce5f153` 的[基础和应用测试](https://github.com/FangcunDraw/fangcun-draw/actions/runs/51793583896)通过。[Windows 11 便携版复测](https://github.com/FangcunDraw/fangcun-draw/issues/117#issuecomment-8248939985)使用 `381e898` 和 35 页虚构样稿。应用内取消后按原配方续做，前 8 份 PNG 的修改时间和校验值未变，仅补齐第 9–35 份。改为逐页 PDF 时，取消确认未写入文件，确认后 35 份 PDF 写入独立子目录。仍需验证进程意外退出后的重启续做、逐页 PDF 取消续做、合版和 CSV 变量场景。
 
 ## 历史交接
 
