@@ -1,6 +1,6 @@
-# About TraceDraw and updates
+# About Fangcun Draw and updates
 
-TraceDraw is free and open source. This page explains how to see which
+Fangcun Draw is free and open source. This page explains how to see which
 version you have, how to get a newer one, and where to ask for help.
 
 ## The About box {#about}
@@ -10,79 +10,56 @@ the author, the license, a link to the source code and what the program is
 built with. Press [[dialog.close]], <kbd>Enter</kbd> or <kbd>Esc</kbd> to
 close it.
 
-![The About TraceDraw box](../../img/welcome-about-and-updates-about.png)
+![The About dialog](../../img/welcome-about-and-updates-about.png)
 
 ## Checking for updates {#updates}
 
-On the desktop, TraceDraw can tell you when a newer version is released.
-
-To check now:
+Desktop copies of Fangcun Draw installed outside the Microsoft Store can
+notify you of new releases. You can also check manually.
 
 1. Choose [[menu.help > menu.help.updates]].
-2. TraceDraw asks the project's release page for the latest version and
-   says whether it is newer than yours. Test builds and nightly builds are
-   never offered.
-3. When a newer version exists, choose what to do:
-   - **Download** opens the download of the file for your system (the
-     installer or the portable archive on Windows, the disk image for your
-     Mac's processor, the AppImage or the archive on Linux). Your system's
-     installer then does the installing.
+2. Fangcun Draw compares your version with the latest release on GitHub.
+   Drafts and prereleases are excluded.
+3. If an update is available, choose an action.
+   - **Download** opens the download link for your system in a browser.
+     If there is no matching file, it opens the release page.
    - **Release notes** opens the list of changes of that version.
-   - **Skip this version** stops offering that version.
+   - **Skip this version** turns off reminders for that version.
    - [[dialog.close]] closes the box.
 
-When a newer version is known, a card opens in the middle of the window when
-TraceDraw starts, with the two version numbers and **Update now**, so you can
-update without opening the menu. **What's new** opens the release notes and
-**Dismiss** closes the card until the next start. Nothing is downloaded until
-you choose Update now. Once you do, the card shows the same steps as the
-Updating TraceDraw window described below, with **Cancel** while the file
-downloads and **Restart Now** when the update is ready.
+When an automatic check finds a newer version, a card shows both version
+numbers. **What's new** opens the release notes. **Dismiss** hides the
+card. **Update now** starts an in-app update if available, or opens the
+Updates dialog for a manual download. If you dismiss the card during a
+download, it reappears when the update is ready.
 
-When your copy can update itself, the box also offers **Install**, so you do
-not have to uninstall anything first. That is the case for every copy that has
-a download: the Windows installer and portable zip, the Mac app, and the Linux
-AppImage, archive and `.deb`.
+The dialog offers **Install** when your copy supports in-app updates and
+a suitable package is available. The **Updating Fangcun Draw** window
+shows both versions and tracks the following steps.
 
-Install opens the **Updating TraceDraw** window, which shows the two version
-numbers and each step as it happens:
+1. **Downloading** shows the percentage complete, megabytes downloaded,
+   speed and estimated time remaining when available. **Cancel** stops
+   the download. Closing the window lets the download continue.
+2. **Checking the download** compares the file's SHA-256 digest with the
+   one published for the release.
+3. **Installing** prepares the update. You cannot cancel this step.
 
-1. **Downloading**: a bar fills up with the percentage done, and the line
-   under it gives the megabytes downloaded, the speed and, once it can be
-   estimated, about how long is left. **Cancel** stops the download at once
-   and deletes what was downloaded; nothing is changed. Closing the window
-   lets the download go on, and the update card shows its progress.
-2. **Checking the download**: TraceDraw makes sure the file is complete and
-   genuine (its SHA-256 digest must match the release's).
-3. **Installing**: the new version is put in place. This step cannot be
-   cancelled half way.
+When the update is ready, Fangcun Draw shows the new version number and
+offers **Restart Now** and **Later**.
 
-When it is done, a green check mark says **TraceDraw is ready**, with
-**Restart Now** and **Later**:
+- For a **Windows installer** update, Restart Now closes Fangcun Draw after
+  asking about unsaved drawings. The installer updates the existing copy
+  and starts the new version.
+- For a **Linux `.deb`** update, Restart Now closes Fangcun Draw. The system
+  asks for your administrator password to install the package. If you
+  cancel the prompt, the old version starts again.
+- For a **Windows portable zip**, a **Mac** app, a **Linux archive** or
+  a **Linux AppImage** updated in place, Restart Now opens the new version.
 
-- on the **Windows installer**, Restart Now closes TraceDraw (asking about
-  drawings with unsaved changes), the installer runs over this copy and keeps
-  your settings and file associations, and the new version starts by itself;
-- on the **Windows portable zip**, the program and its files were replaced in
-  place, the settings folder untouched; Restart Now opens the new version;
-- on a **Linux `.deb`**, Restart Now closes TraceDraw, the system asks for
-  your administrator password, installs the package and TraceDraw starts
-  again (the old version starts if you cancel the password);
-- on a **Linux archive** (tar.gz), the program was replaced in place; Restart
-  Now opens the new version;
-- on a **Mac**, the TraceDraw app was replaced in place; Restart Now opens the
-  new version;
-- on a **Linux AppImage**, the new file took the place of the old one;
-  Restart Now opens the new version.
-
-Choose **Later** to keep working: the new version then runs the next time you
-open TraceDraw (on Windows, the downloaded installer is not run until you
-choose Restart Now; on a `.deb`, the downloaded package is not installed
-until then). If anything goes wrong, the old version stays as it was and the
-window says what happened in plain words (for example that the download
-server could not be reached, or that the download was damaged), with
-**Try Again** and **Download from the website**. Copies without a download
-(other system packages, Flatpak, Snap) keep **Download**.
+Choose **Later** to keep working. Windows installer and Linux `.deb` updates
+wait for **Restart Now** to install. For in-place updates, the new version
+runs the next time you open Fangcun Draw. If the update fails, the window
+explains what happened and offers **Try Again** and **Download from the website**.
 
 If the check fails (for example without an internet connection), the box
 says so and offers the releases page.
@@ -91,26 +68,26 @@ says so and offers the releases page.
 
 ### Checking automatically {#automatic-check}
 
-[[menu.tools > menu.tools.options > menu.tools.options_global]], page
-[[options.general]], has a setting to check for updates at start. It
-is on at first: once a day, TraceDraw checks quietly when it starts and only
-speaks up when a newer version that you have not skipped is out.
+For desktop copies installed outside the Microsoft Store, change the
+startup check under [[menu.tools > menu.tools.options > menu.tools.options_global]] on the
+[[options.general]] page.
 
-The first time TraceDraw starts, it asks whether to check for updates: [[updates.policy_always]] or [[updates.policy_never]]. Until you answer, TraceDraw makes no connection on its own. The answer sets this option, so you can change it here at any time.
+At first launch, Fangcun Draw asks you to choose [[updates.policy_always]]
+or [[updates.policy_never]]. Automatic checks wait for your answer. If
+enabled, the check normally runs once a day at startup. An update you
+have neither installed nor skipped can trigger a check at each startup.
 
-> **Note:** The browser version is always the latest one. There,
-> [[menu.help > menu.help.updates]] opens the releases page.
+In the browser, [[menu.help > menu.help.updates]] checks the latest release
+on demand. There is no automatic startup check.
 
-The copy installed from the Microsoft Store and the Android app are updated by
-their store: they never check GitHub, [[menu.help > menu.help.updates]] opens
-their store page, and the options have no update check. Every other
-installation downloads the file made for its processor and for how it was
-installed (installer, portable zip, AppImage, `.deb`, archive or disk
-image).
+Microsoft Store and Google Play copies receive updates through their store.
+For these copies, [[menu.help > menu.help.updates]] opens the store page.
+If you installed an Android APK directly, the same command opens the
+releases page. You can opt into release notifications in the general options.
 
 ## The Welcome Screen {#welcome-screen}
 
-The Welcome Screen is the first tab when TraceDraw starts. From it you can
+The Welcome Screen is the first tab when Fangcun Draw starts. From it you can
 create a drawing, open one of the drawings you used last (each shown with a
 thumbnail; [[menu.file.clear_recent]] forgets them), start from a template,
 read the news and find learning material. When a page is taller than the
@@ -128,20 +105,20 @@ and [[menu.help.user_guide]] open its learning page, and
 - [[menu.help > menu.help.support]] opens the issue tracker, where you can
   report a problem.
 - [[menu.help > menu.help.message_settings]] opens the options where
-  TraceDraw's messages are set.
+  Fangcun Draw's messages are set.
 
-## When TraceDraw closes with an error {#problem-reports}
+## When Fangcun Draw closes with an error {#problem-reports}
 
-When TraceDraw closes because of an error, it writes a report of what
-happened: the version, the system and where the error was. The report never
-holds the drawing's name or its contents.
+After a crash, Fangcun Draw can offer a report at the next startup if the
+report is from the same version and no more than 14 days old. A temporary
+freeze alone does not trigger this prompt.
 
-1. At its next start, a message says that TraceDraw closed with an error.
-2. Click **[[report.show]]** to read the report first.
-3. Click **[[report.send]]**: a new issue opens on GitHub with a summary
-   filled in, and the folder that holds the report opens beside it.
-4. Drag the report from the folder into the issue, add what you were doing,
-   and send it. Nothing is sent until you do.
+1. Click **[[report.show]]** to review the report. Check for private information
+   before sharing.
+2. Clicking **[[report.send]]** sends a summary to GitHub to open a prefilled
+   issue form and opens the folder containing the report. It does not attach
+   the full report or submit the issue.
+3. Attach the report if you want to share it, describe what happened and
+   submit the issue on GitHub.
 
-Click **[[report.not_now]]** to close the message. Each report is offered
-once.
+Click **[[report.not_now]]** to dismiss the prompt. Each report is offered once.
