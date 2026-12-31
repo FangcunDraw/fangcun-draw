@@ -415,8 +415,21 @@ impl App {
         self.raster.borrow_mut().invalidate();
     }
 
+    /// Cancel Options while its drawing still owns the active undo history.
+    /// Another window of the same drawing shares that history.
+    fn cancel_options_before_drawing_change(&mut self) {
+        if matches!(self.dialog, crate::ui::dialogs::Dialog::Options) {
+            if let Some(snapshot) = self.options_snapshot.take() {
+                snapshot.restore(self);
+                self.shortcut_editor.capture = None;
+                self.dialog = crate::ui::dialogs::Dialog::None;
+            }
+        }
+    }
+
     /// Open `doc` in a new tab after the others and make it active.
     pub fn open_document(&mut self, mut doc: Document, file: Option<PathBuf>) {
+        self.cancel_options_before_drawing_change();
         self.end_transient_editing();
         crate::page_names::localize_default_names(&mut doc);
         // A new drawing starts in the units in use.
@@ -583,8 +596,12 @@ impl App {
         if i == self.active_doc {
             return;
         }
+        let changing_drawing = self.holder(i).is_some();
+        if changing_drawing {
+            self.cancel_options_before_drawing_change();
+        }
         self.end_transient_editing();
-        if self.holder(i).is_some() {
+        if changing_drawing {
             self.ai_image_cancel();
         }
         self.park_active();
@@ -701,10 +718,18 @@ impl App {
         if !self.has_document() {
             return;
         }
+        let i = self.active_doc.min(self.docs.len() - 1);
+        // A twin may stay open without being the tab activated below.
+        let successor = self
+            .docs
+            .get(i + 1)
+            .or_else(|| i.checked_sub(1).and_then(|left| self.docs.get(left)));
+        if successor.is_none_or(|slot| slot.drawing != self.docs[i].drawing) {
+            self.cancel_options_before_drawing_change();
+        }
         self.end_transient_editing();
         self.assistant_requests.cancel_all();
         self.assistant_panel_state = Default::default();
-        let i = self.active_doc.min(self.docs.len() - 1);
         if let Some(j) = self.twin(i) {
             // The drawing stays, with its other window.
             self.park_drawing(j);
@@ -1066,6 +1091,209 @@ mod tests {
             corners: None,
         })
         .expect("a layer")
+    }
+
+    fn preview_dark_theme(app: &mut App) {
+        use crate::theme::Theme;
+        app.settings.theme = Theme::Light.id().into();
+        app.settings.follow_high_contrast = true;
+        app.dialog = crate::ui::dialogs::Dialog::Options;
+        app.options_page = crate::ui::dialogs::OptionsPage::Appearance;
+        app.options_snapshot = Some(crate::ui::options::OptionsSnapshot::take(app));
+        app.settings.theme = Theme::Dark.id().into();
+        app.settings.follow_high_contrast = false;
+    }
+
+    #[test]
+    fn switching_drawings_cancels_options_on_the_original_engine() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let other = app.active_doc;
+        let shape = add_rect(&mut app);
+        let history = app.engine.history_labels();
+        let other_size = app.page_size();
+        app.new_document();
+        let original = app.active_doc;
+        let size = app.page_size();
+        preview_dark_theme(&mut app);
+        app.options_page = crate::ui::dialogs::OptionsPage::Bleed;
+        crate::ui::dialogs::tests::type_page_length(&ctx, "dialog.width", "123 mm", |ui| {
+            let mut close = false;
+            crate::ui::options::options_dialog(&mut app, ui.ctx(), &mut close);
+            assert!(!close);
+        });
+        assert_eq!(app.page_size(), Size::new(123., size.height));
+        assert_ne!(app.page_size(), size);
+
+        app.switch_document(other);
+        assert!(matches!(app.dialog, crate::ui::dialogs::Dialog::None));
+        assert!(app.options_snapshot.is_none());
+        assert_eq!(app.settings.theme, crate::theme::Theme::Light.id());
+        assert!(app.settings.follow_high_contrast);
+        assert_eq!(app.page_size(), other_size);
+        assert_eq!(app.engine.history_labels(), history);
+        assert!(app.doc().find_shape(shape).is_some());
+        app.switch_document(original);
+        assert_eq!(app.page_size(), size);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn dropping_an_open_drawing_discards_the_unconfirmed_theme() {
+        let mut app = App::headless();
+        let path = PathBuf::from("already-open.tdraw");
+        app.file = Some(path.clone());
+        let other = app.active_doc;
+        let shape = add_rect(&mut app);
+        app.new_document();
+        let count = app.docs.len();
+        preview_dark_theme(&mut app);
+        app.drop_file(&path, crate::drop_files::DropOn::Frame, None);
+        assert_eq!(app.docs.len(), count);
+        assert_eq!(app.active_doc, other);
+        assert!(app.doc().find_shape(shape).is_some());
+        assert!(app.options_snapshot.is_none());
+        assert_eq!(app.settings.theme, crate::theme::Theme::Light.id());
+        assert!(app.settings.follow_high_contrast);
+        assert_eq!(app.settings.recent_files.first(), Some(&path));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn dropping_a_new_drawing_cancels_options_only_after_a_successful_read() {
+        use crate::drop_files::DropOn;
+        use crate::theme::Theme;
+        use crate::ui::dialogs::Dialog;
+
+        let mut app = App::headless();
+        let original = app.active_doc;
+        let shape = add_rect(&mut app);
+        let path = temp_dir("options-drop-new").join("incoming.tdraw");
+        preview_dark_theme(&mut app);
+        app.drop_file(&path, DropOn::Frame, None);
+        assert_eq!(app.active_doc, original);
+        assert!(matches!(app.dialog, Dialog::Options));
+        assert!(app.options_snapshot.is_some());
+        assert_eq!(app.settings.theme, Theme::Dark.id());
+
+        let size = Size::new(150., 90.);
+        let incoming = Document::new("Incoming", size);
+        std::fs::write(&path, incoming.to_json().unwrap()).unwrap();
+        app.drop_file(&path, DropOn::Frame, None);
+        assert_ne!(app.active_doc, original);
+        assert_eq!(app.page_size(), size);
+        assert!(matches!(app.dialog, Dialog::None));
+        assert!(app.options_snapshot.is_none());
+        assert_eq!(app.settings.theme, Theme::Light.id());
+        assert!(app.settings.follow_high_contrast);
+        assert_eq!(app.settings.recent_files.first(), Some(&path));
+        app.switch_document(original);
+        assert!(app.doc().find_shape(shape).is_some());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn reactivating_the_same_drawing_keeps_options_pending() {
+        use crate::theme::Theme;
+        let mut app = App::headless();
+        let path = PathBuf::from("still-active.tdraw");
+        app.file = Some(path.clone());
+        let first = app.active_doc;
+        let older = PathBuf::from("previous.tdraw");
+        app.settings.recent_files = vec![older.clone()];
+        app.settings.recent_documents = 10;
+        let undo_levels = app.settings.undo_levels;
+        preview_dark_theme(&mut app);
+        app.settings.undo_levels = 3;
+        app.settings.recent_documents = 1;
+        app.settings.connections.usage.record(true);
+        let usage = app.settings.connections.usage;
+        app.new_window();
+        assert_ne!(app.active_doc, first);
+        assert!(app.options_snapshot.is_some());
+        app.switch_document(app.active_doc);
+        app.switch_document(first);
+        app.drop_file(&path, crate::drop_files::DropOn::Frame, None);
+        assert_eq!(app.active_doc, first);
+        assert!(matches!(app.dialog, crate::ui::dialogs::Dialog::Options));
+        assert!(app.options_snapshot.is_some());
+        assert_eq!(app.settings.theme, Theme::Dark.id());
+        assert!(!app.settings.follow_high_contrast);
+        assert_eq!(app.settings.undo_levels, 3);
+        assert_eq!(app.settings.recent_files, [path.clone()]);
+        // Inspect the write made by the drop itself, before OK or Cancel.
+        let saved: crate::settings::Settings =
+            serde_json::from_slice(app.settings_saved.as_deref().unwrap()).unwrap();
+        assert_eq!(saved.theme, Theme::Light.id());
+        assert!(saved.follow_high_contrast);
+        assert_eq!(saved.undo_levels, undo_levels);
+        assert_eq!(saved.connections.usage, usage);
+        assert_eq!(saved.recent_documents, 10);
+        assert_eq!(saved.recent_files, [path, older]);
+
+        app.options_snapshot.take().unwrap().restore(&mut app);
+        assert_eq!(app.settings.theme, Theme::Light.id());
+        assert!(app.settings.follow_high_contrast);
+        assert_eq!(app.settings.undo_levels, undo_levels);
+        assert_eq!(app.settings.connections.usage, usage);
+        assert_eq!(app.settings.recent_files, saved.recent_files);
+    }
+
+    #[test]
+    fn closing_a_clean_drawing_cancels_options_before_another_drawing_or_welcome() {
+        use crate::theme::Theme;
+        use crate::ui::dialogs::Dialog;
+        let mut app = App::headless();
+        let first = app.engine.instance();
+        app.new_document();
+        for remaining in [1, 0] {
+            assert!(!app.engine.is_dirty());
+            preview_dark_theme(&mut app);
+            app.close_document();
+            assert_eq!(app.docs.len(), remaining);
+            assert!(matches!(app.dialog, Dialog::None));
+            assert!(app.options_snapshot.is_none());
+            assert_eq!(app.settings.theme, Theme::Light.id());
+            assert!(app.settings.follow_high_contrast);
+            if remaining == 1 {
+                assert_eq!(app.engine.instance(), first);
+            }
+        }
+    }
+
+    #[test]
+    fn closing_a_window_keeps_options_only_when_a_twin_becomes_active() {
+        use crate::theme::Theme;
+        use crate::ui::dialogs::Dialog;
+        let mut app = App::headless();
+        let original = app.engine.instance();
+        preview_dark_theme(&mut app);
+        for window in [0, 1] {
+            app.new_window();
+            app.switch_document(window);
+            app.close_document();
+            assert_eq!(app.docs.len(), 1);
+            assert_eq!(app.engine.instance(), original);
+            assert!(matches!(app.dialog, Dialog::Options));
+            assert!(app.options_snapshot.is_some());
+            assert_eq!(app.settings.theme, Theme::Dark.id());
+            assert!(!app.settings.follow_high_contrast);
+        }
+
+        // With tabs A, A:2, B, closing A:2 activates B, even though A stays.
+        app.new_document();
+        let shape = add_rect(&mut app);
+        app.switch_document(0);
+        app.new_window();
+        preview_dark_theme(&mut app);
+        app.close_document();
+        assert_eq!(app.docs.len(), 2);
+        assert!(app.doc().find_shape(shape).is_some());
+        assert!(app.engine.is_dirty());
+        assert!(matches!(app.dialog, Dialog::None));
+        assert!(app.options_snapshot.is_none());
+        assert_eq!(app.settings.theme, Theme::Light.id());
+        assert!(app.settings.follow_high_contrast);
     }
 
     #[test]
