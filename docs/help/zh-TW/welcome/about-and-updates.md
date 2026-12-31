@@ -1,6 +1,6 @@
-# 關於 TraceDraw 和更新
+# 關於方寸 Draw 和更新
 
-TraceDraw 免費且開放原始碼。本頁說明如何查看你的版本、如何取得較新的版本，
+方寸 Draw 免費且開放原始碼。本頁說明如何查看你的版本、如何取得較新的版本，
 以及在哪裡尋求協助。
 
 ## 關於方塊 {#about}
@@ -9,29 +9,22 @@ TraceDraw 免費且開放原始碼。本頁說明如何查看你的版本、如�
 連結以及程式的組成。按 [[dialog.close]]、<kbd>Enter</kbd> 或 <kbd>Esc</kbd>
 關閉。
 
-![關於 TraceDraw 方塊](../../img/welcome-about-and-updates-about.png)
+![關於對話方塊](../../img/welcome-about-and-updates-about.png)
 
 ## 檢查更新 {#updates}
 
-在桌面版中，TraceDraw 可以在新版本發行時通知你。
-
-立即檢查：
+方寸 Draw 桌面版（Microsoft Store 版除外）支援新版本通知和手動檢查更新。
 
 1. 選擇 [[menu.help > menu.help.updates]]。
-2. TraceDraw 向專案的發行頁面查詢最新版本，並說明它是否比你的版本新。測試版
-   和每夜建置從不提供。
-3. 有較新的版本時，選擇要做的事：
-   - **下載** 開啟適用於你系統的檔案下載（Windows 上為安裝程式或可攜式壓縮
-     檔，Mac 上為符合處理器的磁碟映像，Linux 上為 AppImage 或壓縮檔）。之後
-     由系統的安裝程式完成安裝。
+2. 方寸 Draw 會比較目前版本和 GitHub 上的最新正式版本，略過草稿和預發行版本。
+3. 如有新版本，請選擇相應的操作。
+   - **下載** 在瀏覽器中開啟適合目前系統的下載連結。如果沒有相符的檔案，會開啟該版本的發行頁面。
    - **版本資訊** 開啟該版本的變更清單。
-   - **略過此版本** 不再提供該版本。
+   - **略過此版本** 不再提醒你更新至該版本。
    - [[dialog.close]] 關閉方塊。
 
-當 TraceDraw 以 Linux AppImage 執行時，方塊也可能提供 **安裝**：它把新的
-AppImage 下載到執行中的檔案旁，檢查下載是否完整且真實，然後取代舊檔案。新
-版本會在你下次開啟 TraceDraw 時啟動。若有任何檢查不通過，舊檔案保持原樣，
-方塊會告訴你原因。
+如果目前的安裝方式支援在應用程式內更新，且有相符的更新套件，對話方塊也會提供 **安裝**。
+選擇後，方寸 Draw 會顯示下載、檢查和安裝進度。更新就緒後，請依照視窗提示重新啟動。
 
 若檢查失敗（例如沒有網際網路連線），方塊會說明並提供發行頁面。
 
@@ -39,18 +32,21 @@ AppImage 下載到執行中的檔案旁，檢查下載是否完整且真實，�
 
 ### 自動檢查 {#automatic-check}
 
-[[menu.tools > menu.tools.options > menu.tools.options_global]] 的
-[[options.general]] 頁面有一個啟動時檢查更新的設定。它預設開啟：TraceDraw
-每天在啟動時安靜地檢查一次，只有在出現你未略過的新版本時才提示。
+支援自動檢查的桌面版可在 [[menu.tools > menu.tools.options > menu.tools.options_global]] 的
+[[options.general]] 頁面變更啟動時檢查更新的設定。
 
-TraceDraw 首次啟動時會詢問是否檢查更新：[[updates.policy_always]] 或 [[updates.policy_never]]。在您回答之前，TraceDraw 不會自行建立任何連線。您的回答會設定此選項，之後可隨時在此處變更。
+首次啟動時，方寸 Draw 會請你選擇 [[updates.policy_always]] 或 [[updates.policy_never]]。
+在你選擇前，應用程式不會自動檢查更新。開啟後，通常每天啟動時檢查一次。如果你既未安裝
+也未略過已發現的新版本，應用程式可能會在每次啟動時重新檢查。
 
-> **注意：** 瀏覽器版本永遠是最新的。在瀏覽器版本中，
-> [[menu.help > menu.help.updates]] 會開啟發行頁面。
+網頁版可透過 [[menu.help > menu.help.updates]] 手動查詢最新版本，啟動時不會自動檢查。
+
+透過 Microsoft Store 或 Google Play 安裝的版本由商店更新，更新命令會開啟相應的商店頁面。
+手動安裝 Android APK 的使用者可用相同命令開啟發行頁面，也可在一般選項中開啟新版本通知。
 
 ## 歡迎畫面 {#welcome-screen}
 
-歡迎畫面是 TraceDraw 啟動時的第一個索引標籤。你可以在這裡建立繪圖、開啟最近
+歡迎畫面是方寸 Draw 啟動時的第一個索引標籤。你可以在這裡建立繪圖、開啟最近
 使用的繪圖（每個都附縮圖；[[menu.file.clear_recent]] 會清除它們）、從範本
 開始、閱讀新聞並找到學習資源。選擇 [[menu.help > menu.help.welcome_screen]]
 可再次顯示它。[[menu.help > menu.help.video_tutorials]]、
@@ -62,14 +58,15 @@ TraceDraw 首次啟動時會詢問是否檢查更新：[[updates.policy_always]]
 - [[menu.help > menu.help.community]] 開啟專案的討論論壇，你可以在那裡提問和
   分享想法。
 - [[menu.help > menu.help.support]] 開啟問題追蹤系統，你可以在那裡回報問題。
-- [[menu.help > menu.help.message_settings]] 開啟設定 TraceDraw 訊息的選項。
+- [[menu.help > menu.help.message_settings]] 開啟方寸 Draw 的訊息設定。
 
-## TraceDraw 停止回應時 {#problem-reports}
+## 方寸 Draw 因錯誤而結束時 {#problem-reports}
 
-當 TraceDraw 的某一步超過 10 秒時，它會儲存一份當時正在做什麼的報告（版本、系統、工具、上一個命令、繪圖的大小以及記錄檔的結尾），絕不包含繪圖的名稱或內容。TraceDraw 恢復回應時，或者它必須被關閉或因錯誤關閉後的下一次啟動時，會有訊息提示傳送報告。
+方寸 Draw 因錯誤而結束後，如果當機報告來自相同版本，且產生時間未超過 14 天，
+下次啟動時會提示你檢視或傳送報告。短暫停止回應不會觸發這則提示。
 
-1. 按一下 **[[report.show]]** 閱讀報告。
-2. 按一下 **[[report.send]]**：會開啟一個填好摘要的 GitHub 新問題，以及報告所在的資料夾。
-3. 把報告拖到問題中，寫下你當時在做什麼，然後送出。在此之前不會傳送任何內容。
+1. 按一下 **[[report.show]]** 閱讀報告，分享前先檢查是否含有私人資訊。
+2. 按一下 **[[report.send]]** 會將摘要傳給 GitHub，開啟預先填妥的問題表單，同時開啟報告所在的資料夾。這一步不會自動附上完整報告或提交問題。
+3. 如果願意分享完整報告，將它拖曳到表單中。寫下當時的操作，在 GitHub 上提交問題。
 
-**[[report.not_now]]** 關閉訊息。每份報告只提示一次。
+按一下 **[[report.not_now]]** 關閉提示。每份報告只提示一次。
