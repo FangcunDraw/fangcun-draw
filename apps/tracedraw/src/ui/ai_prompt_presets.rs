@@ -3,7 +3,7 @@
 use crate::ui::panel_scroll::PanelScroll;
 use crate::ai_image::{apply_prompt_preset, MAX_PROMPT};
 use crate::app::App;
-use crate::assistant::presets::{PresetError, PresetNotice, MAX_IMPORT_BYTES};
+use crate::assistant::presets::{PresetError, PresetNotice, MAX_IMPORT_BYTES, MAX_INSTRUCTION_BYTES};
 use crate::files::Dialog;
 use crate::i18n::{tr, trf};
 use crate::preset_manager::{
@@ -47,6 +47,7 @@ fn error_text(error: Error) -> String {
     match error {
         Error::Preset(InstructionEmpty) => tr("aiimg.need_prompt"),
         Error::Preset(InstructionTooLong | InstructionInvalid) => tr("aigen.preset_limit"),
+        Error::Preset(TooMany) => trf("aigen.preset_capacity", &[("max", &MAX_PRESETS.to_string())]),
         Error::Preset(DuplicateName) => tr("aigen.preset_taken"),
         Error::Preset(BadJson) | Error::NotFound => tr("aigen.preset_format"),
         Error::Preset(other) => tr(other.key()),
@@ -130,6 +131,16 @@ impl Editor {
         // including its pause while the Options dialog is open.
         Ok(())
     }
+}
+
+// Presets store trimmed UTF-8 text. The generation editor counts characters.
+fn prompt_budget(prompt: &str) -> (String, bool) {
+    let bytes = prompt.trim().len();
+    let label = trf(
+        "aigen.preset_bytes",
+        &[("used", &bytes.to_string()), ("max", &MAX_INSTRUCTION_BYTES.to_string())],
+    );
+    (label, bytes <= MAX_INSTRUCTION_BYTES)
 }
 
 fn dialog() -> Dialog {
@@ -288,6 +299,11 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
                         .color(Tokens::text_dim()),
                 );
                 list(app, ui, &mut state);
+            }
+            if matches!(state.mode, Mode::Save | Mode::Replace(_)) {
+                let (budget, fits) = prompt_budget(&app.ai_image.prompt);
+                let color = if fits { Tokens::text_dim() } else { Tokens::warning() };
+                ui.add(egui::Label::new(RichText::new(budget).size(11.).color(color)).wrap());
             }
             let action = match &mut state.mode {
                 Mode::Save => "dialog.save",
@@ -512,6 +528,44 @@ mod tests {
         assert!(app.settings.image_prompt_presets.contains("Lake two"));
         assert_eq!(app.settings.image_prompt_presets.count(), 3);
         assert!(app.ai_image.prompt.is_empty() && app.ai_image.sent.is_empty());
+    }
+
+    #[test]
+    fn preset_budget_uses_the_same_trimmed_utf8_limit_as_saving() {
+        crate::i18n::with_thread_language("zh-CN", || {
+            let mut app = sample();
+            let exact = format!("  {}ab\n", "图".repeat(682));
+            let (label, fits) = prompt_budget(&exact);
+            assert!(fits && label.contains("2048/2048"));
+            let saved = &mut app.settings.image_prompt_presets;
+            saved.save_prompt("Exact", &exact).unwrap();
+            let long = "画".repeat(700);
+            let (label, fits) = prompt_budget(&long);
+            assert!(!fits && label.contains("2100/2048"));
+            assert_eq!(
+                saved.save_prompt("Exact", &long),
+                Err(Error::Preset(PresetError::InstructionTooLong))
+            );
+            assert_eq!(saved.presets().last().unwrap().instruction, exact.trim());
+        });
+    }
+
+    #[test]
+    fn oversized_prompt_import_explains_the_limit_without_claiming_the_list_is_full() {
+        crate::i18n::with_thread_language("en", || {
+            let app = sample();
+            let rows = (0..=MAX_PRESETS)
+                .map(|i| serde_json::json!({"name": i.to_string(), "prompt": "lake"}))
+                .collect::<Vec<_>>();
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "version": 1, "image_prompts": rows
+            })).unwrap();
+            let state = Editor::preview(&app, &bytes);
+            assert!(matches!(state.mode, Mode::Save));
+            assert!(state.note.contains(&MAX_PRESETS.to_string()));
+            assert!(state.note.contains("import"));
+            assert_eq!(app.settings.image_prompt_presets.count(), 2);
+        });
     }
 
     #[test]

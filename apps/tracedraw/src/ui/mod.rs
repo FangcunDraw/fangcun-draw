@@ -1521,7 +1521,10 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
     app.anchor_view(canvas_rect.min);
     crate::window_drop::note_active(app, ui.ctx());
 
-    if app.fit_pending {
+    // A panel or a tiled window can leave no room inside the rulers and
+    // scrollbars. Defer only view changes so an active drag can still end.
+    let has_canvas = canvas_rect.is_positive();
+    if has_canvas && app.fit_pending {
         app.view.fit(app.fit_rect(), canvas_rect);
         app.fit_pending = false;
         if std::mem::take(&mut app.open_view_pending) {
@@ -1529,7 +1532,8 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
         }
     }
 
-    if app.command_search.locate_in.take() == Some(app.engine.instance())
+    if has_canvas
+        && app.command_search.locate_in.take() == Some(app.engine.instance())
         && assistant_docker::enabled(app)
         && !app.selection.is_empty()
     {
@@ -2618,6 +2622,69 @@ mod tests {
         frame_with(ctx, app, vec![button(at, true, b)]);
         frame_with(ctx, app, vec![button(at, false, b)]);
         frame_with(ctx, app, Vec::new());
+    }
+
+    #[test]
+    fn drawing_view_requests_wait_for_both_canvas_dimensions() {
+        let ctx = crate::theme::ui_context();
+        let normal = egui::vec2(800.0, 600.0);
+        let draw = |app: &mut App, size| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, normal)),
+                ..Default::default()
+            };
+            let full = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let mut out = ctx.run_ui(input, |ui| drawing_window(app, ui, full));
+            out.textures_delta.clear();
+        };
+        let inset = Tokens::RULER + window_bars::BAR;
+        let mut app = App::headless();
+        app.show_rulers = true;
+        app.settings.show_scrollbars = true;
+        app.settings.open_view = crate::settings::OpenView::Percent;
+        app.settings.open_zoom_percent = 125.0;
+        app.fit_pending = true;
+        app.open_view_pending = true;
+        let before = app.view.zoom;
+        app.tool = Tool::Smooth;
+        app.begin_brush_resize(Point::new(0.0, 0.0), 0.0);
+        draw(&mut app, egui::vec2(inset, normal.y));
+        assert_eq!(app.canvas_rect.width(), 0.0);
+        assert!(app.brush_resize.is_none(), "the button is up");
+        assert!(app.fit_pending && app.open_view_pending);
+        assert_eq!(app.view.zoom, before);
+        app.tool = Tool::Pick;
+        draw(&mut app, normal);
+        assert!(!app.fit_pending && !app.open_view_pending);
+        assert!((app.zoom_percent() - 125.0).abs() < 0.01);
+
+        let shape = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(10.0, 10.0, 60.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rectangle");
+        app.select(vec![shape]);
+        app.settings.assistant_panel = true;
+        let drawing = app.engine.instance();
+        app.command_search.locate_in = Some(drawing);
+        draw(&mut app, egui::vec2(normal.x, inset));
+        assert_eq!(app.canvas_rect.height(), 0.0);
+        assert_eq!(app.command_search.locate_in, Some(drawing));
+        draw(&mut app, normal);
+        assert!(app.command_search.locate_in.is_none());
+        let center = app.selection_bounds().expect("selection").center();
+        assert!(app.view.to_screen(center).distance(app.canvas_rect.center()) < 0.01);
+
+        // A request from another drawing cannot move this view on recovery.
+        app.view.pan(egui::vec2(30.0, 20.0));
+        let before = app.view.origin;
+        app.command_search.locate_in = Some(drawing.wrapping_add(1));
+        draw(&mut app, egui::vec2(normal.x, inset));
+        draw(&mut app, normal);
+        assert_eq!(app.view.origin, before);
+        assert!(app.command_search.locate_in.is_none());
     }
 
     #[test]

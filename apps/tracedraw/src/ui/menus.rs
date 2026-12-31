@@ -94,8 +94,10 @@ fn body_within<R>(
     add: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let width_id = ui.id().with("menu_width");
-    let width = ui.ctx().data(|d| d.get_temp::<f32>(width_id))
-        .map(|w| w.min((ui.ctx().content_rect().width() - 12.0).max(1.0)));
+    let width = ui
+        .ctx()
+        .data(|d| d.get_temp::<f32>(width_id))
+        .map(|w| fitted_width(ui, w));
     if let Some(w) = width {
         ui.set_min_width(w);
     }
@@ -213,11 +215,8 @@ fn body_rows<R>(ui: &mut Ui, width_id: egui::Id, add: impl FnOnce(&mut Ui) -> R)
 }
 
 fn fitted_width(ui: &Ui, width: f32) -> f32 {
-    if crate::ui::context_menu_filter::styled() {
-        width.min((ui.ctx().content_rect().width() - 12.0).max(1.0))
-    } else {
-        width
-    }
+    // Leave room for the pop-up frame even when a menu opens from the bar.
+    width.min((ui.ctx().content_rect().width() - 12.0).max(1.0))
 }
 
 fn row_lit(ui: &Ui, row: &egui::Response) -> bool {
@@ -323,7 +322,7 @@ fn menu_row_at(
     };
     let label_end = (rect.right() - SHORTCUT_PAD - (shortcut_space - 24.0).max(0.0))
         .max(rect.left() + label_x);
-    let clipped = needed > rect.width() && crate::ui::context_menu_filter::styled();
+    let clipped = needed > rect.width();
     let clipped_painter;
     let text_painter = if clipped {
         clipped_painter = painter.with_clip_rect(egui::Rect::from_min_max(
@@ -2580,9 +2579,41 @@ mod tests {
     }
 
     #[test]
+    fn resizing_a_wide_menu_bar_keeps_whole_titles_and_more_on_screen() {
+        crate::i18n::with_thread_language("zh-CN", || {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            for width in [1280.0, 280.0, 240.0, 280.0, 1280.0] {
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0));
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    // Keep the previous wide layout while the viewport shrinks.
+                    ui.set_width(1280.0);
+                    ui.set_clip_rect(screen);
+                    menu_bar(&mut app, ui);
+                });
+                out.textures_delta.clear();
+                let (titles, hidden) = ctx
+                    .data(|d| d.get_temp::<(Vec<egui::Rect>, usize)>(egui::Id::new(MENU_BAR_LAYOUT)))
+                    .expect("menu layout");
+                assert_eq!(hidden > 0, width < 1280.0);
+                let shown = titles.len() - usize::from(hidden > 0);
+                assert_eq!(shown + hidden, all_menus().len());
+                assert!(
+                    titles.iter().all(|r| screen.expand(0.5).contains_rect(*r)),
+                    "clipped title at {width}: {titles:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
     fn the_narrow_more_menu_opens_ai_generate_without_a_nested_menu() {
         crate::i18n::with_thread_language("zh-CN", || {
-            for (width, enabled) in [(240.0, true), (320.0, true), (320.0, false)] {
+            for (width, enabled) in [(240.0, true), (280.0, true), (320.0, true), (320.0, false)] {
                 let ctx = crate::theme::ui_context();
                 let mut app = App::headless();
                 app.settings.ai_enabled = enabled;
@@ -2630,10 +2661,21 @@ mod tests {
                     })
                 };
                 assert!(row("menu.tools").is_some(), "More should be open");
+                let popups = popup_rects(&ctx);
+                assert!(!popups.is_empty());
+                assert!(
+                    popups.iter().all(|r| screen.expand(0.5).contains_rect(*r)),
+                    "clipped More menu at {width}: {popups:?}"
+                );
+                let visible = titles.len() - 1;
+                assert_eq!(
+                    row("menu.effects").is_some(),
+                    menu_titles()[visible..].contains(&"menu.effects")
+                );
                 let shortcut = row("menu.tools.ai_generate");
                 assert_eq!(shortcut.is_some(), enabled);
                 if let Some(rect) = shortcut {
-                    assert!(screen.contains(rect.center()));
+                    assert!(screen.expand(0.5).contains_rect(rect));
                     click(&mut app, rect.center());
                 }
                 assert_eq!(app.docker_open(DockerTab::AiGenerate), enabled);
@@ -3986,7 +4028,7 @@ pub fn menu_bar(app: &mut App, ui: &mut Ui) {
                             crate::theme::Tokens::text(),
                         ),
                         |ui| {
-                            ui.set_min_width(MENU_WIDTH);
+                            ui.set_min_width(fitted_width(ui, MENU_WIDTH));
                             let limit = below_body_limit(ui, title_bottom);
                             body_within(ui, limit, false, |ui| f(ui))
                         },
@@ -4017,10 +4059,22 @@ pub fn menu_bar(app: &mut App, ui: &mut Ui) {
                 .filter(|(key, _)| has_document || MENUS_WITHOUT_DRAWING.contains(key))
                 .collect();
             let gap = ui.spacing().item_spacing.x;
+            // During a resize the bar's layout can be wider than its visible
+            // part. Fit complete titles and the gap before More inside both.
+            let left = ui.cursor().left();
+            let right = (left + ui.available_width())
+                .min(ui.clip_rect().right())
+                .min(ui.ctx().content_rect().right());
+            let narrow = right - left < crate::ui::phone::PHONE_DP;
             let width_id = |ui: &Ui, key: &str| ui.id().with(key).with("title_width");
             let widths: Vec<f32> = menus
                 .iter()
                 .map(|(key, _)| {
+                    // A narrow bar needs the current glyph widths, including
+                    // when the web font replaces an earlier fallback.
+                    if narrow {
+                        return title_width(ui, &tr(key));
+                    }
                     let id = width_id(ui, key);
                     ui.ctx()
                         .data(|d| d.get_temp::<f32>(id))
@@ -4028,22 +4082,20 @@ pub fn menu_bar(app: &mut App, ui: &mut Ui) {
                 })
                 .collect();
             let all = widths.iter().map(|w| w + gap).sum::<f32>();
-            let room = if all > ui.available_width() {
-                ui.available_width() - MORE_W
+            let end = if all > right - left {
+                right - gap - MORE_W.max(title_width(ui, "\u{bb}"))
             } else {
-                f32::INFINITY
+                right
             };
-            let mut used = 0.0;
             let mut more: Vec<(&str, fn(&mut App, &mut Ui))> = Vec::new();
             for ((key, body), width) in menus.into_iter().zip(widths) {
-                if !more.is_empty() || used + width > room {
+                if !more.is_empty() || ui.cursor().left() + width > end {
                     more.push((key, body));
                     continue;
                 }
                 let r = menu(ui, key, &mut |ui| body(app, ui));
                 let id = width_id(ui, key);
                 ui.ctx().data_mut(|d| d.insert_temp(id, r.rect.width()));
-                used += r.rect.width() + gap;
                 titles.push(r);
             }
             // The menus under More keep the access keys they have on a
@@ -4060,7 +4112,7 @@ pub fn menu_bar(app: &mut App, ui: &mut Ui) {
                 let pending_id = egui::Id::new(MORE_PENDING);
                 let r = ui
                     .menu_button(egui::RichText::new("\u{bb}").size(BAR_FONT), |ui| {
-                        ui.set_min_width(MENU_WIDTH);
+                        ui.set_min_width(fitted_width(ui, MENU_WIDTH));
                         body(ui, |ui| {
                             access::reserve(&bar_keys);
                             let pending = ui.ctx().data(|d| d.get_temp::<usize>(pending_id));
