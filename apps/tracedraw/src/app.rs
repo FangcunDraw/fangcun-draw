@@ -11357,7 +11357,18 @@ impl App {
                     .unwrap_or_default();
                 self.status = crate::i18n::trf("status.already_open", &[("name", &name)]);
                 self.settings.touch_recent(&path);
-                self.settings.save();
+                // Dropping the active file again leaves Options open.
+                if let Some(snapshot) = &mut self.options_snapshot {
+                    let confirmed = snapshot.settings_for_recent(&path, &self.settings);
+                    if confirmed.try_save() {
+                        let hint = self.settings_saved.as_ref().map_or(0, Vec::len);
+                        self.settings_saved = settings_json(confirmed, hint);
+                    } else {
+                        self.settings_pending = true;
+                    }
+                } else {
+                    self.settings.save();
+                }
                 return;
             }
         }
