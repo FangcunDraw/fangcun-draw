@@ -195,12 +195,16 @@ impl App {
                 Some((provider, _)) => {
                     sizing::plan(*provider, &choice.model, self.ai_aspect(), choice.resolution)?
                 }
-                None => sizing::SizePlan {
-                    ratio: "4:3",
-                    tier: None,
-                    pixels: Some("512x384".to_owned()),
-                    notice: None,
-                },
+                None => {
+                    let aspect = self.ai_aspect();
+                    let (w, h) = aspect.mock_dimensions();
+                    sizing::SizePlan {
+                        ratio: aspect.ratio(),
+                        tier: None,
+                        pixels: Some(format!("{w}x{h}")),
+                        notice: None,
+                    }
+                }
             };
             let dimensions = size.pixels.as_deref().or(size.tier).unwrap_or(choice.resolution.value());
             let state = SideState::from_pairs(

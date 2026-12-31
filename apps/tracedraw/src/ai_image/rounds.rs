@@ -78,6 +78,8 @@ pub(super) struct Order {
     plan: Plan,
     groups: u8,
     request: Option<PictureRequest>,
+    // Offline orders have no PictureRequest to hold the resolved ratio.
+    pub(super) mock_aspect: Option<Aspect>,
     session_key: Option<Secret>,
     instance: u64,
     page: tracedraw_core::PageId,
@@ -246,6 +248,7 @@ impl App {
         let mut order = Order {
             plan,
             groups,
+            mock_aspect: request.is_none().then(|| self.ai_aspect()),
             session_key: request
                 .as_ref()
                 .filter(|_| plan.rounds > 1 || groups > 1)
@@ -458,6 +461,36 @@ mod tests {
         assert_eq!(app.ai_image.results.len(), 2);
         assert_eq!((app.ai_image.count, app.ai_image.per_round), (3, 2));
         assert!(app.ai_image.sent.is_empty());
+    }
+
+    #[test]
+    fn mock_comparison_keeps_the_approved_aspect_across_rounds() {
+        let mut app = ready(ImageProvider::OpenAi);
+        app.settings.ai.mock = true;
+        app.ai_image.count = 2;
+        app.ai_image.per_round = 1;
+        app.ai_image.aspect = Aspect::Tall916;
+        app.ai_image.toggle_comparison();
+        app.sync_comparison();
+        app.generate_from_panel();
+        app.ai_image.aspect = Aspect::Square;
+        for _ in 0..8 {
+            if !app.poll_ai_image() {
+                break;
+            }
+        }
+        assert_eq!(app.ai_image.status, ImageStatus::Done(4));
+        assert!(app.ai_image.sent.is_empty());
+        let run = app.ai_image.compare.last.as_mut().expect("mock pair");
+        for side in Side::ALL {
+            assert_eq!(run.size(side).ratio, "9:16");
+            assert_eq!(run.size(side).pixels.as_deref(), Some("288x512"));
+            let pictures = &run.group_mut(side).pictures;
+            assert_eq!(pictures.len(), 2);
+            for picture in pictures {
+                assert_eq!((picture.image.width, picture.image.height), (288, 512));
+            }
+        }
     }
 
     #[test]
