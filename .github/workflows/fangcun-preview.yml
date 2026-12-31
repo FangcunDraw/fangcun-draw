@@ -35,7 +35,7 @@ jobs:
           PREVIEW_VERSION: ${{ inputs.version }}
         run: python scripts/ci/release_channel.py --preview
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
         with:
           targets: x86_64-pc-windows-msvc
 
@@ -44,7 +44,14 @@ jobs:
           key: windows-x64-preview
 
       - name: Build
-        run: cargo build --release --target x86_64-pc-windows-msvc -p tracedraw -p tracedraw-cli -p tracedraw-thumbnailer
+        run: cargo build --release --target x86_64-pc-windows-msvc -p tracedraw -p tracedraw-cli -p tracedraw-thumbnailer --locked
+
+      - name: Log toolchain info
+        shell: bash
+        run: |
+          echo "sha: $(git rev-parse HEAD)"
+          rustc -Vv
+          cargo -V
 
       - name: Package (Windows)
         shell: pwsh
