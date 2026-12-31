@@ -5006,6 +5006,13 @@ mod tests {
         #[test]
         fn unreadable_and_invalid_pictures_leave_room_for_later_references() {
             let mut app = reference_app(2);
+            // The browser passes a rejected read to the same decoder as
+            // an empty file. It must leave both remaining slots available.
+            app.ai_import_picture(&[], true);
+            assert!(matches!(app.ai_image.status, ImageStatus::Failed(ref message)
+                if message == &tr("aiimg.unreadable_image")));
+            assert_eq!(widths(&app), [1, 2]);
+            assert_eq!(app.ai_image.source.as_ref(), app.ai_image.references.first());
             test_pick::answer(vec![
                 PathBuf::new(),
                 picture(),
@@ -5016,6 +5023,7 @@ mod tests {
             app.ai_reference_from_file();
             test_save::finish(&mut app);
             assert_eq!(widths(&app), [1, 2, 8, 24]);
+            assert!(!app.ai_image.picking_references());
             assert_eq!(app.ai_image.source.as_ref(), app.ai_image.references.first());
             assert!(matches!(app.ai_image.status, ImageStatus::Failed(ref message)
                 if message == &tr("aiimg.unreadable_image")));

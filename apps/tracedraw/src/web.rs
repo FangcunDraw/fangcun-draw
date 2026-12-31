@@ -281,8 +281,8 @@ fn watch_pasted_files() {
     paste.forget();
 }
 
-/// The bytes of a blob (a pasted file, a clipboard item).
-async fn blob_bytes(blob: &web_sys::Blob) -> Option<Vec<u8>> {
+/// The bytes of a blob (a pasted file, a clipboard item or a picked image).
+pub(crate) async fn blob_bytes(blob: &web_sys::Blob) -> Option<Vec<u8>> {
     let buffer = wasm_bindgen_futures::JsFuture::from(blob.array_buffer())
         .await
         .ok()?;

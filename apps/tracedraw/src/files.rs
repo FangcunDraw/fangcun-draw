@@ -2463,6 +2463,7 @@ impl Dialog {
     /// Visit files in picker order until the receiver has enough. Paths
     /// are for immediate reading only. In a browser, keep just one upload
     /// at a time and never key it by the (possibly repeated) file name.
+    /// A failed browser read is visited as an empty file.
     pub(crate) fn pick_files_while(
         self,
         app: &mut App,
@@ -2501,7 +2502,11 @@ impl Dialog {
         let Some(file) = files.next() else { return };
         wasm_bindgen_futures::spawn_local(async move {
             let path = Path::new("/memory/picker-item");
-            let Ok(path) = write_unique(path, file.read().await) else {
+            // The picker's read future only handles a successful load.
+            // On rejection let the same visitor report an unreadable
+            // image and decide whether this batch is still active.
+            let bytes = crate::web::blob_bytes(file.inner()).await.unwrap_or_default();
+            let Ok(path) = write_unique(path, bytes) else {
                 drop(visit);
                 crate::web::request_repaint();
                 return;
