@@ -1088,13 +1088,23 @@ fn preset_section(app: &mut App, ui: &mut Ui) {
         }
     });
 
-    if let Some(builtin) = pending_builtin {
-        presets::use_builtin(&builtin, &mut app.assistant_panel);
+    if pending_builtin.is_some() || pending_custom.is_some() {
+        if let Some(builtin) = pending_builtin {
+            presets::use_builtin(&builtin, &mut app.assistant_panel);
+        }
+        if let Some(preset) = pending_custom {
+            presets::use_preset(&preset, &mut app.assistant_panel);
+        }
+        // The instruction section was drawn before the presets. Its heading
+        // is already present even when the editor first appears next frame.
+        app.assistant_panel
+            .folded_sections
+            .unfold(SectionId::Instruction);
         ui.memory_mut(|memory| memory.request_focus(box_id));
-    }
-    if let Some(preset) = pending_custom {
-        presets::use_preset(&preset, &mut app.assistant_panel);
-        ui.memory_mut(|memory| memory.request_focus(box_id));
+        if let Some(heading) = ui.ctx().read_response(section_key(SectionId::Instruction)) {
+            heading.scroll_to_me(Some(egui::Align::TOP));
+        }
+        ui.ctx().request_repaint();
     }
     if let Some(name) = pending_pin {
         let _ = presets::toggle_pinned(&mut app.settings.assistant_presets, &name);
@@ -3291,8 +3301,11 @@ mod render_tests {
     /// Press the button with the given text in the panel, and report
     /// whether there was one.
     fn press_button(app: &mut App, width: f32, label: &str) -> bool {
-        let ctx = crate::theme::ui_context();
-        let found = buttons(&ctx, app, width, Vec::new())
+        press_button_in(&crate::theme::ui_context(), app, width, label)
+    }
+
+    fn press_button_in(ctx: &egui::Context, app: &mut App, width: f32, label: &str) -> bool {
+        let found = buttons(ctx, app, width, Vec::new())
             .into_iter()
             // Accessibility nodes need not arrive in visual row order.
             .filter(|(text, _)| text == label)
@@ -3307,10 +3320,68 @@ mod render_tests {
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        buttons(&ctx, app, width, vec![egui::Event::PointerMoved(at)]);
-        buttons(&ctx, app, width, vec![press(true)]);
-        buttons(&ctx, app, width, vec![press(false)]);
+        buttons(ctx, app, width, vec![egui::Event::PointerMoved(at)]);
+        buttons(ctx, app, width, vec![press(true)]);
+        buttons(ctx, app, width, vec![press(false)]);
         true
+    }
+
+    #[test]
+    fn choosing_a_preset_reopens_the_folded_editor_and_waits_for_enter() {
+        use crate::assistant::presets::{Preset, BUILTINS};
+
+        for builtin in [true, false] {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            let shape = app
+                .new_shape(ShapeKind::Rect {
+                    rect: Rect::new(10.0, 10.0, 40.0, 30.0),
+                    radius: 0.0,
+                    corners: None,
+                })
+                .unwrap();
+            app.select(vec![shape]);
+            let revision = app.engine.revision();
+            let (label, expected) = if builtin {
+                (tr(BUILTINS[0].name_key), BUILTINS[0].instruction)
+            } else {
+                let instruction = "右移 5 毫米";
+                let name = "Poster shift".to_owned();
+                app.settings.assistant_presets = vec![Preset {
+                    name: name.clone(),
+                    category: "Move".into(),
+                    instruction: instruction.into(),
+                    pinned: false,
+                }];
+                (name, instruction)
+            };
+            app.assistant_panel
+                .folded_sections
+                .fold(SectionId::Instruction);
+            app.assistant_panel.preset_name = "Unfinished".into();
+            assert!(press_button_in(&ctx, &mut app, 320., &label));
+
+            // A focus request alone can survive one frame without an editor.
+            for _ in 0..2 {
+                run_panel_frame(&mut app, &ctx, 320., vec![]);
+            }
+            assert!(!app.assistant_panel.is_folded(SectionId::Instruction));
+            let editor = ctx
+                .read_response(egui::Id::new("assistant_instruction_box"))
+                .expect("instruction box after preset click");
+            assert!(editor.has_focus());
+            assert!(ctx.content_rect().intersects(editor.rect));
+            assert_eq!(app.assistant_panel.input, expected);
+            assert_eq!(app.assistant_panel.preset_name, "Unfinished");
+            assert!(app.assistant_sequence.is_none());
+            assert!(app.assistant_preview.is_none());
+            assert_eq!(app.engine.revision(), revision);
+
+            let enter = key_event(egui::Key::Enter, egui::Modifiers::NONE);
+            run_panel_frame(&mut app, &ctx, 320., vec![enter]);
+            assert!(app.assistant_sequence.is_some());
+            assert_eq!(app.engine.revision(), revision);
+        }
     }
 
     #[test]
