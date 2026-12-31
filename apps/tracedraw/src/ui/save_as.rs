@@ -39,6 +39,10 @@ pub const CDR: &str = "cdr";
 /// The dialog's state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SaveAsState {
+    /// Keep the path and overwrite consent with the drawing that asked for them.
+    drawing: u64,
+    selection: Vec<tracedraw_core::ShapeId>,
+    picking_folder: bool,
     /// Shared path preview, fold state and action order for both entry points.
     template: SaveDialogTemplate,
     /// The folder shown (desktop).
@@ -188,6 +192,9 @@ impl SaveAsState {
         let mut template = SaveDialogTemplate::new(SaveKind::SaveAs, "", "");
         template.set_options_open(true);
         let mut st = SaveAsState {
+            drawing: app.engine.instance(),
+            selection: app.selection.clone(),
+            picking_folder: false,
             template,
             dir_text: dir.display().to_string(),
             dir: dir.clone(),
@@ -304,6 +311,10 @@ impl SaveAsState {
             .unwrap_or(name)
             .trim_end();
         format!("{stem}.{}", self.extension())
+    }
+
+    fn selected_objects(&self) -> Option<&[tracedraw_core::ShapeId]> {
+        (self.selected_only && self.has_selection).then_some(self.selection.as_slice())
     }
 
     fn drawing_version(&self) -> DrawingVersion {
@@ -685,6 +696,9 @@ impl App {
             d = d.set_directory(st.dir.clone());
         }
         d.save_file(self, move |app, path| {
+            if !app.save_target_is_current(st.drawing, st.selected_objects()) {
+                return;
+            }
             let ext = path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -737,6 +751,23 @@ impl App {
         }
     }
 
+    // A drop on the window frame can change the active drawing while a
+    // picker is open. Twin windows share the drawing but not its selection.
+    fn save_target_is_current(
+        &mut self,
+        drawing: u64,
+        selected: Option<&[tracedraw_core::ShapeId]>,
+    ) -> bool {
+        if self.drawing_shown()
+            && self.engine.instance() == drawing
+            && selected.is_none_or(|ids| !ids.is_empty() && ids == self.selection.as_slice())
+        {
+            return true;
+        }
+        self.status = tr("status.cancelled");
+        false
+    }
+
     /// The dialog's Save: check the name and the folder, ask before
     /// replacing a file, keep the properties, then write. True when the
     /// dialog is done.
@@ -745,6 +776,11 @@ impl App {
             .file_name()
             .strip_suffix(&format!(".{}", st.extension()))
             .is_none_or(|s| s.trim().is_empty());
+        if !self.save_target_is_current(st.drawing, st.selected_objects()) {
+            st.replace = None;
+            st.system_chosen = None;
+            return true;
+        }
         if stem_empty {
             st.note = Some(tr("dialog.need_file_name"));
             return false;
@@ -776,12 +812,17 @@ impl App {
         // about replacing): the drawing is written when it answers, on
         // a later frame, with the name and type chosen here.
         if files::ANDROID {
+            let drawing = st.drawing;
             if st.cdr && st.version < 12 {
                 let options = st.clone();
                 files::Dialog::new()
                     .add_filter("CDR", &[CDR])
                     .set_file_name(st.file_name())
-                    .save_file(self, move |app, path| app.save_legacy_as(path, &options));
+                    .save_file(self, move |app, path| {
+                        if app.save_target_is_current(drawing, options.selected_objects()) {
+                            app.save_legacy_as(path, &options);
+                        }
+                    });
                 return true;
             }
             self.apply_save_as_properties(st);
@@ -790,12 +831,15 @@ impl App {
             let version = st.version;
             let (embed_profile, embed_fonts) = (st.embed_profile, st.embed_fonts);
             let (tdraw_embed_fonts, tdraw_version) = (st.tdraw_embed_fonts, st.tdraw_version);
-            let selected_only = st.selected_only && st.has_selection;
+            let selected = st.selected_objects().map(|ids| ids.to_vec());
             files::Dialog::new()
                 .add_filter(st.extension().to_uppercase(), &[st.extension()])
                 .set_file_name(st.file_name())
                 .save_file(self, move |app, path| {
-                    if selected_only {
+                    if !app.save_target_is_current(drawing, selected.as_deref()) {
+                        return;
+                    }
+                    if selected.is_some() {
                         app.cdr_embed_profile = embed_profile;
                         app.cdr_embed_fonts = embed_fonts;
                         app.tdraw_embed_fonts = tdraw_embed_fonts;
@@ -1078,8 +1122,17 @@ pub fn size_text(bytes: u64) -> String {
 }
 
 pub fn dialog(app: &mut App, ctx: &Context, st: &mut SaveAsState, close: &mut bool) {
+    if !app.save_target_is_current(st.drawing, st.selected_objects()) {
+        *close = true;
+        return;
+    }
     if let Some(dir) = files::take_picked("save-as-folder") {
-        st.open_dir(dir);
+        if st.picking_folder {
+            st.open_dir(dir);
+        }
+    }
+    if st.picking_folder && !files::native_dialog_open() {
+        st.picking_folder = false;
     }
     window(ctx, tr("dialog.save_drawing")).fits_each_content().show(ctx, |ui| {
         let screen = ctx.content_rect();
@@ -1250,7 +1303,9 @@ fn folder_bar(ui: &mut Ui, st: &mut SaveAsState) {
                 .ibutton("options.browse")
                 .rich_tip(tr("options.browse_tip"))
                 .clicked()
+                && !files::native_dialog_open()
             {
+                st.picking_folder = true;
                 files::pick_folder_into(token, Some(&st.dir), "save-as-folder");
             }
         }
@@ -2026,6 +2081,110 @@ mod tests {
             Dialog::SaveAs(st) => st,
             other => panic!("no Save Drawing dialog: {other:?}"),
         }
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn dropping_a_drawing_invalidates_save_as_and_overwrite_consent() {
+        use crate::drop_files::DropOn;
+
+        files::zip_written("save-as-switch", |dir| {
+            let mut app = drawing();
+            let other = dir.join("other.tdraw");
+            app.file = Some(other.clone());
+            let first = app.active_doc;
+            app.new_document();
+            app.settings.system_save_dialog = false;
+            app.save_as_dialog();
+            let st = state(&mut app);
+            st.open_dir(dir.to_owned());
+            st.set_cdr(false);
+            st.name = "poster".into();
+            st.title = "not the other drawing".into();
+            let target = st.target();
+            files::write(&target, b"original").unwrap();
+            st.replace = Some(target.clone());
+            let mut pending = st.clone();
+
+            app.drop_file(&other, DropOn::Frame, None);
+            assert_eq!(app.active_doc, first);
+            let title = app.doc().title.clone();
+            let revision = app.engine.revision();
+            let last_dir = app.settings.last_dir.clone();
+            frame(&crate::theme::ui_context(), &mut app, true);
+            assert!(matches!(app.dialog, Dialog::None));
+            assert_eq!(app.status, tr("status.cancelled"));
+            // The final write must also be safe without going through a UI frame.
+            assert!(app.finish_save_as(&mut pending));
+            assert!(pending.replace.is_none());
+            assert_eq!(app.file.as_ref(), Some(&other));
+            assert_eq!(app.doc().title, title);
+            assert_eq!(app.engine.revision(), revision);
+            assert_eq!(app.settings.last_dir, last_dir);
+            assert_eq!(files::read(&target).unwrap().as_slice(), b"original");
+        })
+        .expect("save-as across drawings");
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_selection_copy_cannot_use_the_other_windows_selection() {
+        files::zip_written("save-as-selection-switch", |dir| {
+            let mut app = drawing();
+            let id = app.new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::Rect::new(90.0, 90.0, 120.0, 120.0),
+                radius: 0.0,
+                corners: None,
+            }).unwrap();
+            app.select(vec![id]);
+            let mut st = SaveAsState::new(&app);
+            st.open_dir(dir.to_owned());
+            st.set_cdr(false);
+            st.selected_only = true;
+            st.name = "selection".into();
+            let target = st.target();
+            files::write(&target, b"keep").unwrap();
+            st.replace = Some(target.clone());
+            app.new_window();
+            assert!(app.save_target_is_current(st.drawing, st.selected_objects()));
+            app.select(Vec::new());
+            assert!(app.save_target_is_current(st.drawing, None));
+            assert!(app.finish_save_as(&mut st));
+            assert!(st.replace.is_none());
+            assert_eq!(app.status, tr("status.cancelled"));
+            assert_eq!(files::read(&target).unwrap().as_slice(), b"keep");
+        })
+        .expect("selection copy across windows");
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn system_save_answers_follow_the_drawing_across_windows_only() {
+        files::zip_written("save-as-picker-switch", |dir| {
+            let mut app = drawing();
+            let first = app.active_doc;
+            let target = dir.join("original.tdraw");
+            files::write(&target, b"keep").unwrap();
+            app.settings.system_save_dialog = true;
+            for options in [false, true] {
+                app.settings.system_save_options = options;
+                files::test_save::answer(Some(target.clone()));
+                app.save_as_dialog();
+                app.new_document();
+                files::test_save::finish(&mut app);
+                assert!(matches!(app.dialog, Dialog::None));
+                assert_eq!(app.status, tr("status.cancelled"));
+                assert_eq!(files::read(&target).unwrap().as_slice(), b"keep");
+                app.switch_document(first);
+            }
+            files::test_save::answer(Some(target.clone()));
+            app.save_as_dialog();
+            app.new_window();
+            files::test_save::finish(&mut app);
+            assert_eq!(state(&mut app).system_chosen.as_ref(), Some(&target));
+            assert_eq!(files::read(&target).unwrap().as_slice(), b"keep");
+        })
+        .expect("delayed native save");
     }
 
     #[test]

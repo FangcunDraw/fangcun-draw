@@ -28,6 +28,7 @@ const WIDTH: f32 = 560.0;
 const HEIGHT: f32 = 380.0;
 /// Width of the labels in the first column.
 const LABEL_W: f32 = 140.0;
+const BROWSE_PATH: &str = "publish-pdf-save-path";
 
 #[cfg(test)]
 mod range_tests;
@@ -491,6 +492,12 @@ pub enum Tab {
 /// The dialog's state.
 #[derive(Clone, PartialEq)]
 pub struct PublishState {
+    // A path belongs to the drawing that requested it, across edits and twin windows.
+    drawing: u64,
+    // Twin windows share a drawing, but each has its own page and selection.
+    page: tracedraw_core::PageId,
+    selection: Vec<tracedraw_core::ShapeId>,
+    browsing: bool,
     pub tab: Tab,
     pub prefs: PublishPrefs,
     /// The file written by OK.
@@ -587,6 +594,10 @@ impl PublishState {
             dir.join(format!("{stem}.pdf"))
         };
         PublishState {
+            drawing: app.engine.instance(),
+            page: app.page,
+            selection: app.selection.clone(),
+            browsing: false,
             tab: Tab::General,
             prefs: app.settings.publish_pdf.clone(),
             file,
@@ -611,6 +622,37 @@ impl PublishState {
             permissions_password: String::new(),
             show_passwords: false,
         }
+    }
+
+    pub(crate) fn check_drawing(&self, app: &App) -> Result<(), String> {
+        let same_range = match self.pages {
+            Pages::Selection => {
+                self.page == app.page && !self.selection.is_empty() && self.selection == app.selection
+            }
+            Pages::Current => self.page == app.page,
+            _ => true,
+        };
+        if app.drawing_shown() && self.drawing == app.engine.instance() && same_range {
+            Ok(())
+        } else {
+            Err(tr("status.cancelled"))
+        }
+    }
+
+    fn browse(&mut self) {
+        if crate::files::native_dialog_open() {
+            return;
+        }
+        let name = self
+            .file
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| format!("{}.pdf", crate::app::App::untitled_name()));
+        self.browsing = true;
+        crate::files::Dialog::new()
+            .add_filter("PDF (*.pdf)", &["pdf"])
+            .set_file_name(name)
+            .save_path_into(BROWSE_PATH);
     }
 
     /// The choices OK keeps in the preferences: the dialog's, with the
@@ -1095,6 +1137,7 @@ fn other_documents(app: &App) -> Vec<&Document> {
 
 /// Write the PDF `st` describes to `path`; the status line's message.
 pub fn publish(app: &App, st: &PublishState, path: &Path) -> Result<String, String> {
+    st.check_drawing(app)?;
     let doc = document_for(app, st);
     if doc.pages.is_empty() {
         return Err(tr("publish.need_pages"));
@@ -1138,8 +1181,19 @@ fn issues_title(n: usize) -> String {
 }
 
 pub fn dialog(app: &mut App, ctx: &Context, st: &mut PublishState, close: &mut bool) {
-    if let Some(path) = crate::files::take_picked("publish-pdf-save-path") {
-        st.file = path;
+    if let Err(message) = st.check_drawing(app) {
+        app.status = message;
+        *close = true;
+        return;
+    }
+    // A reply from a dismissed Browse dialog must not retarget a new PDF.
+    if let Some(path) = crate::files::take_picked(BROWSE_PATH) {
+        if st.browsing {
+            st.file = path;
+        }
+    }
+    if st.browsing && !crate::files::native_dialog_open() {
+        st.browsing = false;
     }
     let issues = crate::ui::preflight_dialog::issues_of(app);
     let mut help = false;
@@ -1256,9 +1310,6 @@ fn note(ui: &mut Ui, key: &str) {
 /// compatibility.
 fn general(app: &App, ui: &mut Ui, st: &mut PublishState) {
     let has_selection = !app.selection.is_empty();
-    if st.pages == Pages::Selection && !has_selection {
-        st.pages = Pages::All;
-    }
     let others = other_documents(app).len();
     if st.pages == Pages::Documents && others == 0 {
         st.pages = Pages::All;
@@ -1282,15 +1333,7 @@ fn general(app: &App, ui: &mut Ui, st: &mut PublishState) {
             ui.label(st.file.display().to_string());
         }
         if browse && ui.ibutton("publish.browse").clicked() {
-            let name = st
-                .file
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| format!("{}.pdf", crate::app::App::untitled_name()));
-            crate::files::Dialog::new()
-                .add_filter("PDF (*.pdf)", &["pdf"])
-                .set_file_name(name)
-                .save_path_into("publish-pdf-save-path");
+            st.browse();
         }
     });
     ui.add_space(4.0);
@@ -1299,7 +1342,9 @@ fn general(app: &App, ui: &mut Ui, st: &mut PublishState) {
             .num_columns(2)
             .show(ui, |ui| {
                 ui.radio_value(&mut st.pages, Pages::All, tr("publish.range_document"));
-                ui.radio_value(&mut st.pages, Pages::Current, tr("publish.pages_current"));
+                if ui.radio_value(&mut st.pages, Pages::Current, tr("publish.pages_current")).changed() {
+                    st.page = app.page;
+                }
                 ui.end_row();
                 ui.add_enabled_ui(others > 0, |ui| {
                     ui.radio_value(
@@ -1316,11 +1361,14 @@ fn general(app: &App, ui: &mut Ui, st: &mut PublishState) {
                 });
                 ui.end_row();
                 ui.add_enabled_ui(has_selection, |ui| {
-                    ui.radio_value(
+                    if ui.radio_value(
                         &mut st.pages,
                         Pages::Selection,
                         tr("publish.pages_selection"),
-                    );
+                    ).changed() {
+                        st.page = app.page;
+                        st.selection.clone_from(&app.selection);
+                    }
                 });
                 ui.end_row();
             });
@@ -1906,6 +1954,147 @@ mod tests {
         app.settings.last_export_dir = Some(dir.join("no-such-folder-4237"));
         let st = PublishState::new(&app);
         assert_ne!(st.file.parent(), Some(dir.join("no-such-folder-4237").as_path()));
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_dropped_drawing_cannot_publish_to_another_drawings_pdf() {
+        use crate::drop_files::DropOn;
+        use crate::files::{self, test_save};
+        use crate::ui::dialogs::{self, Dialog};
+
+        files::zip_written("publish-switch", |dir| {
+            let mut app = App::headless();
+            let other = dir.join("other.tdraw");
+            app.file = Some(other.clone());
+            let other_tab = app.active_doc;
+            app.new_document();
+            let poster_tab = app.active_doc;
+            let target = dir.join("poster.pdf");
+            files::write(&target, b"previous proof").unwrap();
+
+            // The first picker answers after a drop activated another drawing.
+            test_save::answer(Some(target.clone()));
+            app.publish_pdf();
+            app.drop_file(&other, DropOn::Frame, None);
+            assert_eq!(app.active_doc, other_tab);
+            test_save::finish(&mut app);
+            assert!(matches!(app.dialog, Dialog::None));
+            assert_eq!(app.status, tr("status.cancelled"));
+
+            // Now change drawings after the picker, with PDF Settings open.
+            app.switch_document(poster_tab);
+            test_save::answer(Some(target.clone()));
+            app.publish_pdf();
+            test_save::finish(&mut app);
+            let Dialog::PublishPdf(state) = &mut app.dialog else {
+                panic!("expected PDF settings");
+            };
+            assert_eq!(state.file, target);
+            state.prefs.bookmarks = !app.settings.publish_pdf.bookmarks;
+            let pending = state.clone();
+            app.drop_file(&other, DropOn::Frame, None);
+            assert_eq!(app.active_doc, other_tab);
+            let prefs = app.settings.publish_pdf.clone();
+            let last_dir = app.settings.last_export_dir.clone();
+            let ctx = crate::theme::ui_context();
+            let mut out = ctx.run_ui(Default::default(), |ui| dialogs::show(&mut app, ui.ctx()));
+            out.textures_delta.clear();
+            assert!(matches!(app.dialog, Dialog::None));
+            assert_eq!(app.status, tr("status.cancelled"));
+            assert_eq!(app.settings.publish_pdf, prefs);
+            assert_eq!(app.settings.last_export_dir, last_dir);
+            assert_eq!(publish(&app, &pending, &target), Err(tr("status.cancelled")));
+            assert_eq!(files::read(&target).unwrap().as_slice(), b"previous proof");
+        })
+        .expect("publish after a drop");
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_pdf_path_follows_a_twin_and_edits_but_not_a_replacement_dialog() {
+        use crate::drop_files::DropOn;
+        use crate::files::{self, test_save};
+        use crate::ui::dialogs::Dialog;
+
+        files::zip_written("publish-twin", |dir| {
+            let mut app = App::headless();
+            let target = dir.join("poster.pdf");
+            test_save::answer(Some(target.clone()));
+            app.publish_pdf();
+            app.new_window();
+            app.add_page_frame();
+            test_save::finish(&mut app);
+            app.drop_file(&dir.join("missing.tdraw"), DropOn::Frame, None);
+            let Dialog::PublishPdf(mut state) = std::mem::replace(&mut app.dialog, Dialog::None) else {
+                panic!("same drawing should keep PDF settings");
+            };
+            let ctx = crate::theme::ui_context();
+            test_save::answer(Some(dir.join("chosen.pdf")));
+            state.browse();
+            test_save::finish(&mut app);
+            dialog_texts(&mut app, &ctx, &mut state, vec![]);
+            assert_eq!(state.file, dir.join("chosen.pdf"));
+            publish(&app, &state, &state.file).expect("publish from the twin");
+            assert!(files::read(&state.file).unwrap().starts_with(b"%PDF-"));
+
+            // A late Browse answer must not change a later dialog's destination.
+            test_save::answer(Some(target.clone()));
+            state.browse();
+            app.new_document();
+            test_save::finish(&mut app);
+            let mut next = PublishState::new(&app);
+            let original = next.file.clone();
+            dialog_texts(&mut app, &ctx, &mut next, vec![]);
+            assert_eq!(next.file, original);
+            assert!(!files::exists(&target));
+        })
+        .expect("publish from a twin");
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_twin_cannot_redirect_a_pdf_selection_or_current_page() {
+        use crate::files::{self, test_save};
+        use crate::ui::dialogs::Dialog;
+
+        files::zip_written("publish-range", |dir| {
+            let mut app = app_with_two_pages();
+            app.add_page_frame();
+            let other = app.selection.clone();
+            app.add_page_frame();
+            assert_ne!(app.selection, other);
+            app.settings.publish_pdf.range_selection = true;
+            let mut selection = PublishState::new(&app);
+            assert_eq!(selection.pages, Pages::Selection);
+            let mut current = selection.clone();
+            current.pages = Pages::Current;
+            let target = dir.join("proof.pdf");
+            files::write(&target, b"previous proof").unwrap();
+            test_save::answer(Some(target.clone()));
+            app.publish_pdf();
+            app.new_window();
+            assert!(selection.check_drawing(&app).is_ok());
+            app.select(Vec::new());
+            test_save::finish(&mut app);
+            assert!(matches!(app.dialog, Dialog::None));
+            assert_eq!(app.status, tr("status.cancelled"));
+
+            // A dialog already open must not fall back to the whole drawing either.
+            selection.file = target.clone();
+            let ctx = crate::theme::ui_context();
+            dialog_texts(&mut app, &ctx, &mut selection, vec![]);
+            assert_eq!(selection.pages, Pages::Selection);
+            assert_eq!(publish(&app, &selection, &target), Err(tr("status.cancelled")));
+            app.select(other);
+            assert!(!app.selection.is_empty());
+            assert_eq!(publish(&app, &selection, &target), Err(tr("status.cancelled")));
+            assert!(current.check_drawing(&app).is_ok());
+            app.goto_page(1);
+            assert_eq!(publish(&app, &current, &target), Err(tr("status.cancelled")));
+            assert_eq!(files::read(&target).unwrap().as_slice(), b"previous proof");
+        })
+        .expect("PDF range in another window");
     }
 
     fn app_with_two_pages() -> App {
