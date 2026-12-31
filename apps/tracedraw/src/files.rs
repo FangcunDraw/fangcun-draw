@@ -2460,6 +2460,67 @@ impl Dialog {
         }
     }
 
+    /// Visit files in picker order until the receiver has enough. Paths
+    /// are for immediate reading only. In a browser, keep just one upload
+    /// at a time and never key it by the (possibly repeated) file name.
+    /// A failed browser read is visited as an empty file.
+    pub(crate) fn pick_files_while(
+        self,
+        app: &mut App,
+        visit: impl FnMut(&mut App, &Path) -> bool + 'static,
+    ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pick_files(app, move |app, paths| {
+            let mut visit = visit;
+            for path in paths {
+                if !visit(app, &path) {
+                    break;
+                }
+            }
+        });
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = app;
+            let dialog = self.web_dialog();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Some(files) = dialog.pick_files().await {
+                    Self::web_pick_next(files.into_iter(), visit);
+                } else {
+                    // Cancellation drops the callback without a FINISHED job.
+                    drop(visit);
+                    crate::web::request_repaint();
+                }
+            });
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn web_pick_next(
+        mut files: std::vec::IntoIter<rfd::FileHandle>,
+        mut visit: impl FnMut(&mut App, &Path) -> bool + 'static,
+    ) {
+        let Some(file) = files.next() else { return };
+        wasm_bindgen_futures::spawn_local(async move {
+            let path = Path::new("/memory/picker-item");
+            // The picker's read future only handles a successful load.
+            // On rejection let the same visitor report an unreadable
+            // image and decide whether this batch is still active.
+            let bytes = crate::web::blob_bytes(file.inner()).await.unwrap_or_default();
+            let Ok(path) = write_unique(path, bytes) else {
+                drop(visit);
+                crate::web::request_repaint();
+                return;
+            };
+            let job: Job = Box::new(move |app, path| {
+                if visit(app, &path) {
+                    Self::web_pick_next(files, visit);
+                }
+            });
+            FINISHED.with(|f| f.borrow_mut().push((job, path)));
+            crate::web::request_repaint();
+        });
+    }
+
     /// Pick a file and keep its path for [`take_picked`]`(key)`.
     pub fn pick_into(self, key: &str) {
         let key = key.to_string();

@@ -24,14 +24,16 @@
 
 ## 行为
 
-`ai_image_send` 在 `remember_sent` 之前拦截模拟模式：不发网络，不进入 `sent`，不创建重试任务，直接调用 `ai_image_mock(job)` 同步完成当前任务。结果走与真实模式相同的 `ai_place_image` / `ai_place_svg` / `ai_keep_result`，所以置入、选中、撤销与真实生成一致。
+模拟模式在 `remember_sent` 之前分流，不发网络，不进入 `sent`，不创建重试任务。面板生成会排队，脚本直接调用时同步生成。两条路径都由 `ai_image_mock(job)` 生成样图，置入、选中和撤销沿用现有流程。
 
 | 任务 | 模拟结果 |
 |---|---|
-| Create image（Generate） | 固定种子 `0xF00D_CAFE` 的 512x384 示例 PNG；`auto_place` 或矢量追踪时置入页面，否则只进 Results；再保留一份到 Results。数量按面板的 count 逐个同步完成。 |
+| Create image（Generate） | 示例 PNG 使用提交时选定的比例和本轮种子。开启 `auto_place` 时同时置入页面，否则只进 Results。矢量追踪仍用 512x384 样图。 |
 | Remix image（Remix） | 固定种子 `0xC0FF_EE` 的 512x384 示例 PNG，种子与 Generate 不同；`auto_place` 时以原图为来源置入，否则只进 Results 并计数。 |
 | Create vectors（SVG 引擎） | 固定样稿 `MOCK_SVG`（320x240，蓝底、黄圆、绿矩形，原创且不变），`ai_place_svg` 导入为可编辑形状组，组名沿用 `aiimg.vector_name`。 |
 | Cutout、Models 以及其它图片任务（Turn、Depth、Sketch、RemoveObject、EditArea） | 不生成内容，记 `aigen.mock_unsupported` 并置为 `Failed`，不发送任何请求。 |
+
+过去所有模拟生图都固定为 512x384。#217 修复后，默认 1:1 为 384x384，16:9 为 512x288，9:16 为 288x512，4:3 保留原尺寸。匹配参考图时取最接近的可选比例，无参考图时回到方形。每张模拟图不超过原来的像素数。双模型对比的尺寸说明与实际图片一致，排队后改比例只影响下一次生成。
 
 面板入口也都在模拟模式下直接分流，不要求 `ai_image_prefs()` 非空：`ai_create`、`ai_create_svg`（先查 AI 开关、文档、提示词）、`ai_remix`、`ai_remove_background`、`ai_image_fetch_models`。
 
@@ -46,7 +48,7 @@
 - `b = v * 7`
 - 透明度 255
 
-像素只依赖种子和坐标，同一版本下每次生成字节完全一致。示例 PNG 全部由本项目的 `bitmap_fx::encode` 编码，不依赖系统时间或随机源。矢量样稿是常量 SVG 字符串，输出也不变。
+同一版本下锁定相同种子、选择相同比例时，生成字节完全一致。示例 PNG 全部由本项目的 `bitmap_fx::encode` 编码，不依赖系统时间或随机源。矢量样稿是常量 SVG 字符串，输出也不变。
 
 ## 失败与边界
 
@@ -65,7 +67,7 @@
 
 ## 离线测试
 
-新增 5 个单元测试（`apps/tracedraw/src/ai_image.rs`）：
+原版 E08 的 5 个单元测试如下。#217 保留第 1 项的 512x384 检查并显式选择 4:3，另补各档比例、实际 PNG 尺寸和跨轮双模型对比用例。
 
 1. `mock_generate_needs_no_key_and_repeats_exactly`：默认服务（Anthropic）且清空密钥，模拟开启后 `ai_image_ready()` 为真、无提示无问题；生成得到 `Done(1)`、页面置入 1 张 512x384 位图、`sent` 为空；第二次运行字节完全相同；一次撤销后页面无位图。
 2. `mock_remix_makes_its_own_fixed_sample`：带来源图的 Remix 得到 `Done(1)`、1 个结果、置入 1 张、`sent` 为空；字节与 Generate 样本不同。
