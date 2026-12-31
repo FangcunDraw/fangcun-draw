@@ -381,6 +381,9 @@ pub fn fill_panel(app: &mut App, params: &GenParams) {
 }
 
 fn restore_settings(app: &mut App, params: &GenParams) {
+    // A pending picker belongs to the previous draft, even when restoring
+    // another Create order in the same drawing with the same provider.
+    app.ai_image.cancel_reference_pick();
     app.ai_image.mode = params.mode;
     app.ai_image.vector_engine = params.vector_engine;
     app.ai_image.prompt = params.prompt.clone();
@@ -813,6 +816,36 @@ mod tests {
         assert_eq!(g.zoom, 0.25);
         g.set_zoom(2.0);
         assert_eq!(g.zoom, 2.0);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn reusing_create_settings_rejects_a_late_reference_pick() {
+        use crate::files::{test_pick, test_save};
+        use std::path::PathBuf;
+
+        let mut app = App::headless();
+        let mut params = GenParams::default();
+        fill_panel(&mut app, &params);
+        test_pick::answer(vec![
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/progressive-rgb.jpg"),
+        ]);
+        app.ai_reference_from_file();
+        assert!(app.ai_image.picking_references());
+
+        let restored = SourceImage {
+            png: include_bytes!("../testdata/palette.png").to_vec(),
+            width: 8,
+            height: 4,
+            shape: None,
+        };
+        params.source = Some(restored.clone());
+        fill_panel(&mut app, &params);
+        assert!(!app.ai_image.picking_references());
+        test_save::finish(&mut app);
+        assert_eq!(app.ai_image.references, [restored]);
+        assert_eq!(app.ai_image.source, params.source);
+        assert!(app.ai_image.sent.is_empty());
     }
 
     #[test]
