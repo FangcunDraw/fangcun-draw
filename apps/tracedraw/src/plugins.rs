@@ -158,6 +158,7 @@ impl App {
             self.status = tr("plugin.manager_save_failed");
             return false;
         }
+        self.shortcut_editor.plugin_commands_changed();
         self.stop_canvas_tool_for(name);
         true
     }
@@ -198,6 +199,7 @@ impl App {
             }
             return Err("plugin.manager_save_failed");
         }
+        self.shortcut_editor.plugin_commands_changed();
         if !on {
             self.stop_canvas_tool_for(name);
         }
@@ -557,6 +559,62 @@ mod tests {
             .iter()
             .map(|l| l.shapes.len())
             .sum()
+    }
+
+    #[test]
+    fn saved_plugin_changes_refresh_commands_without_losing_shortcuts() {
+        let mut app = App::headless();
+        app.settings.plugins.clear();
+        let keys = vec![(command_key("Guides", "Layout"), "Ctrl+F8".to_string())];
+        app.settings.shortcuts = keys.clone();
+        // Only in-memory metadata and a simulated save. No script is run.
+        let plugin = |command: &str| Plugin {
+            name: "Guides".into(),
+            commands: vec![command.into()],
+            enabled: true,
+            source_path: None,
+            source: String::new(),
+            description: String::new(),
+            version: String::new(),
+            layer_commands: Vec::new(),
+            canvas_tools: Vec::new(),
+        };
+        let ctx = crate::theme::ui_context();
+        let prefix = command_key("Guides", "");
+        let check = |app: &mut App, expected: &[&str]| {
+            assert!(app.shortcut_editor.entries.is_empty());
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                app.shortcut_editor.entries = crate::ui::menus::commands(app, ui.ctx());
+            });
+            let commands: Vec<_> = app
+                .shortcut_editor
+                .entries
+                .iter()
+                .filter_map(|e| e.key.strip_prefix(prefix.as_str()))
+                .collect();
+            assert_eq!(commands.as_slice(), expected);
+            assert_eq!(app.settings.shortcuts, keys);
+        };
+        check(&mut app, &[]);
+        assert!(app.change_installed_plugin("Guides", Some(plugin("Old")), |_| true));
+        check(&mut app, &["Old"]);
+        assert!(!app.change_installed_plugin("Guides", Some(plugin("Layout")), |_| false));
+        assert!(app.update_plugin_enabled("Guides", false, |_| false).is_err());
+        assert!(app.update_plugin_enabled("Guides", true, |_| true).is_ok());
+        let old = command_key("Guides", "Old");
+        assert!(app.shortcut_editor.entries.iter().any(|e| e.key == old));
+
+        assert!(app.change_installed_plugin("Guides", Some(plugin("Layout")), |_| true));
+        check(&mut app, &["Layout"]);
+        app.update_plugin_enabled("Guides", false, |_| true).unwrap();
+        check(&mut app, &[]);
+        app.update_plugin_enabled("Guides", true, |_| true).unwrap();
+        check(&mut app, &["Layout"]);
+        assert!(!app.change_installed_plugin("Guides", None, |_| false));
+        let layout = command_key("Guides", "Layout");
+        assert!(app.shortcut_editor.entries.iter().any(|e| e.key == layout));
+        assert!(app.change_installed_plugin("Guides", None, |_| true));
+        check(&mut app, &[]);
     }
 
     #[test]
