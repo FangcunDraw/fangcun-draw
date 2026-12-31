@@ -583,9 +583,10 @@ mod tests {
         let prefix = command_key("Guides", "");
         let check = |app: &mut App, expected: &[&str]| {
             assert!(app.shortcut_editor.entries.is_empty());
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 app.shortcut_editor.entries = crate::ui::menus::commands(app, ui.ctx());
             });
+            output.textures_delta.clear();
             let commands: Vec<_> = app
                 .shortcut_editor
                 .entries
