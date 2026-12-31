@@ -824,6 +824,14 @@ impl Engine {
         self.preview.is_some()
     }
 
+    /// Was step `id` recorded during the current preview, even if undone?
+    /// Step ids are issued once per engine and never rewind on Undo.
+    pub fn preview_contains_step(&self, id: u64) -> bool {
+        self.preview
+            .as_ref()
+            .is_some_and(|mark| mark.first_new <= id && id < self.next_step)
+    }
+
     /// Take back what was recorded since [`begin_preview`](Self::begin_preview)
     /// and put the history back as it was then.
     pub fn withdraw_preview(&mut self) {
