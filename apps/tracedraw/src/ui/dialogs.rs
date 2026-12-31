@@ -8512,7 +8512,7 @@ fn print_fields(app: &mut App, ui: &mut Ui, st: &mut PrintState, close: &mut boo
         let issues_tab = if issues.is_empty() {
             tr("print.tab_no_issues")
         } else {
-            trf("print.tab_issues", &[("n", &issues.len().to_string())])
+            crate::ui::preflight_dialog::summary(&issues)
         };
         let tabs = [
             tr("print.tab_general"),
@@ -11225,6 +11225,74 @@ pub(crate) mod tests {
         assert_eq!(text(1024 * 1024), "1.00 MB");
         assert_eq!(text(1024 * 1024 + 1), "1.00 MB");
         assert_eq!(text(3 * 1024 * 1024 + 512 * 1024), "3.50 MB");
+    }
+
+    #[test]
+    fn the_print_tab_separates_warnings_and_notes_in_narrow_settings() {
+        use crate::preflight::{Check, Issue};
+
+        let issue = |check| Issue {
+            check,
+            page: Some(0),
+            shape: None,
+            detail: String::new(),
+            inner: Vec::new(),
+        };
+        for (language, width) in [("zh-CN", 596.0), ("zh-CN", 148.0), ("fr", 148.0)] {
+            crate::i18n::with_thread_language(language, || {
+                let ctx = crate::theme::ui_context();
+                let mut app = App::headless();
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0));
+                for (enabled, warnings, notes) in [
+                    (true, 0, 0),
+                    (true, 1, 0),
+                    (true, 0, 2),
+                    (true, 2, 33),
+                    (false, 2, 33),
+                ] {
+                    app.settings.printing.preflight = enabled;
+                    let mut issues = vec![issue(Check::MissingFont); warnings];
+                    issues.resize(warnings + notes, issue(Check::EmptyPage));
+                    // Stay on another tab so only the tab label can show the counts.
+                    let mut st = PrintState {
+                        tab: 2,
+                        preflight: Some(issues),
+                        ..Default::default()
+                    };
+                    let input = egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    };
+                    let mut close = false;
+                    let mut out = ctx.run_ui(input, |ui| {
+                        print_fields(&mut app, ui, &mut st, &mut close)
+                    });
+                    out.textures_delta.clear();
+                    let none = tr("print.tab_no_issues");
+                    let split = trf(
+                        "preflight.summary",
+                        &[("w", &warnings.to_string()), ("n", &notes.to_string())],
+                    );
+                    let label = |text: &str| {
+                        out.shapes.iter().find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(t) if t.galley.text() == text => {
+                                Some((t.visual_bounding_rect(), shape.clip_rect, t.galley.elided))
+                            }
+                            _ => None,
+                        })
+                    };
+                    let total = trf("print.tab_issues", &[("n", &(warnings + notes).to_string())]);
+                    assert!(label(&total).is_none());
+                    assert_eq!(label(&none).is_some(), enabled && warnings + notes == 0);
+                    let counts = label(&split);
+                    assert_eq!(counts.is_some(), enabled && warnings + notes > 0);
+                    if let Some((rect, clip, elided)) = counts.or_else(|| label(&none)) {
+                        assert!(!elided, "{language}: incomplete tab");
+                        assert!(screen.intersect(clip).expand(1.0).contains_rect(rect), "{language}: {rect:?}");
+                    }
+                }
+            });
+        }
     }
 
     /// #4837: the Print dialog's Preview pane button shows the sheets as
