@@ -310,6 +310,8 @@ pub struct NewDocState {
     pub found: Option<Vec<FoundProfile>>,
     /// The Width box takes the keyboard when the dialog shows (#3886).
     pub focus_width: bool,
+    /// Clear pending numeric text once, independently of the focus retries.
+    first_frame: bool,
 }
 
 impl NewDocState {
@@ -335,6 +337,7 @@ impl NewDocState {
             saving_preset: None,
             found: None,
             focus_width: true,
+            first_frame: true,
         }
     }
 
@@ -476,6 +479,14 @@ fn dialog_with_help(
     open_help: impl FnOnce(&mut App),
 ) {
     use crate::ui::chrome::{self, FIELD_H, ROW_PITCH};
+    // Escape can dismiss the previous dialog before its focused field
+    // sees the focus loss. Its unfinished text must not reach a new drawing.
+    if std::mem::take(&mut st.first_frame) {
+        st.discard_pending_dimensions(ctx);
+        for id in ["newdoc_pages", "newdoc_dpi", "newdoc_bleed"] {
+            chrome::discard_pending_number(ctx, id);
+        }
+    }
     // Pixel sizes in the dialog are at the dialog's resolution.
     let outer_dpi = crate::app::pixel_dpi();
     crate::app::set_pixel_dpi(st.settings.values.dpi);
@@ -1438,6 +1449,74 @@ mod tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    #[test]
+    fn escape_discards_uncommitted_width_before_the_next_drawing() {
+        use crate::ui::chrome::number_edit_id;
+        use crate::ui::dialogs::{self, Dialog};
+        use egui::{Event, Key, Modifiers};
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.settings.show_new_document_dialog = true;
+        app.settings.new_document = NewDocSettings::default();
+        app.settings.new_document.values.units = Units::Millimeters.id().into();
+        let drawings = app.docs.len();
+        let width = number_edit_id("newdoc_width");
+        let height = number_edit_id("newdoc_height");
+        let frame = |app: &mut App, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400., 900.),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                app.keyboard(ui.ctx());
+                dialogs::show(app, ui.ctx());
+            });
+            out.textures_delta.clear();
+        };
+        let open = |app: &mut App| {
+            app.request_new_document();
+            frame(app, vec![]);
+            frame(app, vec![]);
+            assert!(ctx.memory(|m| m.has_focus(width)));
+        };
+
+        open(&mut app);
+        frame(&mut app, vec![Event::Text("187".into())]);
+        assert!(ctx.memory(|m| m.has_focus(width)));
+        let buffer = egui::Id::new(("newdoc_width", "number_text"));
+        assert!(ctx.data(|d| {
+            d.get_temp::<(f64, f64, String, bool)>(buffer)
+                .is_some_and(|(_, _, text, edited)| edited && text == "187")
+        }));
+        frame(&mut app, vec![press(Key::Escape, Modifiers::NONE)]);
+        assert!(matches!(app.dialog, Dialog::None));
+        assert_eq!(app.docs.len(), drawings);
+        assert_eq!(app.settings.new_document.values.width_mm, 210.);
+        assert!(app.settings.new_document.recent_sizes.is_empty());
+        open(&mut app);
+        frame(&mut app, vec![press(Key::Tab, Modifiers::NONE)]);
+        frame(&mut app, vec![]);
+        assert!(ctx.memory(|m| m.has_focus(height)));
+        let Dialog::NewDocument(st) = &app.dialog else {
+            panic!("the new drawing should still be open");
+        };
+        assert_eq!(st.settings.values.width_mm, 210.);
+        frame(&mut app, vec![press(Key::Tab, Modifiers::SHIFT)]);
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![Event::Text("193".into())]);
+        frame(&mut app, vec![press(Key::Enter, Modifiers::NONE)]);
+        assert!(matches!(app.dialog, Dialog::None));
+        assert_eq!(app.docs.len(), drawings + 1);
+        assert_eq!(app.page_size().width, 193.);
+        assert_eq!(app.settings.new_document.recent_sizes[0][0], 193.);
     }
 
     #[test]
