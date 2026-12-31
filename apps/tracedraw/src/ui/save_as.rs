@@ -293,6 +293,13 @@ impl SaveAsState {
         if files::WEB || files::ANDROID {
             return false;
         }
+        // A package also uses the cleaned stem as a directory. A name
+        // such as "...tdraw" would put its contents in the parent folder.
+        if self.packaged()
+            && matches!(self.file_name().rsplit_once('.'), Some(("." | "..", _)))
+        {
+            return true;
+        }
         let name = self.name.trim().trim_matches('"');
         name.contains(std::path::is_separator)
             || name.strip_prefix(r"\\").is_some_and(|s| s.contains('\\'))
@@ -779,7 +786,7 @@ impl App {
     pub fn finish_save_as(&mut self, st: &mut SaveAsState) -> bool {
         // The optional settings window after a system picker has an
         // editable name too. The direct picker result has no such field.
-        if (!self.settings.system_save_dialog || st.system_chosen.is_some())
+        if (!self.settings.system_save_dialog || st.system_chosen.is_some() || st.packaged())
             && st.reject_path_in_name()
         {
             return false;
@@ -1750,6 +1757,7 @@ pub fn name_edit_at(ui: &mut Ui, rect: egui::Rect, text: &mut String, id: egui::
 
 /// File name, type, version and the document's properties.
 fn fields(ui: &mut Ui, st: &mut SaveAsState) {
+    let packaged = st.packaged();
     grid("save_as_fields").show(ui, |ui| {
         row_label(ui, &tr("dialog.file_name"));
         let id = egui::Id::new("save_as_name");
@@ -1926,6 +1934,12 @@ fn fields(ui: &mut Ui, st: &mut SaveAsState) {
                     });
                 });
                 ui.end_row();
+            }
+        }
+        if packaged != st.packaged() {
+            st.replace = None;
+            if st.note.as_ref() == Some(&tr("dialog.bad_name")) {
+                st.note = None;
             }
         }
         row_label(ui, &tr("dialog.title"));
@@ -2543,6 +2557,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     #[test]
     fn a_pasted_windows_path_cannot_save_or_replace_a_flattened_name() {
         let dir = temp_dir("save-as-pasted-path");
@@ -2591,6 +2606,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_package_name_must_designate_a_child_folder_after_cleaning() {
+        let root = temp_dir("save-package-stem");
+        let dir = root.join("selected");
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = drawing();
+        app.settings.system_save_dialog = false;
+        let mut st = SaveAsState::new(&app);
+        st.open_dir(dir.clone());
+        st.set_cdr(false);
+        st.package = true;
+        for typed in ["..tdraw", "...TDRAW", "...cdr", ".\u{200f}..tdraw"] {
+            st.name = typed.into();
+            st.replace = Some(st.target());
+            assert!(!app.finish_save_as(&mut st));
+            assert!(st.replace.is_none());
+            assert_eq!(st.note, Some(tr("dialog.bad_name")));
+            assert!(st.path_preview().is_empty());
+            assert_eq!(st.name, typed);
+        }
+        assert!(app.file.is_none());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        st.name = ".draft.tdraw".into();
+        assert!(!st.path_in_name());
+        assert_eq!(st.target(), dir.join(".draft").join(".draft.tdraw"));
+        st.package = false;
+        st.name = "...tdraw".into();
+        assert!(!st.path_in_name());
+        assert_eq!(st.target(), dir.join("...tdraw"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     #[test]
     fn a_title_suggests_a_safe_name_but_typed_paths_are_rejected() {
         let mut app = drawing();
