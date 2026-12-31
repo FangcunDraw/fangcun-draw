@@ -5,14 +5,16 @@ mod store;
 use crate::{
     app::App,
     files,
-    i18n::tr,
+    i18n::{tr, trf},
     ui::{btn_icons::Ib, dialogs::PrintState, tips::RichTip},
 };
 use render::Mode;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 use tracedraw_core::Document;
+use web_time::Instant;
 
 #[derive(Clone)]
 struct Proof {
@@ -33,12 +35,67 @@ struct ChangedRecipe {
 #[derive(Default)]
 struct Progress {
     label: String,
+    mode: Mode,
     total: usize,
     done: AtomicUsize,
     closed: AtomicBool,
+    timing: Mutex<Timing>,
+}
+
+#[derive(Default)]
+struct Timing {
+    elapsed: Duration,
+    samples: usize,
+    last: Option<Instant>,
 }
 
 impl Progress {
+    // Count a verified file towards progress, but only use fresh encodes
+    // for the estimate. Checking old receipts is much cheaper than printing.
+    fn completed(&self, done: usize, started: Option<Instant>, now: Instant) {
+        // Publish the count before releasing its matching timing sample.
+        let mut sample = self.timing.lock();
+        if let Ok(timing) = &mut sample {
+            if let Some(start) = started {
+                timing.elapsed += now.saturating_duration_since(start);
+                timing.samples += 1;
+            }
+            timing.last = Some(now);
+        }
+        self.done.store(done, Ordering::Release);
+    }
+
+    fn seconds_left(&self, done: usize, now: Instant) -> Option<u64> {
+        if done >= self.total || self.stopped() {
+            return None;
+        }
+        let timing = self.timing.try_lock().ok()?;
+        if timing.samples == 0 || self.done.load(Ordering::Acquire) != done {
+            return None;
+        }
+        let average = timing.elapsed.as_secs_f64() / timing.samples as f64;
+        let waited = now.checked_duration_since(timing.last?)?.as_secs_f64();
+        let seconds = average * (self.total - done) as f64 - waited;
+        (seconds > 0.).then(|| seconds.ceil() as u64)
+    }
+
+    fn detail(&self, done: usize, now: Instant) -> String {
+        if self.stopped() || done >= self.total {
+            return String::new();
+        }
+        let file = resume::output_name(render::kind(self.mode), done);
+        let Some(seconds) = self.seconds_left(done, now) else {
+            return file;
+        };
+        let (key, amount) = if seconds < 60 {
+            ("updates.left_seconds", seconds)
+        } else {
+            ("updates.left_minutes", seconds.div_ceil(60))
+        };
+        let eta = trf(key, &[("n", &amount.to_string())]);
+        format!("{file} · {eta}")
+    }
+
     fn cancel(&self) {
         self.closed.store(true, Ordering::Relaxed);
     }
@@ -66,6 +123,7 @@ fn track(ctx: &egui::Context, dir: &Path, mode: Mode, records: usize) -> Arc<Pro
     };
     let run = Arc::new(Progress {
         label: format!("{} · {}", tr(kind), folder_name(dir)),
+        mode,
         total: if mode == Mode::Sheets { 1 } else { records },
         ..Default::default()
     });
@@ -108,9 +166,16 @@ pub(crate) fn progress_window(app: &App, ctx: &egui::Context) {
             egui::ScrollArea::vertical().max_height(screen.height() * 0.35).show(ui, |ui| {
                 for job in jobs {
                     ui.push_id(Arc::as_ptr(&job) as usize, |ui| {
-                        ui.add(egui::Label::new(&job.label).truncate());
+                        ui.add(egui::Label::new(&job.label).truncate()).on_hover_text(&job.label);
+                        let done = job.done.load(Ordering::Acquire);
+                        let detail = job.detail(done, Instant::now());
+                        if !detail.is_empty() {
+                            ctx.request_repaint_after(Duration::from_secs(1));
+                        }
+                        // One line even when the estimate first appears, so
+                        // the cancel button stays under the pointer.
+                        ui.add(egui::Label::new(&detail).truncate()).on_hover_text(detail);
                         ui.horizontal_wrapped(|ui| {
-                            let done = job.done.load(Ordering::Relaxed);
                             ui.add(
                                 egui::ProgressBar::new(done as f32 / job.total.max(1) as f32)
                                     .desired_width(width * 0.5)
@@ -133,7 +198,10 @@ fn start(app: &mut App, ctx: &egui::Context, p: Proof, dir: PathBuf, new_recipe:
     let failed = tr("p07.failed");
     let conflict = tr("p07.conflict");
     let cancelled = tr("status.cancelled");
-    let run = track(ctx, &dir, p.mode, p.records);
+    let child = new_recipe.as_ref().map(|input| {
+        resume::recipe_folder(&dir, input, p.records, render::kind(p.mode))
+    });
+    let run = track(ctx, child.as_deref().unwrap_or(&dir), p.mode, p.records);
     app.start_print_job(move || {
         if run.stopped() {
             return Ok(cancelled);
@@ -370,6 +438,40 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, st: &PrintState, close: &mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resumed_batch_estimates_only_fresh_outputs_and_counts_down() {
+        let ctx = crate::theme::ui_context();
+        let job = track(&ctx, Path::new("out"), Mode::Png, 35);
+        let start = Instant::now();
+        job.completed(8, None, start);
+        assert_eq!(job.detail(8, start), "record-0009.png");
+        let next = start + Duration::from_secs(2);
+        job.completed(9, Some(start), next);
+        assert_eq!(job.seconds_left(8, next), None, "stale count");
+        assert_eq!(job.seconds_left(9, next), Some(52));
+        assert_eq!(job.seconds_left(9, next + Duration::from_secs(3)), Some(49));
+        assert_eq!(job.seconds_left(9, next + Duration::from_secs(53)), None);
+        assert!(job.detail(9, next).starts_with("record-0010.png · "));
+        assert!(job.detail(35, next).is_empty());
+        job.cancel();
+        assert!(job.detail(9, next).is_empty());
+        assert_eq!(job.seconds_left(9, next), None);
+    }
+
+    #[test]
+    fn batch_progress_names_the_actual_recipe_folder_and_output() {
+        let ctx = crate::theme::ui_context();
+        let folder = resume::recipe_folder(Path::new("private/out"), "sample", 35, "pdf");
+        let pdf = track(&ctx, &folder, Mode::Pdf, 35);
+        let sheets = track(&ctx, Path::new("out"), Mode::Sheets, 35);
+        let now = Instant::now();
+        assert!(pdf.label.ends_with("batch-sample-35-pdf"));
+        assert!(!pdf.label.contains("private"));
+        assert_eq!(pdf.detail(20, now), "record-0021.pdf");
+        assert_eq!(sheets.detail(0, now), "sheets.pdf");
+        assert!(sheets.detail(1, now).is_empty());
+    }
 
     #[test]
     fn only_the_clicked_batch_stops_after_the_print_dialog_closes() {
