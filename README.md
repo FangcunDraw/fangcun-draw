@@ -1,45 +1,63 @@
 <p align="center">
-  <img src="assets/icon/tracedraw-256.png" alt="方寸 Draw" width="120">
+  <img src="assets/icon/tracedraw-256.png" alt="方寸 Draw" width="96">
 </p>
 
 <h1 align="center">方寸 Draw · FANGCUN</h1>
 
 <p align="center">
-  <b>一句中文，改到毫米。预览后，一次确认。</b><br>
-  面向广告图文与标识制作的开源矢量设计软件 · Windows / macOS
+  <b>一句中文，改到毫米。一份名单，批量出图。</b><br>
+  面向广告图文店和标识制作团队的开源矢量设计软件
 </p>
-
-**从门头招牌到展会背板，方寸 Draw 让你直接在矢量原稿上改字、调色、排版。** 选中对象，用中文告诉方寸助手要改多少。确认修改后，文字和图形仍可单独编辑。
 
 <p align="center">
-  <img src="docs/images/tracedraw-hero.jpg" alt="湖景海报的标题处于选中状态，右侧显示图层列表" width="820"><br>
-  <sub>矢量排版示例 · 选中海报标题，单独调整文字。图片来自上游 TraceDraw。</sub>
+  <a href="https://github.com/FangcunDraw/fangcun-draw/releases"><b>下载桌面测试版</b></a> ·
+  <a href="https://fangcundraw.github.io/fangcun-draw/"><b>试用网页版</b></a> ·
+  <a href="docs/fangcun/S01.csv">查看 30 人示例名单</a>
 </p>
 
-### 一句话，改两处
+改门头招牌时，用中文告诉方寸助手把标题挪多少，预览满意后再确认。做一批展会工作证时，排好一张样稿，就能按名单替换姓名和编号。定稿后，还能在同一份图稿上估价、开工单、检查印刷问题。
+
+<p align="center">
+  <img src="docs/fangcun/reports/img/e49-web-shape.png" alt="方寸 Draw 网页版的中文编辑界面，A4 画布上绘有青蓝色矩形，底部是调色板" width="880"><br>
+  <sub>方寸 Draw 网页版实操 · <a href="docs/fangcun/reports/img/e49-web-editor.png">新建 A4 页面</a> → 绘制矩形并填色 → <a href="docs/fangcun/reports/img/e49-web-undo.png">依次撤销填色和绘制</a></sub>
+</p>
+
+## 在桌面版里试试这三件事
+
+### 改招牌，标题再往上挪一点
+
+选中一行标题，在方寸助手里输入这句话。
 
 > 把主标题上移 3 毫米，字号加大 20%。
 
-选中一行 24 磅的标题，在方寸助手里输入这句话，先看预览。**上移 3 毫米，字号从 24 磅变为 28.8 磅**。确认后，两步修改一起生效，一次撤销就能回到原稿。改完的标题仍是可编辑的文字。
+先看预览。原来 24 磅的字会变成 28.8 磅，位置上移 3 毫米。确认后文字仍可编辑，两处修改可以一次撤销。换页或换选区后，旧预览会失效。[查看双页改稿记录](docs/fangcun/reports/b10-edit-chain.md)
 
-<p align="center">
-  <img src="docs/fangcun/reports/img/assistant-panel.png" alt="方寸 Draw 画布右侧停靠的助手面板" width="820"><br>
-  <sub>方寸 Draw 界面 · 右侧为早期助手面板。</sub>
-</p>
+### 做工作证，一张样稿排 30 人
 
-### 为反复改稿而设计
+1. 打开单页样稿，选「文件 → 数据合并 → 创建/加载数据合并」，导入 [30 人示例名单](docs/fangcun/S01.csv)。
+2. 在「数据合并」面板中插入姓名和编号字段，放到样稿的对应位置。点「创建合并文档」，生成每人一页的新稿。
+3. 核对样张后，在「文件 → 打印 → 批量出图」逐页导出 PNG 或 PDF。要在一张纸上印多张，先排好拼版，再导出合并拼版 PDF。[查看 Windows 版 35 页 PNG 导出实测](https://github.com/FangcunDraw/fangcun-draw/issues/215#issuecomment-8249055061)
 
-- **精度落到画布上。** 基于 <a href="https://github.com/tracedraw/tracedraw">TraceDraw</a> 的矢量编辑能力，支持 CDR 文件读写、图文排版和 PDF 导出。复杂 CDR 文件的还原程度取决于版本与所用效果，交付前请核对版面。
-- **修改范围由你选。** 先核对选中的对象，再预览修改。换页、换稿或更换选区后，旧预览失效，避免把上一版的指令用在下一版上。
-- **图稿留在自己手里。** 常用中文指令可在本地解析。在线模型默认关闭，整份图稿不会随指令自动发送。需要专心排版时，也可以关掉助手。
+还没有样稿？从欢迎页点「导入表格」，勾选「变量表格」，指定编号和姓名两列。方寸会检查空值、重复编号和过长的姓名。确认后会新建一份文档，供你放置字段。
+
+### 接制作单，客户看报价，车间看工单
+
+选中图稿，打开「工具 → TraceCut → 测量 → 成本」，按材料和份数估价。勾选「客户报价」，复制报价发给客户。在同一处展开「生产工单」，核对自动带入的尺寸和份数，填好订单号、材料、交期和工艺，例如“喷绘、包边、打扣”。
+
+送印前，用「文件 → 印前检查」排查缺失字体、文字溢出和出血问题。需要加裁切角线时，到「工具 → 插件 → 插件管理器 → 离线目录」查找[弦格](docs/behavior/xiange.md)。若当前版本已收录，安装后可按单件或整个选区添加可编辑的角线。
+
+## 使用前须知
+
+- **版本。** Windows、macOS 和 Linux 均有桌面测试版，网页版可先体验建稿和编辑。不同版本的功能以[发布说明](https://github.com/FangcunDraw/fangcun-draw/releases)为准。
+- **菜单。** 找不到「数据合并」或「印前检查」时，在「窗口 → 工作区」里关闭「简洁界面」。
+- **文件。** 方寸 Draw 基于 [TraceDraw](https://github.com/tracedraw/tracedraw) 开发，支持 CDR 读写和 PDF 导出。复杂 CDR 文件的还原程度取决于版本和所用效果，交付前请核对版面。
+- **隐私。** 常用中文指令可在本地解析。在线模型默认关闭，整份图稿不会随指令自动发送。
 
 ## 开发进度
 
-主分支已完成 A、B 两个技术预览阶段，覆盖中文改稿、预览与撤销、另存 PDF 校样和[双页广告编辑验证](docs/fangcun/reports/b10-edit-chain.md)。安装包包含哪些功能，请看[版本说明](https://github.com/FangcunDraw/fangcun-draw/releases)。
+[查看任务大厅](https://github.com/FangcunDraw/fangcun-draw/issues) · [查看阶段进度](docs/fangcun/ROADMAP.md) · [查看开发交接记录](HANDOFF.md) · [参与项目](docs/fangcun/JOIN.md)
 
-首版还要验证新手能否独立建稿和导出、批量出图能否中断后续做，以及真实服务能否完成整单。接任务前请先核对[任务表](docs/fangcun/DesignTasks-v1.1.csv)和[组件合入记录](docs/fangcun/ROADMAP.md#组件合入记录)，有些待办已经有代码可以复用。
-
-[查看阶段进度](docs/fangcun/ROADMAP.md) · [查看开发交接记录](HANDOFF.md) · [参与项目](docs/fangcun/JOIN.md)
+接任务前请先核对[任务表](docs/fangcun/DesignTasks-v1.1.csv)和[组件合入记录](docs/fangcun/ROADMAP.md#组件合入记录)，有些待办已经有代码可以复用。
 
 ## 路线图（13 个阶段 / 130 项）
 
