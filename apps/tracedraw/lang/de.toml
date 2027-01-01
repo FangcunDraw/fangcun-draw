@@ -514,6 +514,7 @@ plugin.example_template = "Draw a box with a lid and count objects on the page."
 plugin.example_boxes = "Draw a square on the active layer."
 plugin.example_layer = "Count objects in the chosen layer from its context menu."
 plugin.example_points = "Mark the first three clicks without changing the drawing."
+plugin.example_xiange = "Editierbare Schnittmarken je Objekt oder für die ganze Auswahl hinzufügen. Doppelte Marken oder einen Proof mit Maßangaben wählen." # mt
 dialog.captions = "Bildbeschriftungen"
 dialog.captions_hint = "Der Name jedes Bildes (der seiner Datei oder der im Andockfenster Objekte vergebene) wird daneben geschrieben. Erneut ausführen ändert die Beschriftungen."
 dialog.captions_side = "Seite:"

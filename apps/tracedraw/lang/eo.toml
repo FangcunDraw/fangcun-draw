@@ -618,6 +618,7 @@ plugin.example_template = "Draw a box with a lid and count objects on the page."
 plugin.example_boxes = "Draw a square on the active layer."
 plugin.example_layer = "Count objects in the chosen layer from its context menu."
 plugin.example_points = "Mark the first three clicks without changing the drawing."
+plugin.example_xiange = "Aldonu redakteblajn tondmarkojn al ĉiu objekto aŭ al la tuta elektaĵo. Elektu duoblajn markojn aŭ provpresaĵon kun mezuroj." # mt
 dialog.captions = "Bildotekstoj" # mt
 dialog.captions_hint = "La nomo de ĉiu bildo (la nomo de la dosiero, el kiu ĝi venis, aŭ tiu donita en la panelo Objektoj) estas skribita apud ĝi. Rulu ĝin denove por ŝanĝi la bildotekstojn." # mt
 dialog.captions_side = "Flanko:" # mt

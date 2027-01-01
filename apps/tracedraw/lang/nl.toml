@@ -514,6 +514,7 @@ plugin.example_template = "Draw a box with a lid and count objects on the page."
 plugin.example_boxes = "Draw a square on the active layer."
 plugin.example_layer = "Count objects in the chosen layer from its context menu."
 plugin.example_points = "Mark the first three clicks without changing the drawing."
+plugin.example_xiange = "Voeg bewerkbare snijtekens toe per object of rond de hele selectie. Kies dubbele snijtekens of een proef met maatvoering." # mt
 dialog.captions = "Bijschriften bij afbeeldingen" # mt
 dialog.captions_hint = "Each picture's name (the name of the file it came from, or the one given in the Objects docker) is written beside it. Run it again to change the captions."
 dialog.captions_side = "Zijde:" # mt

@@ -514,6 +514,7 @@ plugin.example_template = "Draw a box with a lid and count objects on the page."
 plugin.example_boxes = "Draw a square on the active layer."
 plugin.example_layer = "Count objects in the chosen layer from its context menu."
 plugin.example_points = "Mark the first three clicks without changing the drawing."
+plugin.example_xiange = "Ajoutez des traits de coupe modifiables par objet ou pour toute la sélection. Choisissez des traits doubles ou une épreuve cotée." # mt
 dialog.captions = "Légendes des images"
 dialog.captions_hint = "Le nom de chaque image (celui du fichier d'origine, ou celui donné dans le menu fixe Objets) est écrit à côté d'elle. Relancez pour changer les légendes."
 dialog.captions_side = "Côté :"
