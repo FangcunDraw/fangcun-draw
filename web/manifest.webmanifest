@@ -2,7 +2,7 @@
   "id": "./",
   "name": "方寸 Draw",
   "short_name": "方寸 Draw",
-  "description": "方寸 Draw 是开源于 TraceDraw 的矢量绘图编辑器，用 Rust 编写并在浏览器中运行，可打开 .cdr 等文件。",
+  "description": "方寸 Draw 是面向广告图文与标识制作的开源矢量设计软件。用网页预览版打开 .cdr 等图稿，修改文字、调整图形和版面。基于 TraceDraw 开发。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
