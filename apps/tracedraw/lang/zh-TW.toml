@@ -514,6 +514,7 @@ plugin.example_template = "繪製帶蓋的盒子，統計目前頁面的物件�
 plugin.example_boxes = "在目前圖層上繪製正方形。"
 plugin.example_layer = "從圖層快顯功能表統計該圖層的物件數量。"
 plugin.example_points = "標記前三次點擊的位置，不變更圖稿。"
+plugin.example_xiange = "為個別物件或整個選取範圍加上可編輯的裁切線，可選雙角線或標有寬高的校樣。" # mt
 dialog.captions = "圖片圖釋"
 dialog.captions_hint = "每張圖片的名稱（匯入時的檔名，或在「物件」泊塢視窗中給的名稱）寫在圖片旁邊。再次執行可修改圖釋。"
 dialog.captions_side = "位置："

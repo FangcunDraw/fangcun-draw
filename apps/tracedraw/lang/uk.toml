@@ -514,6 +514,7 @@ plugin.example_template = "Draw a box with a lid and count objects on the page."
 plugin.example_boxes = "Draw a square on the active layer."
 plugin.example_layer = "Count objects in the chosen layer from its context menu."
 plugin.example_points = "Mark the first three clicks without changing the drawing."
+plugin.example_xiange = "Додайте редаговані мітки обрізу до кожного об’єкта або всього виділення. Виберіть подвійні мітки або пробний відбиток із розмірами." # mt
 dialog.captions = "Підписи зображень" # mt
 dialog.captions_hint = "Each picture's name (the name of the file it came from, or the one given in the Objects docker) is written beside it. Run it again to change the captions." # review
 dialog.captions_side = "Сторона:" # mt

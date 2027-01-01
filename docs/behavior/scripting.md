@@ -117,6 +117,8 @@ global, so a script can start with either form.
 | Name | Meaning |
 |---|---|
 | `Name` | the drawing's title |
+| `DrawingScale` | read-only world millimetres per page millimetre, 1 at actual size |
+| `EditingContents` | true when new objects would be placed inside a clip frame or symbol (read-only) |
 | `ActivePage`, `ActiveLayer` | the current page and its current layer |
 | `Pages` | the document's pages |
 | `Selection`, `SelectionRange` | the selected objects as a `ShapeRange` |

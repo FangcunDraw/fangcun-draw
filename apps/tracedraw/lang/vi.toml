@@ -618,6 +618,7 @@ plugin.example_template = "Draw a box with a lid and count objects on the page."
 plugin.example_boxes = "Draw a square on the active layer."
 plugin.example_layer = "Count objects in the chosen layer from its context menu."
 plugin.example_points = "Mark the first three clicks without changing the drawing."
+plugin.example_xiange = "Thêm dấu xén có thể chỉnh sửa cho từng đối tượng hoặc cả vùng chọn. Chọn dấu xén đôi hoặc bản in thử có ghi kích thước." # mt
 dialog.captions = "Chú thích ảnh"
 dialog.captions_hint = "Tên của mỗi ảnh (tên của tệp mà nó xuất phát hoặc tên được cung cấp trong docker Đối tượng) được viết bên cạnh nó. Chạy lại để thay đổi chú thích."
 dialog.captions_side = "Bên:"

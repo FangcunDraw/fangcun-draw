@@ -516,6 +516,7 @@ plugin.example_template = "Draw a box with a lid and count objects on the page."
 plugin.example_boxes = "Draw a square on the active layer."
 plugin.example_layer = "Count objects in the chosen layer from its context menu."
 plugin.example_points = "Mark the first three clicks without changing the drawing."
+plugin.example_xiange = "개별 개체나 선택 영역 전체에 편집 가능한 재단선을 추가합니다. 이중 재단선이나 너비와 높이를 표시한 교정쇄를 선택할 수 있습니다." # mt
 dialog.captions = "그림 캡션"
 dialog.captions_hint = "각 그림의 이름(원본 파일 이름 또는 개체 패널에서 지정한 이름)이 그림 옆에 기록됩니다. 캡션을 변경하려면 다시 실행하세요."
 dialog.captions_side = "위치:"

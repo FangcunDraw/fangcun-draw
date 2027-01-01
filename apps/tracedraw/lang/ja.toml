@@ -514,6 +514,7 @@ plugin.example_template = "Draw a box with a lid and count objects on the page."
 plugin.example_boxes = "Draw a square on the active layer."
 plugin.example_layer = "Count objects in the chosen layer from its context menu."
 plugin.example_points = "Mark the first three clicks without changing the drawing."
+plugin.example_xiange = "各オブジェクトまたは選択範囲全体に編集可能なトンボを追加。ダブルトンボや幅と高さの寸法入り校正刷りも選べます。" # mt
 dialog.captions = "画像キャプション" # mt
 dialog.captions_hint = "Each picture's name (the name of the file it came from, or the one given in the Objects docker) is written beside it. Run it again to change the captions."
 dialog.captions_side = "辺:" # mt

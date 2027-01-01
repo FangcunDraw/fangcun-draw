@@ -12,6 +12,8 @@ use crate::scripting::{self, Plugin};
 
 mod catalog;
 mod installed;
+#[cfg(test)]
+mod xiange_tests;
 
 /// What Tools > Plugins > New Plugin puts in the Scripts panel.
 pub const TEMPLATE: &str = r#"// A plugin adds its commands to Tools > Plugins.
@@ -502,6 +504,11 @@ pub fn menu_items(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+fn install_catalog_example(app: &mut App, example: &catalog::Example) -> bool {
+    example.button(&app.settings.plugins) == crate::plugin_catalog::InstallButton::Installable
+        && app.install_plugin_source(example.source, None, Some(example.name))
+}
+
 /// The Plugin Manager: every installed plugin with its description and
 /// commands, a switch to turn it on or off, Edit and Remove; Install
 /// Plugin and New Plugin below.
@@ -553,9 +560,7 @@ pub fn manager(app: &mut App, ctx: &egui::Context, close: &mut bool) {
         });
     });
     if let Some(example) = example {
-        if example.button(&app.settings.plugins) == crate::plugin_catalog::InstallButton::Installable {
-            app.install_plugin_source(example.source, None, Some(example.name));
-        }
+        install_catalog_example(app, example);
     }
     if let Some(action) = action {
         action.apply(app, ctx, close);

@@ -43,6 +43,13 @@ const TraceDrawPlugin = {
 - **New Plugin**: an example plugin of two commands in the Scripts panel
   (`plugins::TEMPLATE`).
 
+## Xiange selection marks
+
+Install **弦格 Xiange** from Plugin Manager > Offline catalog, or import
+the same [examples/plugins/xiange.js](../../examples/plugins/xiange.js)
+file once. See [Xiange](xiange.md) for the four commands, their dimensions
+and the checks made before drawing. Browsing the card runs no script.
+
 ## Layer context commands
 
 An installed plugin can also declare `layerCommands`. These commands appear

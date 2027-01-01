@@ -1,4 +1,4 @@
-//! Built-in examples from the New Plugin template and docs/behavior/plugins.md.
+//! Built-in scripts from the New Plugin template, documentation and examples.
 //! This index is display metadata, never a manifest or an executable script.
 
 use crate::i18n::{tr, trf};
@@ -84,6 +84,12 @@ const EXAMPLES: &[Example] = &[
     }
   }]
 };"#,
+    },
+    Example {
+        name: "弦格 Xiange",
+        version: Some("1.0"),
+        icon: "menu.object.add_dimensions_each",
+        source: include_str!("../../../../examples/plugins/xiange.js"),
     },
 ];
 
@@ -383,6 +389,17 @@ fn card(ui: &mut egui::Ui, entry: &Entry, installed: &[Plugin]) -> Option<&'stat
 }
 
 #[cfg(test)]
+pub(super) fn xiange_entry() -> &'static Example {
+    parse(INDEX)
+        .unwrap()
+        .entries
+        .iter()
+        .find(|entry| entry.name == "弦格 Xiange")
+        .and_then(Entry::example)
+        .expect("Xiange must resolve through the offline catalog")
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -404,7 +421,12 @@ mod tests {
         for mut entry in catalog.entries {
             let example = entry.example().expect("trusted built-in");
             assert!(btn_icons::has(example.icon));
-            assert!(example.source == super::super::TEMPLATE || docs.contains(example.source));
+            if example.name == "弦格 Xiange" {
+                assert_eq!(example.source, include_str!("../../../../examples/plugins/xiange.js"));
+                assert!(docs.contains("examples/plugins/xiange.js"));
+            } else {
+                assert!(example.source == super::super::TEMPLATE || docs.contains(example.source));
+            }
             assert!(
                 example
                     .source
@@ -492,6 +514,7 @@ mod tests {
             for (query, label, expected) in [
                 ("My Plugin", "plugin_catalog.button.installed", None),
                 ("square", "plugin_catalog.button.install", Some("Boxes")),
+                ("Xiange", "plugin_catalog.button.install", Some("弦格 Xiange")),
             ] {
                 let frame = |events| draw(320., query, "plugin.category_drawing", events);
                 let (_, labels) = frame(vec![]);
@@ -551,9 +574,10 @@ mod tests {
                     .count()
             };
             assert_eq!(count("   bOxEs  ", ""), 1);
-            assert_eq!(count("1.0", ""), 2);
-            assert_eq!(count("edit active layer", ""), 2);
-            assert_eq!(count("", "plugin.category_drawing"), 2);
+            assert_eq!(count("1.0", ""), 3);
+            assert_eq!(count("edit active layer", ""), 3);
+            assert_eq!(count("", "plugin.category_drawing"), 3);
+            assert_eq!(count("crop marks", "plugin.category_drawing"), 1);
             assert_eq!(count("square", "plugin.category_drawing"), 1);
             assert_eq!(count("square", "plugin.category_canvas"), 0);
             assert_eq!(count("canvas", ""), 1);
@@ -592,7 +616,7 @@ mod tests {
         }
         rows.push(seed);
         let catalog = parse(&serde_json::to_string(&rows).unwrap()).unwrap();
-        assert_eq!(catalog.entries.len(), 4);
+        assert_eq!(catalog.entries.len(), 5);
         assert_eq!(catalog.skipped, 8);
         assert!(parse("{").is_err());
         assert!(parse("{}").is_err());

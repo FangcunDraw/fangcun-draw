@@ -514,6 +514,7 @@ plugin.example_template = "Draw a box with a lid and count objects on the page."
 plugin.example_boxes = "Draw a square on the active layer."
 plugin.example_layer = "Count objects in the chosen layer from its context menu."
 plugin.example_points = "Mark the first three clicks without changing the drawing."
+plugin.example_xiange = "हर ऑब्जेक्ट या पूरे चयन पर संपादन योग्य क्रॉप मार्क जोड़ें। दोहरे मार्क या चौड़ाई और ऊँचाई के माप वाला प्रूफ़ चुनें।" # mt
 dialog.captions = "चित्र कैप्शन" # mt
 dialog.captions_hint = "Each picture's name (the name of the file it came from, or the one given in the Objects docker) is written beside it. Run it again to change the captions."
 dialog.captions_side = "भुजा:" # mt

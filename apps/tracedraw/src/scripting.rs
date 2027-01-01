@@ -39,6 +39,8 @@ struct HostInner {
     doc: std::sync::Arc<Document>,
     page: PageId,
     layer: Option<LayerId>,
+    /// Newly added objects would become part of a frame or a symbol.
+    editing_contents: bool,
     selection: Vec<ShapeId>,
     commands: Vec<Command>,
     /// The commands before this one are not changes of the drawing the
@@ -456,6 +458,8 @@ class Pages {
 class Document {
   constructor() { this.Pages = new Pages(); }
   get Name() { return __call('doc_info', {}).title; }
+  get DrawingScale() { return __call('doc_info', {}).scale; }
+  get EditingContents() { return __call('doc_info', {}).editingContents; }
   get ActivePage() { return new Page(__call('doc_info', {}).page); }
   get Data() { return new __DocData(); }
   get Properties() { return new __DocData(); }
@@ -548,6 +552,7 @@ fn host_for(app: &App, trust: Trust) -> HostInner {
         doc: app.engine.shared_document(),
         page: app.page,
         layer: app.active_layer(),
+        editing_contents: app.clip_frame_edit.is_some() || app.symbol_edit.is_some(),
         selection: app.selection.clone(),
         commands: Vec::new(),
         clean_at: 0,
@@ -984,6 +989,7 @@ fn blank_host(doc: Document, trust: Trust) -> HostInner {
         doc: std::sync::Arc::new(doc),
         page,
         layer,
+        editing_contents: false,
         selection: Vec::new(),
         commands: Vec::new(),
         clean_at: 0,
@@ -1567,7 +1573,11 @@ impl HostInner {
                 );
                 json!({})
             }
-            "doc_info" => json!({"title": self.doc.title, "page": self.page.raw()}),
+            "doc_info" => json!({
+                "title": self.doc.title, "page": self.page.raw(),
+                "scale": self.doc.metadata.rulers.world_per_page(),
+                "editingContents": self.editing_contents,
+            }),
             "doc_data" => json!({"data": self.doc.data}),
             "set_doc_data" => {
                 let data: Vec<(String, String)> =

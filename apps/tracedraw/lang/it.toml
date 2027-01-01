@@ -514,6 +514,7 @@ plugin.example_template = "Draw a box with a lid and count objects on the page."
 plugin.example_boxes = "Draw a square on the active layer."
 plugin.example_layer = "Count objects in the chosen layer from its context menu."
 plugin.example_points = "Mark the first three clicks without changing the drawing."
+plugin.example_xiange = "Aggiungi segni di taglio modificabili a ogni oggetto o all’intera selezione. Scegli segni doppi o una bozza quotata." # mt
 dialog.captions = "Didascalie immagini"
 dialog.captions_hint = "Il nome di ogni immagine (quello del file d'origine, o quello dato nel pannello Oggetti) viene scritto accanto a essa. Eseguilo di nuovo per cambiare le didascalie."
 dialog.captions_side = "Lato:"

@@ -514,6 +514,7 @@ plugin.example_template = "Draw a box with a lid and count objects on the page."
 plugin.example_boxes = "Draw a square on the active layer."
 plugin.example_layer = "Count objects in the chosen layer from its context menu."
 plugin.example_points = "Mark the first three clicks without changing the drawing."
+plugin.example_xiange = "Her nesneye veya tüm seçime düzenlenebilir kesim işaretleri ekleyin. Çift işaretleri veya ölçülü provayı seçin." # mt
 dialog.captions = "Resim Altyazıları" # mt
 dialog.captions_hint = "Each picture's name (the name of the file it came from, or the one given in the Objects docker) is written beside it. Run it again to change the captions."
 dialog.captions_side = "Kenar:" # mt

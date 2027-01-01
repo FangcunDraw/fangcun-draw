@@ -26,5 +26,12 @@
     "permissions": ["plugin.access_pointer"],
     "category": "plugin.category_canvas",
     "description": "plugin.example_points"
+  },
+  {
+    "name": "弦格 Xiange",
+    "version": "1.0",
+    "permissions": ["plugin.access_page", "plugin.access_edit"],
+    "category": "plugin.category_drawing",
+    "description": "plugin.example_xiange"
   }
 ]
