@@ -127,15 +127,18 @@ bar writes fell from 558 to 11. This measures startup with shared test
 assets, excluding later font loads. Compilation caches and network
 conditions can change the outcome on a live site.
 
-Under the splash, small: "方寸 Draw 预览版：开源于 TraceDraw 的矢量绘图编辑器，用
-Rust 编写，可在浏览器中打开 .cdr 等文件，以 MIT 或 Apache-2.0 许可免费
-提供。", a notice that it is a Chinese branch of TraceDraw (`https://github.com/tracedraw/tracedraw`,
-whose contributors keep its attribution and licence), that it is
-independent of Corel Corporation and Alludo, and which screens it suits
-(a desktop browser with a mouse and keyboard; on a tablet the Touch
-workspace; a phone screen is too small for editing), and links to the
-desktop downloads (`https://github.com/FangcunDraw/fangcun-draw/releases`), the
-source code and the issues of this fork. When the editor cannot start,
+Under the splash, the Chinese introduction suggests opening a .cdr file
+and editing the text or colours of a sign. It points readers to the
+desktop test builds for batch output and production tickets. The notices
+identify the web preview as a Chinese branch of TraceDraw
+(`https://github.com/tracedraw/tracedraw`) written in Rust, credit the
+upstream contributors, give the MIT or Apache-2.0 licence and state that
+the project is independent of Corel Corporation and Alludo.
+
+The page recommends a desktop browser with a mouse and keyboard or the
+Touch workspace on a tablet. A phone screen is too small for editing.
+Links lead to the desktop downloads (`https://github.com/FangcunDraw/fangcun-draw/releases`),
+source code and issues of this fork. When the editor cannot start,
 the splash says so ("方寸 Draw 无法启动"), its bar turns red and the
 reason shows under it, with the links. If the loader script itself fails
 to download, a separate error handler shows the Chinese retry message
