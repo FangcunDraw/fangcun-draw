@@ -747,9 +747,8 @@ fn negative_input_preserves_drafts_and_filters_request_fields() {
     assert!(crate::ai_features::negative_request_fields(&app.ai_image.negative_prompt).is_empty());
 }
 
-/// Reference materials of Create image: up to four thumbnails with a
-/// remove cross each, and the buttons that add from the selection or a
-/// file while there is room.
+/// Reference materials of Create image: up to four ordered thumbnails
+/// and the buttons that add from the selection or files while there is room.
 fn reference_materials(app: &mut App, ui: &mut Ui) {
     ui.add_space(panel_style::section_gap());
     let title = format!(
@@ -761,36 +760,34 @@ fn reference_materials(app: &mut App, ui: &mut Ui) {
         )
     );
     ui.add(egui::Label::new(RichText::new(title).strong()).wrap());
-    let refs = app.ai_image.references.clone();
-    let mut remove = None;
-    if !refs.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::Vec2::splat(panel_style::row_gap());
-            for (i, r) in refs.iter().enumerate() {
-                if let Some(tex) = texture(ui.ctx(), &r.png) {
-                    let sz = tex.size_vec2();
-                    let scale = 46.0 / sz.x.max(sz.y).max(1.0);
-                    ui.vertical(|ui| {
-                        ui.add(egui::Image::new((tex.id(), sz * scale)));
-                        if ui
-                            .add(crate::ui::btn_icons::Ib::with_text("aigen.remove_reference", "").small())
-                            .on_hover_text(tr("aigen.remove_reference"))
-                            .clicked()
-                        {
-                            remove = Some(i);
-                        }
-                    });
-                }
-            }
+    let picking = app.ai_image.picking_references();
+    if !app.ai_image.references.is_empty() {
+        let textures: Vec<_> = app
+            .ai_image
+            .references
+            .iter()
+            .map(|picture| texture(ui.ctx(), &picture.png))
+            .collect();
+        ui.add_enabled_ui(!picking, |ui| {
+            crate::ui::ai_reference_order_ui::reference_row(app, ui, &textures);
         });
     }
-    if let Some(i) = remove {
-        app.ai_remove_reference(i);
-    }
-    if app.ai_image.references.len() < MAX_REFERENCES {
+    if picking {
+        // Let the user abandon a stalled browser read. Already loaded
+        // pictures stay in the list; late answers cannot append to it.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr("aigen.import_reference"));
+            if ui.ibutton("pixel.cancel").clicked() {
+                app.ai_image.cancel_reference_pick();
+            }
+        });
+    } else if app.ai_image.references.len() < MAX_REFERENCES {
         if ui
-            .ibutton("aigen.add_reference")
-            .rich_tip(tr("aigen.add_reference_tip"))
+            .add(crate::ui::btn_icons::Ib::with_text(
+                "aigen.add_reference",
+                tr("palette.add_from_selection"),
+            ))
+            .rich_tip(tr("aigen.use_selection"))
             .clicked()
         {
             app.ai_reference_from_selection();
@@ -1845,6 +1842,8 @@ fn generation_blocker(app: &App, mode: Mode, ready: bool) -> Option<&'static str
     };
     if !ready {
         Some("ai.empty.connect")
+    } else if mode == Mode::Create && app.ai_image.picking_references() {
+        Some("aigen.import_reference")
     } else if app.ai_image.busy() {
         Some("aigen.in_progress")
     } else if text.trim().is_empty() {
@@ -2360,6 +2359,158 @@ mod tests {
     // Exercise the real panel and its buttons with local, synthetic inputs.
     use crate::ai_empty_state::EmptyReason;
     use crate::ui::dialogs::{Dialog, OptionsPage};
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn create_unlocks_after_the_reference_picker_is_cancelled_or_fails() {
+        let mut app = App::headless();
+        app.ai_image.prompt = "Sample".into();
+        for paths in [Vec::new(), vec![std::path::PathBuf::new()]] {
+            crate::files::test_pick::answer(paths);
+            app.ai_reference_from_file();
+            assert!(!can_generate(&app, Mode::Create, true));
+            assert!(!app.ai_image.busy());
+            crate::files::test_save::finish(&mut app);
+            assert!(can_generate(&app, Mode::Create, true));
+        }
+    }
+
+    fn reference_app(widths: &[u32]) -> App {
+        let mut app = App::headless();
+        for &width in widths {
+            let image = image::RgbaImage::from_pixel(width, width, image::Rgba([0, 0, 0, 255]));
+            app.ai_image.references.push(crate::ai_image::SourceImage {
+                png: crate::bitmap_fx::encode(&image).expect("png"),
+                width,
+                height: width,
+                shape: None,
+            });
+        }
+        app.ai_image.source = app.ai_image.references.first().cloned();
+        app
+    }
+
+    fn reference_frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+    ) -> egui::accesskit::TreeUpdate {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(440.))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| reference_materials(app, ui));
+        out.textures_delta.clear();
+        out.platform_output.accesskit_update.expect("reference widgets")
+    }
+
+    fn reference_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn reference_materials_distinguish_import_and_selection_and_reorder_on_drop() {
+        use egui::{Event, Pos2, accesskit::Role};
+
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let mut app = reference_app(&[8, 16]);
+        let frame = |app: &mut App, events| reference_frame(&ctx, app, events);
+        frame(&mut app, Vec::new());
+        let tree = frame(&mut app, Vec::new());
+        for name in [
+            "palette.add_from_selection", "aigen.import_reference", "aigen.remove_reference",
+            "docker.move_up", "docker.move_down",
+        ] {
+            let label = tr(name);
+            assert!(tree.nodes.iter().any(|(_, node)|
+                node.role() == Role::Button && node.label() == Some(label.as_str())
+            ), "{name}");
+        }
+        let mut centers: Vec<_> = tree.nodes.iter()
+            .filter(|(_, node)| node.role() == Role::Image)
+            .filter_map(|(_, node)| node.bounds())
+            .map(|b| Pos2::new((b.x0 + b.x1) as f32 * 0.5, (b.y0 + b.y1) as f32 * 0.5))
+            .collect();
+        centers.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let [first, last] = centers[..] else { panic!("two reference thumbnails") };
+        frame(&mut app, vec![Event::PointerMoved(first), reference_button(first, true)]);
+        frame(&mut app, vec![Event::PointerMoved(last)]);
+        assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(8));
+        frame(&mut app, vec![reference_button(last, false)]);
+        assert_eq!(app.ai_image.source.as_ref().map(|s| s.width), Some(16));
+        assert_eq!(app.ai_image.source.as_ref(), app.ai_image.references.first());
+        assert_eq!(app.ai_image.references.last().map(|s| s.width), Some(8));
+        assert!(app.ai_image.sent.is_empty());
+    }
+
+    #[test]
+    fn dropping_between_adjacent_references_inserts_in_both_directions() {
+        use egui::{Event, Pos2, accesskit::Role};
+
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let mut app = reference_app(&[8, 16, 24, 32]);
+        let frame = |app: &mut App, events| reference_frame(&ctx, app, events);
+        frame(&mut app, vec![]);
+        let tree = frame(&mut app, vec![]);
+        let mut rects: Vec<_> = tree.nodes.iter()
+            .filter(|(_, node)| node.role() == Role::Image)
+            .filter_map(|(_, node)| node.bounds())
+            .map(|b| egui::Rect::from_min_max(
+                Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32),
+            ))
+            .collect();
+        rects.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        let [a, b, c, d] = rects[..] else { panic!("four reference thumbnails") };
+        let drag = |app: &mut App, from, to| {
+            frame(app, vec![Event::PointerMoved(from), reference_button(from, true)]);
+            frame(app, vec![Event::PointerMoved(to)]);
+            frame(app, vec![reference_button(to, false)]);
+            assert_eq!(app.ai_image.source.as_ref(), app.ai_image.references.first());
+            app.ai_image.references.iter().map(|r| r.width).collect::<Vec<_>>()
+        };
+        let gap = |left: egui::Rect, right: egui::Rect| {
+            assert!(left.right() < right.left());
+            Pos2::new((left.right() + right.left()) * 0.5, left.center().y)
+        };
+        assert_eq!(drag(&mut app, a.center(), gap(c, d)), [16, 24, 8, 32]);
+        assert_eq!(drag(&mut app, d.center(), gap(a, b)), [16, 32, 24, 8]);
+        assert_eq!(drag(&mut app, a.center(), Pos2::new(420., 400.)), [16, 32, 24, 8]);
+        assert!(app.ai_image.sent.is_empty());
+    }
+
+    #[test]
+    fn a_missing_thumbnail_can_be_removed_from_a_full_reference_list() {
+        use egui::{Event, Pos2, accesskit::Role};
+
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let mut app = reference_app(&[8, 16, 24, 32]);
+        app.ai_image.references.last_mut().expect("last picture").png.clear();
+        let frame = |app: &mut App, events| reference_frame(&ctx, app, events);
+        frame(&mut app, vec![]);
+        let tree = frame(&mut app, vec![]);
+        let label = tr("aigen.remove_reference");
+        let mut buttons: Vec<_> = tree.nodes.iter()
+            .filter(|(_, n)| n.role() == Role::Button && n.label() == Some(label.as_str()))
+            .filter_map(|(_, n)| n.bounds())
+            .map(|b| Pos2::new((b.x0 + b.x1) as f32 * 0.5, (b.y0 + b.y1) as f32 * 0.5))
+            .collect();
+        buttons.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert_eq!(buttons.len(), MAX_REFERENCES);
+        let last = *buttons.last().expect("remove for broken thumbnail");
+        frame(&mut app, vec![Event::PointerMoved(last), reference_button(last, true)]);
+        frame(&mut app, vec![reference_button(last, false)]);
+        assert_eq!(app.ai_image.references.len(), MAX_REFERENCES - 1);
+        assert_eq!(app.ai_image.references.last().map(|r| r.width), Some(24));
+    }
 
     #[test]
     fn result_filters_keep_the_panel_gap_when_the_bar_wraps() {

@@ -779,6 +779,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn chinese_generation_notices_and_recent_colors_have_readable_labels() {
+        for code in ["zh-CN", "zh-TW"] {
+            let table = parse(builtin(code).expect("Chinese language file"));
+            for key in ["aigen.review_order", "aigen.cost_unknown", "docker.recent_colors"] {
+                let label = table.get(key).expect("translated label");
+                assert!(
+                    label.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+                    "{code} {key}: {label}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn history_labels_use_the_active_interface_language() {
         with_thread_language("pt-BR", || {
             for (label, expected) in [

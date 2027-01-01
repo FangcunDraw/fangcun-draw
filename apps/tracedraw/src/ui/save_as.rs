@@ -39,6 +39,10 @@ pub const CDR: &str = "cdr";
 /// The dialog's state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SaveAsState {
+    /// Keep the path and overwrite consent with the drawing that asked for them.
+    drawing: u64,
+    selection: Vec<tracedraw_core::ShapeId>,
+    picking_folder: bool,
     /// Shared path preview, fold state and action order for both entry points.
     template: SaveDialogTemplate,
     /// The folder shown (desktop).
@@ -112,9 +116,8 @@ pub struct SaveAsState {
     pub recent: Vec<PathBuf>,
     /// The column the list is sorted by, and whether downwards (#3858).
     pub sort: (ListSort, bool),
-    /// The file the system's save dialog chose, when Options asks for
-    /// the version and the options after it (#5237): the folder list is
-    /// left out, and that file is not asked about again.
+    /// The exact file the system picker chose. The short options window
+    /// omits the folder list and skips replacement only for that path.
     pub system_chosen: Option<PathBuf>,
 }
 
@@ -188,6 +191,9 @@ impl SaveAsState {
         let mut template = SaveDialogTemplate::new(SaveKind::SaveAs, "", "");
         template.set_options_open(true);
         let mut st = SaveAsState {
+            drawing: app.engine.instance(),
+            selection: app.selection.clone(),
+            picking_folder: false,
             template,
             dir_text: dir.display().to_string(),
             dir: dir.clone(),
@@ -286,6 +292,36 @@ impl SaveAsState {
         }
     }
 
+    /// The desktop dialog takes the folder and file name separately.
+    /// Recognize Windows paths on Unix too, while allowing an ordinary
+    /// colon or backslash in a Unix name.
+    fn path_in_name(&self) -> bool {
+        if files::WEB || files::ANDROID {
+            return false;
+        }
+        // A package also uses the cleaned stem as a directory. A name
+        // such as "...tdraw" would put its contents in the parent folder.
+        if self.packaged()
+            && matches!(self.file_name().rsplit_once('.'), Some(("." | "..", _)))
+        {
+            return true;
+        }
+        let name = self.name.trim().trim_matches('"');
+        name.contains(std::path::is_separator)
+            || name.strip_prefix(r"\\").is_some_and(|s| s.contains('\\'))
+            || matches!(name.as_bytes(), [drive, b':', rest @ ..]
+                if drive.is_ascii_alphabetic() && (cfg!(windows) || rest.starts_with(b"\\")))
+    }
+
+    fn reject_path_in_name(&mut self) -> bool {
+        if !self.path_in_name() {
+            return false;
+        }
+        self.replace = None;
+        self.note = Some(tr("dialog.bad_name"));
+        true
+    }
+
     /// The name with the chosen type's extension (one it already has of
     /// either type is replaced). Typed in any script: the direction marks
     /// a right-to-left keyboard leaves and what no file name can hold
@@ -306,6 +342,10 @@ impl SaveAsState {
         format!("{stem}.{}", self.extension())
     }
 
+    fn selected_objects(&self) -> Option<&[tracedraw_core::ShapeId]> {
+        (self.selected_only && self.has_selection).then_some(self.selection.as_slice())
+    }
+
     fn drawing_version(&self) -> DrawingVersion {
         if self.cdr {
             DrawingVersion::Cdr(self.version)
@@ -317,6 +357,9 @@ impl SaveAsState {
     /// Preview the same path the writer will use. Never turn a shortened
     /// preview into the destination, or expose a fictitious download folder.
     fn path_preview(&mut self) -> String {
+        if self.reject_path_in_name() {
+            return String::new();
+        }
         let name = self.file_name();
         let mut folder = PathBuf::new();
         if !files::WEB && !files::ANDROID {
@@ -406,6 +449,9 @@ impl SaveAsState {
     pub fn select(&mut self, path: PathBuf) {
         if let Some(e) = self.entries.iter().find(|e| e.path == path) {
             if !e.is_dir {
+                if self.path_in_name() {
+                    self.note = None;
+                }
                 self.name = e.name.clone();
                 self.replace = None;
             }
@@ -530,7 +576,9 @@ impl SaveAsState {
     /// The type changed: the name takes its extension.
     pub fn set_cdr(&mut self, cdr: bool) {
         self.cdr = cdr;
-        self.name = self.file_name();
+        if !self.path_in_name() {
+            self.name = self.file_name();
+        }
         self.replace = None;
     }
 
@@ -660,6 +708,11 @@ impl App {
             return;
         }
         let mut st = SaveAsState::new(self);
+        // A drawing title can contain separators. Offer the same safe
+        // suggestion as before, without interpreting a title as a path.
+        if st.path_in_name() {
+            st.name = st.file_name();
+        }
         if kind != st.template.kind() {
             st.template = SaveDialogTemplate::new(kind, "", "");
             st.template.set_options_open(true);
@@ -685,6 +738,9 @@ impl App {
             d = d.set_directory(st.dir.clone());
         }
         d.save_file(self, move |app, path| {
+            if !app.save_target_is_current(st.drawing, st.selected_objects()) {
+                return;
+            }
             let ext = path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -701,16 +757,15 @@ impl App {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            // The system dialog asked about replacing already.
             st.package = false;
-            if app.settings.system_save_options {
-                // The version and the options of the type chosen, in a
-                // short window (#5237).
-                st.system_chosen = Some(st.target());
+            // The native picker did not confirm overwriting a different
+            // path after cleaning a name or normalizing its extension.
+            if app.settings.system_save_options || st.target() != path {
+                st.system_chosen = Some(path);
                 app.dialog = crate::ui::dialogs::Dialog::SaveAs(st);
                 return;
             }
-            st.replace = Some(st.target());
+            st.replace = Some(path);
             app.finish_save_as(&mut st);
         });
     }
@@ -737,14 +792,43 @@ impl App {
         }
     }
 
+    // A drop on the window frame can change the active drawing while a
+    // picker is open. Twin windows share the drawing but not its selection.
+    fn save_target_is_current(
+        &mut self,
+        drawing: u64,
+        selected: Option<&[tracedraw_core::ShapeId]>,
+    ) -> bool {
+        if self.drawing_shown()
+            && self.engine.instance() == drawing
+            && selected.is_none_or(|ids| !ids.is_empty() && ids == self.selection.as_slice())
+        {
+            return true;
+        }
+        self.status = tr("status.cancelled");
+        false
+    }
+
     /// The dialog's Save: check the name and the folder, ask before
     /// replacing a file, keep the properties, then write. True when the
     /// dialog is done.
     pub fn finish_save_as(&mut self, st: &mut SaveAsState) -> bool {
+        // The optional settings window after a system picker has an
+        // editable name too. The direct picker result has no such field.
+        if (!self.settings.system_save_dialog || st.system_chosen.is_some() || st.packaged())
+            && st.reject_path_in_name()
+        {
+            return false;
+        }
         let stem_empty = st
             .file_name()
             .strip_suffix(&format!(".{}", st.extension()))
             .is_none_or(|s| s.trim().is_empty());
+        if !self.save_target_is_current(st.drawing, st.selected_objects()) {
+            st.replace = None;
+            st.system_chosen = None;
+            return true;
+        }
         if stem_empty {
             st.note = Some(tr("dialog.need_file_name"));
             return false;
@@ -776,12 +860,17 @@ impl App {
         // about replacing): the drawing is written when it answers, on
         // a later frame, with the name and type chosen here.
         if files::ANDROID {
+            let drawing = st.drawing;
             if st.cdr && st.version < 12 {
                 let options = st.clone();
                 files::Dialog::new()
                     .add_filter("CDR", &[CDR])
                     .set_file_name(st.file_name())
-                    .save_file(self, move |app, path| app.save_legacy_as(path, &options));
+                    .save_file(self, move |app, path| {
+                        if app.save_target_is_current(drawing, options.selected_objects()) {
+                            app.save_legacy_as(path, &options);
+                        }
+                    });
                 return true;
             }
             self.apply_save_as_properties(st);
@@ -790,12 +879,15 @@ impl App {
             let version = st.version;
             let (embed_profile, embed_fonts) = (st.embed_profile, st.embed_fonts);
             let (tdraw_embed_fonts, tdraw_version) = (st.tdraw_embed_fonts, st.tdraw_version);
-            let selected_only = st.selected_only && st.has_selection;
+            let selected = st.selected_objects().map(|ids| ids.to_vec());
             files::Dialog::new()
                 .add_filter(st.extension().to_uppercase(), &[st.extension()])
                 .set_file_name(st.file_name())
                 .save_file(self, move |app, path| {
-                    if selected_only {
+                    if !app.save_target_is_current(drawing, selected.as_deref()) {
+                        return;
+                    }
+                    if selected.is_some() {
                         app.cdr_embed_profile = embed_profile;
                         app.cdr_embed_fonts = embed_fonts;
                         app.tdraw_embed_fonts = tdraw_embed_fonts;
@@ -816,9 +908,10 @@ impl App {
         // The file the drawing was opened from (a `.cdr`, say) is the one
         // Save writes back to: the dialog already showed it, so it is not
         // asked about again (#3618).
-        // A legacy selection copy would replace the whole original.
-        let legacy_copy = st.cdr && st.version < 12 && st.selected_only && st.has_selection;
-        let own = !legacy_copy && self.file.is_none()
+        // A selection copy replaces the entire source, in every version.
+        let own = st.selected_objects().is_none()
+            && st.system_chosen.is_none()
+            && self.file.is_none()
             && self
                 .opened_from
                 .as_deref()
@@ -1078,8 +1171,17 @@ pub fn size_text(bytes: u64) -> String {
 }
 
 pub fn dialog(app: &mut App, ctx: &Context, st: &mut SaveAsState, close: &mut bool) {
+    if !app.save_target_is_current(st.drawing, st.selected_objects()) {
+        *close = true;
+        return;
+    }
     if let Some(dir) = files::take_picked("save-as-folder") {
-        st.open_dir(dir);
+        if st.picking_folder {
+            st.open_dir(dir);
+        }
+    }
+    if st.picking_folder && !files::native_dialog_open() {
+        st.picking_folder = false;
     }
     window(ctx, tr("dialog.save_drawing")).fits_each_content().show(ctx, |ui| {
         let screen = ctx.content_rect();
@@ -1250,7 +1352,9 @@ fn folder_bar(ui: &mut Ui, st: &mut SaveAsState) {
                 .ibutton("options.browse")
                 .rich_tip(tr("options.browse_tip"))
                 .clicked()
+                && !files::native_dialog_open()
             {
+                st.picking_folder = true;
                 files::pick_folder_into(token, Some(&st.dir), "save-as-folder");
             }
         }
@@ -1707,6 +1811,7 @@ pub fn name_edit_at(ui: &mut Ui, rect: egui::Rect, text: &mut String, id: egui::
 
 /// File name, type, version and the document's properties.
 fn fields(ui: &mut Ui, st: &mut SaveAsState) {
+    let packaged = st.packaged();
     grid("save_as_fields").show(ui, |ui| {
         row_label(ui, &tr("dialog.file_name"));
         let id = egui::Id::new("save_as_name");
@@ -1885,6 +1990,12 @@ fn fields(ui: &mut Ui, st: &mut SaveAsState) {
                 ui.end_row();
             }
         }
+        if packaged != st.packaged() {
+            st.replace = None;
+            if st.note.as_ref() == Some(&tr("dialog.bad_name")) {
+                st.note = None;
+            }
+        }
         row_label(ui, &tr("dialog.title"));
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut st.title).desired_width(220.0));
@@ -2026,6 +2137,136 @@ mod tests {
             Dialog::SaveAs(st) => st,
             other => panic!("no Save Drawing dialog: {other:?}"),
         }
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn dropping_a_drawing_invalidates_save_as_and_overwrite_consent() {
+        use crate::drop_files::DropOn;
+
+        files::zip_written("save-as-switch", |dir| {
+            let mut app = drawing();
+            let other = dir.join("other.tdraw");
+            app.file = Some(other.clone());
+            let first = app.active_doc;
+            app.new_document();
+            app.settings.system_save_dialog = false;
+            app.save_as_dialog();
+            let st = state(&mut app);
+            st.open_dir(dir.to_owned());
+            st.set_cdr(false);
+            st.name = "poster".into();
+            st.title = "not the other drawing".into();
+            let target = st.target();
+            files::write(&target, b"original").unwrap();
+            st.replace = Some(target.clone());
+            let mut pending = st.clone();
+
+            app.drop_file(&other, DropOn::Frame, None);
+            assert_eq!(app.active_doc, first);
+            let title = app.doc().title.clone();
+            let revision = app.engine.revision();
+            let last_dir = app.settings.last_dir.clone();
+            frame(&crate::theme::ui_context(), &mut app, true);
+            assert!(matches!(app.dialog, Dialog::None));
+            assert_eq!(app.status, tr("status.cancelled"));
+            // The final write must also be safe without going through a UI frame.
+            assert!(app.finish_save_as(&mut pending));
+            assert!(pending.replace.is_none());
+            assert_eq!(app.file.as_ref(), Some(&other));
+            assert_eq!(app.doc().title, title);
+            assert_eq!(app.engine.revision(), revision);
+            assert_eq!(app.settings.last_dir, last_dir);
+            assert_eq!(files::read(&target).unwrap().as_slice(), b"original");
+        })
+        .expect("save-as across drawings");
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_selection_copy_cannot_use_the_other_windows_selection() {
+        files::zip_written("save-as-selection-switch", |dir| {
+            let mut app = drawing();
+            let id = app.new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::Rect::new(90.0, 90.0, 120.0, 120.0),
+                radius: 0.0,
+                corners: None,
+            }).unwrap();
+            app.select(vec![id]);
+            let mut st = SaveAsState::new(&app);
+            st.open_dir(dir.to_owned());
+            st.set_cdr(false);
+            st.selected_only = true;
+            st.name = "selection".into();
+            let target = st.target();
+            files::write(&target, b"keep").unwrap();
+            st.replace = Some(target.clone());
+            app.new_window();
+            assert!(app.save_target_is_current(st.drawing, st.selected_objects()));
+            app.select(Vec::new());
+            assert!(app.save_target_is_current(st.drawing, None));
+            assert!(app.finish_save_as(&mut st));
+            assert!(st.replace.is_none());
+            assert_eq!(app.status, tr("status.cancelled"));
+            assert_eq!(files::read(&target).unwrap().as_slice(), b"keep");
+        })
+        .expect("selection copy across windows");
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn system_save_answers_follow_the_drawing_across_windows_only() {
+        files::zip_written("save-as-picker-switch", |dir| {
+            let mut app = drawing();
+            let first = app.active_doc;
+            let target = dir.join("original.tdraw");
+            files::write(&target, b"keep").unwrap();
+            app.settings.system_save_dialog = true;
+            for options in [false, true] {
+                app.settings.system_save_options = options;
+                files::test_save::answer(Some(target.clone()));
+                app.save_as_dialog();
+                app.new_document();
+                files::test_save::finish(&mut app);
+                assert!(matches!(app.dialog, Dialog::None));
+                assert_eq!(app.status, tr("status.cancelled"));
+                assert_eq!(files::read(&target).unwrap().as_slice(), b"keep");
+                app.switch_document(first);
+            }
+            files::test_save::answer(Some(target.clone()));
+            app.save_as_dialog();
+            app.new_window();
+            files::test_save::finish(&mut app);
+            assert_eq!(state(&mut app).system_chosen.as_ref(), Some(&target));
+            assert_eq!(files::read(&target).unwrap().as_slice(), b"keep");
+        })
+        .expect("delayed native save");
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn native_overwrite_consent_does_not_follow_a_normalized_name() {
+        files::zip_written("save-normalized-target", |dir| {
+            let picked = dir.join("poster.CDR");
+            let target = dir.join("poster.cdr");
+            files::write(&target, b"original").unwrap();
+            for options in [false, true] {
+                let mut app = drawing();
+                app.opened_from = Some(files::canonical(&target));
+                app.settings.system_save_dialog = true;
+                app.settings.system_save_options = options;
+                files::test_save::answer(Some(picked.clone()));
+                app.save_as_dialog();
+                files::test_save::finish(&mut app);
+                let mut st = state(&mut app).clone();
+                assert_eq!(st.system_chosen.as_ref(), Some(&picked));
+                assert_eq!(st.target(), target);
+                assert!(!app.finish_save_as(&mut st));
+                assert_eq!(st.replace.as_ref(), Some(&target));
+                assert_eq!(files::read(&target).unwrap(), b"original");
+            }
+        })
+        .expect("only replace the confirmed file");
     }
 
     #[test]
@@ -2488,10 +2729,123 @@ mod tests {
         };
         assert!(st.cdr);
         assert_eq!(st.system_chosen.as_deref(), Some(target.as_path()));
+        let mut edited = st.clone();
+        edited.name = r"D:\art\poster.cdr".into();
+        assert!(edited.path_preview().is_empty());
+        assert!(!app.finish_save_as(&mut edited));
+        assert_eq!(edited.note, Some(tr("dialog.bad_name")));
+        assert_eq!(std::fs::read(&target).expect("unchanged"), b"old");
         st.version = 16;
         assert!(app.finish_save_as(&mut st), "no question about replacing");
         assert_eq!(version_of(&target), Some(16));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_pasted_windows_path_cannot_save_or_replace_a_flattened_name() {
+        let dir = temp_dir("save-as-pasted-path");
+        let typed = r"D:\art\card.tdraw";
+        let flattened = dir.join(files::clean_file_name(typed));
+        let card = dir.join("card.tdraw");
+        std::fs::write(&flattened, b"untouched").expect("existing file");
+        std::fs::write(&card, b"old").expect("existing drawing");
+        let mut app = drawing();
+        app.settings.system_save_dialog = false;
+        app.save(false);
+        let st = state(&mut app);
+        st.open_dir(dir.clone());
+        st.set_cdr(false);
+        st.name.clear();
+        let ctx = crate::theme::ui_context();
+        frame(&ctx, &mut app, false);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new("save_as_name")));
+        frame(&ctx, &mut app, false);
+        frame_with(&ctx, &mut app, vec![egui::Event::Paste(typed.into())]);
+        let mut st = state(&mut app).clone();
+        assert_eq!(st.name, typed);
+        assert_eq!(st.note, Some(tr("dialog.bad_name")));
+        assert!(st.path_preview().is_empty());
+        for cdr in [true, false] {
+            st.set_cdr(cdr);
+            st.replace = Some(flattened.clone());
+            assert!(!app.finish_save_as(&mut st));
+            assert_eq!(st.name, typed);
+            assert_eq!(st.dir, dir);
+            assert_eq!(st.dir_text, dir.display().to_string());
+            assert!(st.replace.is_none());
+            assert!(app.file.is_none());
+        }
+        // Picking a valid name clears the warning but still needs confirmation.
+        st.select(card.clone());
+        assert!(st.note.is_none());
+        assert!(st.path_preview().ends_with("card.tdraw"));
+        assert!(!app.finish_save_as(&mut st));
+        assert_eq!(st.replace.as_ref(), Some(&card));
+        assert_eq!(std::fs::read(&card).expect("not replaced yet"), b"old");
+        assert!(app.finish_save_as(&mut st));
+        let bytes = std::fs::read(&card).expect("saved drawing");
+        assert!(tracedraw_core::Document::from_tdraw_bytes(&bytes).is_ok());
+        assert_eq!(std::fs::read(&flattened).expect("untouched"), b"untouched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_package_name_must_designate_a_child_folder_after_cleaning() {
+        let root = temp_dir("save-package-stem");
+        let dir = root.join("selected");
+        std::fs::create_dir(&dir).unwrap();
+        let mut app = drawing();
+        app.settings.system_save_dialog = false;
+        let mut st = SaveAsState::new(&app);
+        st.open_dir(dir.clone());
+        st.set_cdr(false);
+        st.package = true;
+        for typed in ["..tdraw", "...TDRAW", "...cdr", ".\u{200f}..tdraw"] {
+            st.name = typed.into();
+            st.replace = Some(st.target());
+            assert!(!app.finish_save_as(&mut st));
+            assert!(st.replace.is_none());
+            assert_eq!(st.note, Some(tr("dialog.bad_name")));
+            assert!(st.path_preview().is_empty());
+            assert_eq!(st.name, typed);
+        }
+        assert!(app.file.is_none());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        st.name = ".draft.tdraw".into();
+        assert!(!st.path_in_name());
+        assert_eq!(st.target(), dir.join(".draft").join(".draft.tdraw"));
+        st.package = false;
+        st.name = "...tdraw".into();
+        assert!(!st.path_in_name());
+        assert_eq!(st.target(), dir.join("...tdraw"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_title_suggests_a_safe_name_but_typed_paths_are_rejected() {
+        let mut app = drawing();
+        app.settings.system_save_dialog = false;
+        app.settings.formats.save_new_as_cdr = false;
+        app.run(Command::SetTitle { title: "Art/Front".into() });
+        app.save_as_dialog();
+        let st = state(&mut app);
+        assert_eq!(st.title, "Art/Front");
+        assert_eq!(st.name, "Art_Front.tdraw");
+        assert!(!st.path_in_name());
+        for name in ["../card", "D:/art/card", r"\\server\share\card", r#""C:\art\card""#] {
+            st.name = name.into();
+            assert!(st.path_preview().is_empty());
+            assert_eq!(st.name, name);
+        }
+        #[cfg(unix)]
+        for name in ["A:front", r"left\right"] {
+            st.name = name.into();
+            assert!(!st.path_in_name());
+        }
     }
 
     #[test]
@@ -3185,6 +3539,35 @@ mod tests {
         assert_eq!(st.replace, Some(st.target()));
         assert_eq!(std::fs::read(path).unwrap(), bytes);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_modern_selection_copy_must_confirm_replacing_the_full_cdr() {
+        files::zip_written("selection-confirm-cdr", |dir| {
+            let path = dir.join("poster.cdr");
+            let mut app = drawing();
+            let original = tracedraw_cdr::write::document_to_cdr_version(app.doc(), 24);
+            files::write(&path, &original).unwrap();
+            app.open_path(path.clone());
+            assert!(app.file.is_none() && app.opened_from.is_some());
+            app.add_page_frame();
+            assert_eq!(app.selection.len(), 1);
+            let revision = app.engine.revision();
+            for version in [12, 24] {
+                let mut st = SaveAsState::new(&app);
+                st.set_cdr(true);
+                st.selected_only = true;
+                st.version = version;
+                assert!(files::same_path(&files::canonical(&st.target()), &files::canonical(&path)));
+                assert!(!app.finish_save_as(&mut st));
+                assert_eq!(st.replace, Some(st.target()));
+                assert_eq!(files::read(&path).unwrap(), original);
+                assert_eq!(app.engine.revision(), revision);
+                assert!(app.engine.is_dirty());
+            }
+        })
+        .expect("save selection over the source");
     }
 
     #[test]

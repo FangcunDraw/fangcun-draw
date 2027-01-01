@@ -2004,6 +2004,13 @@ fn inline_rename_id() -> egui::Id {
     egui::Id::new("objects_inline_rename")
 }
 
+pub(crate) fn inline_rename_had_focus(ctx: &egui::Context) -> bool {
+    let id = inline_rename_id();
+    ctx.memory(|m| {
+        m.had_focus_last_frame(id.with("edit")) && m.data.get_temp::<InlineRename>(id).is_some()
+    })
+}
+
 /// Start editing `target`'s name in place, `name` in the box, selected.
 pub(crate) fn start_inline_rename(ctx: &egui::Context, target: RenameTarget, name: String) {
     ctx.data_mut(|d| {
@@ -6097,7 +6104,10 @@ pub(crate) mod tests {
                 events,
                 ..Default::default()
             };
-            let mut out = ctx.run_ui(input, |ui| objects_docker(app, ui));
+            let mut out = ctx.run_ui(input, |ui| {
+                app.keyboard(ui.ctx());
+                objects_docker(app, ui);
+            });
             out.textures_delta.clear();
         }
         let ctx = crate::theme::ui_context();
@@ -6118,13 +6128,23 @@ pub(crate) mod tests {
         draw(&ctx, &mut app, Vec::new());
         assert_eq!(app.doc().find_shape(id).unwrap().name.as_deref(), Some("Logo"));
         assert!(inline_rename_target(&ctx).is_none(), "the box is gone");
-        // Esc keeps the name.
-        start_inline_rename(&ctx, RenameTarget::Object(id), "Logo".into());
+        // Esc cancels the F2 edit before the drawing can clear its selection.
+        app.select(vec![id]);
+        app.objects_hover_frame = Some(ctx.cumulative_frame_nr());
+        draw(&ctx, &mut app, vec![key(egui::Key::F2, true), key(egui::Key::F2, false)]);
+        assert_eq!(inline_rename_target(&ctx), Some(RenameTarget::Object(id)));
         draw(&ctx, &mut app, Vec::new());
         draw(&ctx, &mut app, vec![egui::Event::Text("Other".into())]);
         draw(&ctx, &mut app, vec![key(egui::Key::Escape, true)]);
+        assert!(inline_rename_target(&ctx).is_none());
+        assert_eq!(app.selection, vec![id]);
+        draw(&ctx, &mut app, vec![key(egui::Key::Escape, true)]);
+        draw(&ctx, &mut app, vec![key(egui::Key::Escape, false)]);
         draw(&ctx, &mut app, Vec::new());
         assert_eq!(app.doc().find_shape(id).unwrap().name.as_deref(), Some("Logo"));
+        assert_eq!(app.selection, vec![id]);
+        draw(&ctx, &mut app, vec![key(egui::Key::Escape, true), key(egui::Key::Escape, false)]);
+        assert!(app.selection.is_empty());
         // A layer the same way.
         let layer = app.active_layer().unwrap();
         start_inline_rename(&ctx, RenameTarget::Layer(layer), "Layer 1".into());

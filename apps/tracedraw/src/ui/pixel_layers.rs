@@ -271,7 +271,9 @@ fn tip(name: &str, more: Option<&str>) -> String {
 /// every half second while the picture changes, and not mid-stroke.
 #[derive(Default)]
 pub struct LayerThumbs {
-    pub pics: Vec<(egui::TextureHandle, Option<egui::TextureHandle>)>,
+    pics: std::collections::BTreeMap<usize, (egui::TextureHandle, Option<egui::TextureHandle>)>,
+    layers: usize,
+    side: u32,
     /// The picture changed since they were made.
     pub stale: bool,
     pub made_at: f64,
@@ -301,24 +303,31 @@ fn texture(ctx: &egui::Context, name: &str, img: &image::RgbaImage) -> egui::Tex
     ctx.load_texture(name, c, egui::TextureOptions::LINEAR)
 }
 
-/// The layers' miniatures, made again when the picture changed.
-fn thumbs(ui: &Ui, pe: &PixelEdit) {
+/// Cache the visible layers and one neighbour on either side. Keys are
+/// layer indices, not the slots currently on screen.
+fn thumbs(ui: &Ui, pe: &PixelEdit, layers: std::ops::Range<usize>) {
     let now = ui.input(|i| i.time);
     let n = pe.pi.layers.len();
+    let side = (THUMB * ui.ctx().pixels_per_point()).round() as u32;
     let mut v = pe.view.borrow_mut();
     let t = &mut v.thumbs;
-    let due = t.pics.len() != n
+    let due = t.layers != n || t.side != side
         || (t.stale && pe.stroke.is_none() && now - t.made_at >= THUMB_EVERY);
-    if !due {
+    if due {
+        t.pics.clear();
+        t.layers = n;
+        t.side = side;
+        t.stale = false;
+        t.made_at = now;
+    } else {
+        t.pics.retain(|i, _| layers.contains(i));
         if t.stale && pe.stroke.is_none() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(THUMB_EVERY));
         }
-        return;
     }
-    let side = (THUMB * ui.ctx().pixels_per_point()).round() as u32;
-    t.pics = (0..n)
-        .map(|i| {
+    for i in layers {
+        t.pics.entry(i).or_insert_with(|| {
             let px = layer_picture(&pe.pi, i, side);
             let mask = pe.pi.layers.get(i).and_then(|l| l.mask.as_ref()).map(|m| {
                 let (tw, th) = shrink_size(m.dimensions(), side);
@@ -326,10 +335,8 @@ fn thumbs(ui: &Ui, pe: &PixelEdit) {
                 texture(ui.ctx(), "pixel_layer_mask", &mask_rgba(&small))
             });
             (texture(ui.ctx(), "pixel_layer", &px), mask)
-        })
-        .collect();
-    t.stale = false;
-    t.made_at = now;
+        });
+    }
 }
 
 /// The size of a `w` by `h` picture fitted in a `side` pixel square,
@@ -542,8 +549,22 @@ fn row_menu(ui: &mut Ui, pe: &PixelEdit, i: usize) -> Option<RowCmd> {
     picked
 }
 
+/// The panel already scrolls. Keep the surrounding commands in that same
+/// scroll area and reserve exactly the height and IDs of the hidden rows.
+fn visible_layers(n: usize, top: f32, clip: Rect) -> std::ops::Range<usize> {
+    let start = (((clip.top() - top) / ROW).floor() as usize).saturating_sub(1).min(n);
+    let end = (((clip.bottom() - top) / ROW).ceil() as usize).saturating_add(1).min(n);
+    start..end.max(start)
+}
+
+fn skip_layers(ui: &mut Ui, n: usize) {
+    if n > 0 {
+        ui.allocate_space(Vec2::new(ui.available_width(), n as f32 * ROW));
+        ui.skip_ahead_auto_ids(n - 1);
+    }
+}
+
 pub(crate) fn layers_section(ui: &mut Ui, pe: &mut PixelEdit) {
-    thumbs(ui, pe);
     mode_and_opacity(ui, pe);
     ui.add_space(2.0);
     let n = pe.pi.layers.len();
@@ -556,12 +577,26 @@ pub(crate) fn layers_section(ui: &mut Ui, pe: &mut PixelEdit) {
         .inner_margin(egui::Margin::same(1));
     frame.show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        // Top layer first, as they stack.
-        for i in (0..n).rev() {
+        let visible = visible_layers(n, ui.cursor().top(), ui.clip_rect());
+        // Top layer first. A change of scroll position must never reuse
+        // a thumbnail, a pressed row or an editor for a different layer.
+        thumbs(ui, pe, n - visible.end..n - visible.start);
+        let rows = if renaming.is_some() || egui::Popup::is_any_open(ui.ctx())
+            || ui.input(|i| i.key_pressed(egui::Key::Tab))
+            || ui.memory(|m| m.options.screen_reader || m.focused().is_some())
+            || ui.ctx().accesskit_node_builder(egui::accesskit_root_id(), |_| ()).is_some()
+        {
+            0..n
+        } else {
+            visible
+        };
+        skip_layers(ui, rows.start);
+        for i in (n - rows.end..n - rows.start).rev() {
             if let Some(a) = layer_row(ui, pe, i, &mut renaming) {
                 asks.push((i, a));
             }
         }
+        skip_layers(ui, n - rows.end);
     });
     let mut commit: Option<(usize, String)> = None;
     for (i, a) in asks {
@@ -639,7 +674,7 @@ fn use_layer(pe: &mut PixelEdit, i: usize) {
 /// opacity is one undo step.
 fn mode_and_opacity(ui: &mut Ui, pe: &mut PixelEdit) {
     let i = pe.pi.active;
-    let Some(l) = pe.pi.layers.get(i).cloned() else {
+    let Some(l) = pe.pi.layers.get(i) else {
         return;
     };
     let mut op = (l.opacity * 100.0).round();
@@ -739,7 +774,7 @@ fn layer_row(
     }
     let editing_mask = picked && pe.target == MaskTarget::LayerMask;
     let v = pe.view.borrow();
-    let pics = v.thumbs.pics.get(i);
+    let pics = v.thumbs.pics.get(&i);
     // The pixels' miniature (an adjustment layer's icon).
     let tr_px = Rect::from_min_size(egui::pos2(x + 2.0, row.min.y + 4.0), Vec2::splat(THUMB));
     if l.adjust.is_some() {
@@ -820,14 +855,15 @@ fn layer_buttons(ui: &mut Ui, pe: &mut PixelEdit) {
     let full = |pi: &PixelImage| Some([0, 0, pi.img.width(), pi.img.height()]);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        let name = crate::ui::pixel_bar::new_layer_name(pe);
         if icon_button(ui, LayerIcon::New, &tip("pixel.layer.new", Some("pixel.layer.new_tip")), true, false).clicked() {
+            let name = crate::ui::pixel_bar::new_layer_name(pe);
             pe.apply_all(true, |pi| {
                 pi.add_layer(name.clone());
                 full(pi)
             });
         }
         if icon_button(ui, LayerIcon::Duplicate, &tip("pixel.layer.duplicate", Some("pixel.layer.duplicate_tip")), true, false).clicked() {
+            let name = crate::ui::pixel_bar::new_layer_name(pe);
             pe.apply_all(true, |pi| {
                 pi.duplicate_layer(name.clone());
                 full(pi)
@@ -889,7 +925,6 @@ fn layer_buttons(ui: &mut Ui, pe: &mut PixelEdit) {
     });
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        let name = crate::ui::pixel_bar::new_layer_name(pe);
         let has_sel = pe.pi.sel.is_some();
         if icon_button(
             ui,
@@ -900,6 +935,7 @@ fn layer_buttons(ui: &mut Ui, pe: &mut PixelEdit) {
         )
         .clicked()
         {
+            let name = crate::ui::pixel_bar::new_layer_name(pe);
             pe.apply_all(true, |pi| pi.selection_to_layer(name.clone(), false).then(|| full(pi)).flatten());
         }
         if icon_button(
@@ -911,6 +947,7 @@ fn layer_buttons(ui: &mut Ui, pe: &mut PixelEdit) {
         )
         .clicked()
         {
+            let name = crate::ui::pixel_bar::new_layer_name(pe);
             pe.apply_all(true, |pi| pi.selection_to_layer(name.clone(), true).then(|| full(pi)).flatten());
         }
         if icon_button(
@@ -923,7 +960,8 @@ fn layer_buttons(ui: &mut Ui, pe: &mut PixelEdit) {
         .clicked()
         {
             // What Ctrl+C took goes back where it was (#4263).
-            pe.paste_pixels(name.clone());
+            let name = crate::ui::pixel_bar::new_layer_name(pe);
+            pe.paste_pixels(name);
         }
         // The layer laid onto the photo beneath it, with the depth and
         // light of the brush's surface options.
@@ -1021,7 +1059,42 @@ mod tests {
     }
 
     #[test]
-    fn the_row_menu_commands_work_on_the_layer_in_use() {
+    fn ten_thousand_layers_keep_partial_rows_and_one_neighbour() {
+        let shown = |start: f32, count: f32| {
+            let y = 16.0 + start * ROW;
+            let clip = Rect::from_min_size(egui::pos2(0.0, y), Vec2::new(280.0, count * ROW));
+            visible_layers(10_000, 16.0, clip)
+        };
+        assert_eq!(shown(0.0, 5.0), 0..6);
+        assert_eq!(shown(5000.5, 5.0), 4999..5007);
+        assert_eq!(shown(9995.0, 5.0), 9994..10_000);
+        assert!(shown(10_020.0, 3.0).is_empty());
+        assert!(visible_layers(0, 0.0, Rect::EVERYTHING).is_empty());
+    }
+
+    #[test]
+    fn scrolling_preserves_layer_row_ids_and_command_positions() {
+        let ctx = crate::theme::ui_context();
+        let draw = |skip: bool| {
+            let mut after = None;
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if skip {
+                    skip_layers(ui, 128);
+                } else {
+                    for _ in 0..128 {
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
+                    }
+                }
+                after = Some((ui.cursor().top(), ui.next_auto_id()));
+            });
+            out.textures_delta.clear();
+            after.unwrap()
+        };
+        assert_eq!(draw(true), draw(false));
+    }
+
+    fn sample_pixel_app() -> crate::app::App {
         use tracedraw_core::{geometry::Rect as R, ShapeKind};
         let mut app = crate::app::App::headless();
         let img = image::RgbaImage::from_pixel(20, 10, image::Rgba([255, 255, 255, 255]));
@@ -1035,6 +1108,40 @@ mod tests {
             })
             .expect("a picture");
         assert!(app.edit_bitmap_inside(id));
+        app
+    }
+
+    #[test]
+    fn scrolling_reuses_shared_thumbnails_and_releases_offscreen_masks() {
+        let ctx = crate::theme::ui_context();
+        let mut app = sample_pixel_app();
+        let pe = app.pixel_edit.as_mut().unwrap();
+        for _ in 1..80 {
+            pe.pi.add_layer("Sample");
+        }
+        pe.pi.layers[77].mask = Some(image::GrayImage::new(20, 10));
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            thumbs(ui, pe, 74..80);
+            let first = pe.view.borrow().thumbs.pics[&77].0.id();
+            thumbs(ui, pe, 72..78);
+            {
+                let v = pe.view.borrow();
+                assert_eq!(v.thumbs.pics.len(), 6);
+                assert_eq!(v.thumbs.pics[&77].0.id(), first);
+                assert!(v.thumbs.pics[&77].1.is_some());
+                assert!(!v.thumbs.pics.contains_key(&78));
+            }
+            thumbs(ui, pe, 0..6);
+            let v = pe.view.borrow();
+            assert_eq!(v.thumbs.pics.len(), 6);
+            assert!(v.thumbs.pics.values().all(|(_, mask)| mask.is_none()));
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_row_menu_commands_work_on_the_layer_in_use() {
+        let mut app = sample_pixel_app();
         let pe = app.pixel_edit.as_mut().unwrap();
         run_cmd(pe, RowCmd::Duplicate);
         assert_eq!(pe.pi.layers.len(), 2);

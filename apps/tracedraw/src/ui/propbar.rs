@@ -2439,11 +2439,10 @@ fn live_bounds(app: &App, b: GeoRect, t: Affine) -> GeoRect {
     let axis_aligned = bb.abs() < 1e-12 && c.abs() < 1e-12 && a > 0.0 && d > 0.0;
     let shapes = app.selected_rc();
     if !axis_aligned && shapes.len() <= 64 {
-        let doc = app.doc();
         let mut out: Option<GeoRect> = None;
         for s in shapes.iter() {
-            let parent = doc.parent_transform(s.id).unwrap_or(Affine::IDENTITY);
-            let r = (t * parent * s.transform * s.local_path()).bounding_box();
+            // selected_rc already includes enclosing groups and clip frames.
+            let r = (t * s.transform * s.local_path()).bounding_box();
             if r.width().is_finite() && r.height().is_finite() {
                 out = Some(out.map_or(r, |o| o.union(r)));
             }
@@ -5004,6 +5003,72 @@ mod tests {
         );
         let after = corner(&app);
         assert!((after - before).hypot() < 1e-6, "{before:?} -> {after:?}");
+    }
+
+    #[test]
+    fn nested_turn_and_skew_previews_match_release_and_undo() {
+        use crate::app::{Drag, Handle};
+
+        fn check_drag(app: &mut App, expected: R) {
+            let before = app.selection_bounds().expect("selection");
+            let preview = shown_selection_bounds(app).expect("preview");
+            let check = |r: R| {
+                assert!((r.center() - expected.center()).hypot() < 1e-6, "{r:?}");
+                assert!((r.width() - expected.width()).abs() < 1e-6, "{r:?}");
+                assert!((r.height() - expected.height()).abs() < 1e-6, "{r:?}");
+            };
+            check(preview);
+            assert_eq!(app.selection_bounds(), Some(before));
+            app.end_drag();
+            check(app.selection_bounds().expect("released"));
+            app.undo();
+            assert_eq!(shown_selection_bounds(app), Some(before));
+        }
+
+        let mut app = App::headless();
+        app.tool = crate::tools::Tool::Pick;
+        // Seventeen members exercise the single-pass shapes_on_page lookup too.
+        let mut ids = Vec::new();
+        for i in 0..17 {
+            let x = 1.0 + 4.0 * f64::from(i);
+            let id = app
+                .new_shape(ShapeKind::Rect {
+                    rect: R::new(x, 2.0, x + 3.0, 4.0),
+                    radius: 0.0,
+                    corners: None,
+                })
+                .expect("rectangle");
+            ids.push(id);
+        }
+        app.select(ids.clone());
+        app.group_selection();
+        app.transform_selection(Affine::translate((40.0, 20.0)) * Affine::scale(2.0));
+        assert!(app.doc().is_nested(ids[0]));
+
+        // The first member turns about its own page centre, swapping width and height.
+        app.select(vec![ids[0]]);
+        let first = app.selection_bounds().expect("first member");
+        app.drag = Drag::Rotate {
+            center: first.center(),
+            start_angle: 0.0,
+            current_angle: std::f64::consts::FRAC_PI_2,
+            grab: None,
+            start_radius: 3.0,
+            scale: 1.0,
+        };
+        check_drag(&mut app, R::new(43.0, 23.0, 47.0, 29.0));
+
+        // Skew all members five millimetres right at the top, keeping the bottom fixed.
+        app.select(ids);
+        let bounds = app.selection_bounds().expect("members");
+        app.drag = Drag::Skew {
+            handle: Handle::N,
+            start_bounds: bounds,
+            start: Point::new(bounds.center().x, bounds.y1),
+            current: Point::new(bounds.center().x + 5.0, bounds.y1),
+            mods: Default::default(),
+        };
+        check_drag(&mut app, R::new(42.0, 24.0, 181.0, 28.0));
     }
 
     /// #5504: with several objects selected the angle box shows their

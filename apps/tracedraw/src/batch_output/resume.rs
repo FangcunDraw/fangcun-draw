@@ -90,6 +90,14 @@ pub(super) fn save(
     Ok(())
 }
 
+pub(super) fn output_name(kind: &str, index: usize) -> String {
+    if kind == "sheets" {
+        "sheets.pdf".to_owned()
+    } else {
+        format!("record-{:04}.{kind}", index + 1)
+    }
+}
+
 pub(super) fn save_cancellable(
     dir: &Path,
     input: &str,
@@ -103,13 +111,7 @@ pub(super) fn save_cancellable(
     }
     let merged = kind == "sheets";
     let count = if merged { 1 } else { records };
-    let name = |i| {
-        if merged {
-            "sheets.pdf".to_owned()
-        } else {
-            format!("record-{:04}.{kind}", i + 1)
-        }
-    };
+    let name = |i| output_name(kind, i);
     present(dir, true)?;
     let state = dir.join(".batch-resume-v1");
     match fs::create_dir(&state) {
@@ -163,6 +165,7 @@ pub(super) fn save_cancellable(
         let receipt = format!("{file}.sha256");
         let receipt_path = state.join(&receipt);
         let output = dir.join(&file);
+        let mut started = None;
         let result = (|| -> io::Result<Option<String>> {
             check_job()?;
             let expected = if present(&receipt_path, false)? {
@@ -211,6 +214,7 @@ pub(super) fn save_cancellable(
                     return Ok(Some(hash));
                 }
             }
+            started = Some(web_time::Instant::now());
             let bytes = encode(i, legacy_png)?;
             if pdf {
                 check_pdf(&mut io::Cursor::new(&bytes))?;
@@ -289,7 +293,7 @@ pub(super) fn save_cancellable(
             }
             return Err(err);
         }
-        run.done.store(i + 1, std::sync::atomic::Ordering::Relaxed);
+        run.completed(i + 1, started, web_time::Instant::now());
     }
     check_job()?;
     if !run.begin_manifest() {
@@ -317,9 +321,13 @@ pub(super) fn changed(dir: &Path, input: &str, records: usize, kind: &str) -> io
     Ok(!recipes.contains(&read_record(&path, recipes[0].len())?))
 }
 
+pub(super) fn recipe_folder(dir: &Path, input: &str, records: usize, kind: &str) -> std::path::PathBuf {
+    dir.join(format!("batch-{input}-{records}-{kind}"))
+}
+
 pub(super) fn separate_folder(dir: &Path, input: &str, records: usize, kind: &str) -> io::Result<std::path::PathBuf> {
     present(dir, true)?;
-    let path = dir.join(format!("batch-{input}-{records}-{kind}"));
+    let path = recipe_folder(dir, input, records, kind);
     match fs::create_dir(&path) {
         Ok(()) => Ok(path),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists && present(&path, true)? => Ok(path),

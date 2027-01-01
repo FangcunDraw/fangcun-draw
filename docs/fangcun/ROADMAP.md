@@ -2,7 +2,7 @@
 
 ## E49 第 10 轮报告进展
 
-[第 10 轮离线报告](reports/progress-10.html)已通过 [#267](https://github.com/FangcunDraw/fangcun-draw/pull/267) 合入主分支。[#745](https://github.com/FangcunDraw/fangcun-draw/pull/745) 已校正统计基线，报告按 `b0d449f` 的任务表统计，未改动任务状态。报告附有网页版新建 A4 文档、绘制矩形和撤销的实测截图。桌面预览版安装、离线运行和导出仍待验收，进展见 [#215](https://github.com/FangcunDraw/fangcun-draw/issues/215)。
+[第 10 轮离线报告](reports/progress-10.html)已通过 [#267](https://github.com/FangcunDraw/fangcun-draw/pull/267) 合入主分支。[#745](https://github.com/FangcunDraw/fangcun-draw/pull/745) 已校正统计基线，报告按 `b0d449f` 的任务表统计，未改动任务状态。报告附有网页版新建 A4 文档、绘制矩形和撤销的实测截图。2026-12-31，测试者在 Windows 11 核对了[离线报告的文字、图片和统计](https://github.com/FangcunDraw/fangcun-draw/issues/215#issuecomment-8247589594)，并在 [381e898 便携版](https://github.com/FangcunDraw/fangcun-draw/issues/215#issuecomment-8249055061)完成首次启动、建稿和 35 页 PNG 导出。安装向导、macOS 和 Linux 预览包仍待验收。
 
 依据：`docs/fangcun/DesignSuite-v1.1.md`（规格 v1.1）与 `docs/fangcun/DesignTasks-v1.1.csv`（130 项）。
 
@@ -26,7 +26,7 @@
 | Q | 0.1 | 快速开始、AI 控制与生图 | 10 | 7 | 3 | Q01–Q04、Q06、Q07、Q09 DONE，[Q10](reports/q10-candidate-placement.md) REVIEW，待云端测试和画布交互验证 |
 | U | 0.1 | 新手与专业共用画布 | 10 | 9 | 1 | U01–U09 DONE，[U10](reports/u10-trial.md) REVIEW，真人初测 0/3、复测 0/3 |
 | R | 0.1 | 高清放大与开放服务中心 | 10 | 2 | 8 | R01、R02 DONE |
-| P | 0.1 | 位图联动与生产出稿 | 10 | 7 | 3 | P01–P07 DONE，P08 REVIEW，待云端测试和人工验收 |
+| P | 0.1 | 位图联动与生产出稿 | 10 | 7 | 3 | P01–P07 DONE，P08 REVIEW，[已验证 PNG 应用内取消续做](https://github.com/FangcunDraw/fangcun-draw/issues/117#issuecomment-8248939985)，待验证异常退出后重启续做、逐页 PDF 中断、合版和 CSV 变量 |
 | C | 0.2 | 精确排版与对象操作 | 10 | 0 | 10 | 未开始 |
 | D | 0.2 | 中文文字与品牌样式 | 10 | 0 | 10 | 未开始 |
 | V | 0.2 | 文件可靠性与交付体验 | 10 | 0 | 10 | 未开始 |

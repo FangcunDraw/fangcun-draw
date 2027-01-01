@@ -313,8 +313,8 @@ impl OptionsPage {
 }
 
 /// What the options dialogs may change, kept when one opens so that
-/// Cancel can put it back. Document changes are commands, undone back to
-/// the depth the history had.
+/// Cancel can put it back. A document preview holds the original undo
+/// and redo stacks even when the next command would trim them.
 pub struct OptionsSnapshot {
     settings: crate::settings::Settings,
     // Session only. Cancel must restore the key together with its endpoint.
@@ -371,7 +371,29 @@ pub struct OptionsSnapshot {
     text_hyphenation: bool,
     show_non_printing: bool,
     workspace: crate::app::Workspace,
-    undo_depth: usize,
+    drawing: u64,
+    preview: Option<DocumentPreview>,
+    background_pick: Option<std::sync::Arc<()>>,
+}
+
+#[derive(Clone, Copy)]
+struct DocumentPreview {
+    revision: u64,
+    step: u64,
+    start_depth: usize,
+    last_depth: usize,
+}
+
+impl DocumentPreview {
+    /// Each Undo takes one step and advances one revision. A later edit
+    /// or an Undo into the original drawing must not be rolled back.
+    fn can_withdraw(self, engine: &tracedraw_core::Engine) -> bool {
+        let depth = engine.undo_len();
+        depth >= self.start_depth
+            && self.last_depth.checked_sub(depth).is_some_and(|undone| {
+                engine.revision().checked_sub(self.revision) == Some(undone as u64)
+            })
+    }
 }
 
 impl OptionsSnapshot {
@@ -431,8 +453,22 @@ impl OptionsSnapshot {
             text_hyphenation: app.text_hyphenation,
             show_non_printing: app.show_non_printing,
             workspace: app.workspace,
-            undo_depth: undo_depth(app),
+            drawing: app.engine.instance(),
+            preview: None,
+            background_pick: None,
         }
+    }
+
+    /// Keep a reopened file on Cancel. Apply the confirmed list limit,
+    /// even when the user is previewing a shorter list in Options.
+    pub(crate) fn settings_for_recent(
+        &mut self,
+        path: &std::path::Path,
+        live: &crate::settings::Settings,
+    ) -> &crate::settings::Settings {
+        self.settings.touch_recent(path);
+        self.settings.connections.usage = live.connections.usage;
+        &self.settings
     }
 
     /// A version check can finish while Options is open. Remember its
@@ -448,15 +484,49 @@ impl OptionsSnapshot {
         &self.settings
     }
 
+    /// Only the latest file picker in this dialog may change the background.
+    fn begin_background_pick(&mut self) -> std::sync::Weak<()> {
+        std::sync::Arc::downgrade(self.background_pick.insert(std::sync::Arc::new(())))
+    }
+
+    /// Options may still be open when another drawing comes to the front.
+    /// Both the engine and the units travel with the original drawing.
+    fn finish_document(&self, app: &mut App, cancel: bool) {
+        let (engine, units) = if app.engine.instance() == self.drawing {
+            (&mut app.engine, &mut app.units)
+        } else if let Some(slot) = app
+            .docs
+            .iter_mut()
+            .find(|slot| slot.holds && slot.engine.instance() == self.drawing)
+        {
+            (&mut slot.engine, &mut slot.units)
+        } else {
+            return;
+        };
+        if cancel {
+            *units = self.units;
+        }
+        let Some(preview) = self.preview else {
+            return;
+        };
+        if !engine.preview_contains_step(preview.step) {
+            return;
+        }
+        if cancel && preview.can_withdraw(engine) {
+            engine.withdraw_preview();
+        } else {
+            // Never withdraw an unrelated edit made after the last frame.
+            engine.keep_preview();
+        }
+    }
+
+    pub(super) fn keep_document(self, app: &mut App) {
+        self.finish_document(app, false);
+    }
+
     /// Put everything back (Cancel).
     pub fn restore(self, app: &mut App) {
-        if app.has_document() {
-            while undo_depth(app) > self.undo_depth {
-                if app.engine.undo().is_err() {
-                    break;
-                }
-            }
-        }
+        self.finish_document(app, true);
         crate::i18n::set_language(&self.language);
         crate::i18n::set_terms(&self.settings.interface_terms);
         if app.settings.ai.provider != self.settings.ai.provider
@@ -477,7 +547,6 @@ impl OptionsSnapshot {
         if app.workspace != self.workspace {
             app.set_workspace(self.workspace);
         }
-        app.units = self.units;
         app.nudge_mm = self.nudge_mm;
         app.duplicate_offset = self.duplicate_offset;
         app.show_rulers = self.show_rulers;
@@ -538,8 +607,51 @@ impl OptionsSnapshot {
     }
 }
 
-fn undo_depth(app: &App) -> usize {
-    app.engine.history_labels().0.len()
+/// Only the visible Document controls can start this preview. Release a
+/// new mark if the frame recorded nothing. Never borrow another tool's mark.
+fn document_controls(app: &mut App, draw: impl FnOnce(&mut App)) -> bool {
+    let Some(snapshot) = app.options_snapshot.as_ref() else {
+        return false;
+    };
+    if snapshot.drawing != app.engine.instance() {
+        return false;
+    }
+    let before = app.engine.revision();
+    let continuing = app.engine.in_preview();
+    let start_depth = if continuing {
+        let Some(preview) = snapshot.preview else {
+            return false;
+        };
+        if !app.engine.preview_contains_step(preview.step) || !preview.can_withdraw(&app.engine) {
+            return false;
+        }
+        preview.start_depth
+    } else {
+        app.engine.undo_len()
+    };
+    app.engine.begin_preview();
+    draw(app);
+    let after = app.engine.revision();
+    if after == before {
+        if !continuing {
+            app.engine.withdraw_preview();
+        }
+    } else if let Some(snapshot) = app.options_snapshot.as_mut() {
+        snapshot.preview = app
+            .engine
+            .last_step_id()
+            .filter(|&step| app.engine.preview_contains_step(step))
+            .map(|step| DocumentPreview {
+                revision: after,
+                step,
+                start_depth,
+                last_depth: app.engine.undo_len(),
+            });
+        if snapshot.preview.is_none() {
+            app.engine.keep_preview();
+        }
+    }
+    true
 }
 
 /// Draw the options dialog of the set `app.options_page` belongs to.
@@ -640,7 +752,13 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
                                 let from = shapes_drawn(ui);
                                 #[cfg(test)]
                                 let room = ui.max_rect().right();
-                                draw_page(app, ui);
+                                if app.options_page.set() == OptionsSet::Document {
+                                    if !document_controls(app, |app| draw_page(app, ui)) {
+                                        ui.label(tr("assistant.workflow_pending"));
+                                    }
+                                } else {
+                                    draw_page(app, ui);
+                                }
                                 #[cfg(test)]
                                 {
                                     let over = ui.min_rect().right() - room;
@@ -696,7 +814,9 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
         },
     );
     if ok {
-        app.options_snapshot = None;
+        if let Some(snapshot) = app.options_snapshot.take() {
+            snapshot.keep_document(app);
+        }
         app.apply_runtime_settings();
         app.save_settings();
         *close = true;
@@ -5263,6 +5383,9 @@ fn palette_layout_grid(app: &mut App, ui: &mut Ui) {
 #[derive(Debug, Clone, Default)]
 pub struct ShortcutEditor {
     pub entries: Vec<crate::ui::menus::invoke::Entry>,
+    // The hints panel can outlive this editor. A fresh editor must never
+    // match its previous command list, even with the same key bindings.
+    plugin_revision: std::sync::Arc<()>,
     pub filter: String,
     pub capture: Option<String>,
     pub note: Option<String>,
@@ -5292,6 +5415,13 @@ pub struct ShortcutEditor {
     /// command, the keys and the names of the commands that have them,
     /// waiting for Assign Anyway or Cancel (#4974).
     pub pending: Option<(String, String, String)>,
+}
+
+impl ShortcutEditor {
+    pub(crate) fn plugin_commands_changed(&mut self) {
+        self.entries.clear();
+        self.plugin_revision = std::sync::Arc::new(());
+    }
 }
 
 /// A click on a bar's button (a tool of the toolbox, a toolbar's button)
@@ -8832,6 +8962,21 @@ fn page_spacing_row(app: &mut App, ui: &mut Ui) {
     });
 }
 
+// The file picker answers on a later frame, outside the page's draw call.
+fn finish_background_pick(
+    app: &mut App,
+    request: std::sync::Weak<()>,
+    page: tracedraw_core::PageId,
+    apply: impl FnOnce(&mut App),
+) {
+    if request.upgrade().is_some()
+        && app.page == page
+        && matches!(app.dialog, crate::ui::dialogs::Dialog::Options)
+    {
+        document_controls(app, apply);
+    }
+}
+
 fn background_page(app: &mut App, ui: &mut Ui) {
     let page = app.page;
     let current = app.doc().page(page).ok().and_then(|p| p.background.clone());
@@ -8840,14 +8985,20 @@ fn background_page(app: &mut App, ui: &mut Ui) {
         Some(Fill::Solid(_)) => 1,
         Some(_) => 2,
     };
+    let was_bitmap = kind == 2;
     ui.horizontal(|ui| {
-        ui.radio_value(&mut kind, 0, tr("options.no_background"))
+        let none = ui.radio_value(&mut kind, 0, tr("options.no_background"))
             .rich_tip(crate::ui::tips::pair(
                 "options.no_background",
                 "options.no_background_tip",
             ));
-        ui.radio_value(&mut kind, 1, tr("options.solid"))
+        let solid = ui.radio_value(&mut kind, 1, tr("options.solid"))
             .rich_tip(crate::ui::tips::pair("options.solid", "options.solid_tip"));
+        if none.clicked() || solid.clicked() {
+            if let Some(snapshot) = app.options_snapshot.as_mut() {
+                snapshot.background_pick = None;
+            }
+        }
         ui.radio_value(&mut kind, 2, tr("options.bitmap"))
             .rich_tip(crate::ui::tips::pair(
                 "options.bitmap",
@@ -8870,6 +9021,9 @@ fn background_page(app: &mut App, ui: &mut Ui) {
             };
             let changed = crate::ui::color_picker::color_button(ui, &mut c);
             if changed || !matches!(current, Some(Fill::Solid(_))) {
+                if let Some(snapshot) = app.options_snapshot.as_mut() {
+                    snapshot.background_pick = None;
+                }
                 app.run(Command::SetPageBackground {
                     page,
                     background: Some(Fill::Solid(c)),
@@ -8877,20 +9031,31 @@ fn background_page(app: &mut App, ui: &mut Ui) {
             }
         }
         _ => {
-            if ui
-                .ibutton("options.choose_bitmap")
-                .rich_tip(crate::ui::tips::pair(
-                    "options.choose_bitmap",
-                    "options.choose_bitmap_tip",
-                ))
-                .clicked()
+            // Until a picture is chosen the next frame still sees the
+            // previous fill. Start the picker on the radio click itself.
+            if !was_bitmap
+                || ui
+                    .ibutton("options.choose_bitmap")
+                    .rich_tip(crate::ui::tips::pair(
+                        "options.choose_bitmap",
+                        "options.choose_bitmap_tip",
+                    ))
+                    .clicked()
             {
+                let Some(snapshot) = app.options_snapshot.as_mut() else {
+                    return;
+                };
+                let request = snapshot.begin_background_pick();
                 crate::files::Dialog::new()
                     .add_filter(
                         "Images",
                         &["png", "jpg", "jpeg", "bmp", "gif", "webp", "tif", "tiff"],
                     )
-                    .pick_file(app, move |app, p| app.set_page_background_image(page, &p));
+                    .pick_file(app, move |app, p| {
+                        finish_background_pick(app, request, page, |app| {
+                            app.set_page_background_image(page, &p);
+                        });
+                    });
             }
         }
     }
@@ -9858,20 +10023,114 @@ mod tests {
     }
 
     #[test]
+    fn a_late_background_pick_belongs_to_one_dialog_and_can_be_cancelled() {
+        use crate::ui::dialogs::Dialog;
+
+        let mut app = App::headless();
+        let page = app.page;
+        app.dialog = Dialog::Options;
+        let mut old = OptionsSnapshot::take(&app);
+        let stale = old.begin_background_pick();
+        old.restore(&mut app);
+        let mut current = OptionsSnapshot::take(&app);
+        let superseded = current.begin_background_pick();
+        let valid = current.begin_background_pick();
+        app.options_snapshot = Some(current);
+        for request in [stale, superseded] {
+            finish_background_pick(&mut app, request, page, |_| panic!("stale picker"));
+        }
+        let original = app.doc().page(page).unwrap().background.clone();
+        finish_background_pick(&mut app, valid, page, |app| {
+            app.run(Command::SetPageBackground {
+                page,
+                background: Some(Fill::Solid(Color::WHITE)),
+            });
+        });
+        assert_eq!(
+            app.doc().page(page).unwrap().background,
+            Some(Fill::Solid(Color::WHITE))
+        );
+        app.options_snapshot.take().unwrap().restore(&mut app);
+        assert_eq!(app.doc().page(page).unwrap().background, original);
+        assert!(!app.engine.in_preview());
+    }
+
+    #[test]
+    fn page_options_end_the_preview_on_ok_escape_and_replacement() {
+        use crate::ui::dialogs::{self, Dialog};
+        use egui::{Event, Id, Key, Modifiers, PointerButton, Rect};
+
+        for action in ["ok", "escape", "replace"] {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            app.units = Units::Millimeters;
+            app.open_options_page(OptionsPage::Bleed);
+            let original = app.doc().metadata.bleed;
+            let history = app.engine.history_labels();
+            let screen = egui::vec2(1200., 900.);
+            for _ in 0..3 {
+                assert!(!context_menu_dialog_frame(&mut app, &ctx, screen, vec![]));
+            }
+            assert!(!app.engine.in_preview());
+            dialogs::tests::type_page_length(&ctx, "options.bleed", "7 mm", |ui| {
+                let mut close = false;
+                options_dialog(&mut app, ui.ctx(), &mut close);
+                assert!(!close);
+            });
+            assert_eq!(app.doc().metadata.bleed, 7.);
+            assert!(app.engine.in_preview());
+            if action == "ok" {
+                let id = Id::new(("options_dialog_test_control", "ok"));
+                let (button, _): (Rect, Rect) = ctx.data(|d| d.get_temp(id)).unwrap();
+                let pos = button.center();
+                for pressed in [true, false] {
+                    let input = vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ];
+                    let closed = context_menu_dialog_frame(&mut app, &ctx, screen, input);
+                    assert_eq!(closed, !pressed);
+                }
+            } else if action == "escape" {
+                frame(&ctx, &mut app, vec![key(Key::Escape, Modifiers::NONE)]);
+            } else {
+                app.dialog = Dialog::None;
+                frame(&ctx, &mut app, vec![]);
+            }
+            assert!(app.options_snapshot.is_none());
+            assert!(!app.engine.in_preview());
+            if action == "escape" {
+                assert_eq!(app.engine.history_labels(), history);
+            } else {
+                assert_eq!(app.doc().metadata.bleed, 7.);
+                app.engine.undo().unwrap();
+            }
+            assert_eq!(app.doc().metadata.bleed, original);
+        }
+    }
+
+    #[test]
     fn cancelling_page_options_restores_bleed_and_both_page_overlays() {
         let mut app = App::headless();
         let original = app.doc().metadata.bleed;
         for visible in [false, true] {
             app.show_bleed = visible;
             app.show_page_border = !visible;
-            let snap = OptionsSnapshot::take(&app);
+            app.options_snapshot = Some(OptionsSnapshot::take(&app));
             app.show_bleed = !visible;
             app.show_page_border = visible;
             let mut metadata = app.doc().metadata.clone();
             metadata.bleed = original + 3.5;
-            app.run(Command::SetMetadata { metadata });
+            assert!(document_controls(&mut app, |app| {
+                app.run(Command::SetMetadata { metadata });
+            }));
             assert_eq!(app.doc().metadata.bleed, original + 3.5);
-            snap.restore(&mut app);
+            app.options_snapshot.take().unwrap().restore(&mut app);
             assert_eq!(app.doc().metadata.bleed, original);
             assert_eq!(app.show_bleed, visible);
             assert_eq!(app.show_page_border, !visible);
@@ -9881,13 +10140,16 @@ mod tests {
     #[test]
     fn cancel_puts_settings_and_document_back() {
         let mut app = App::headless();
-        let snap = OptionsSnapshot::take(&app);
+        app.options_snapshot = Some(OptionsSnapshot::take(&app));
         app.settings.undo_levels = 3;
         app.show_grid = !app.show_grid;
         let mut meta = app.doc().metadata.clone();
         meta.fill_open_curves = true;
-        app.run(Command::SetMetadata { metadata: meta });
-        snap.restore(&mut app);
+        assert!(document_controls(&mut app, |app| {
+            app.run(Command::SetMetadata { metadata: meta });
+        }));
+        assert!(app.doc().metadata.fill_open_curves);
+        app.options_snapshot.take().unwrap().restore(&mut app);
         assert_eq!(app.settings.undo_levels, 150);
         assert!(!app.doc().metadata.fill_open_curves);
     }
@@ -10049,11 +10311,13 @@ mod tests {
         use tracedraw_core::document::Guide;
         let mut app = App::headless();
         app.options_snapshot = Some(OptionsSnapshot::take(&app));
-        app.choose_master_guides(false);
-        app.add_guide(Guide::vertical(3.0));
-        app.add_guide(Guide::horizontal(3.0));
-        app.choose_master_guides(true);
-        app.add_guide(Guide::vertical(87.0));
+        assert!(document_controls(&mut app, |app| {
+            app.choose_master_guides(false);
+            app.add_guide(Guide::vertical(3.0));
+            app.add_guide(Guide::horizontal(3.0));
+            app.choose_master_guides(true);
+            app.add_guide(Guide::vertical(87.0));
+        }));
         save_as_default(&mut app);
         // Cancel: the snapshot goes back, the saved defaults stay.
         if let Some(s) = app.options_snapshot.take() {

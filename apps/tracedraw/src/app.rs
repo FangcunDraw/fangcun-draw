@@ -11357,7 +11357,18 @@ impl App {
                     .unwrap_or_default();
                 self.status = crate::i18n::trf("status.already_open", &[("name", &name)]);
                 self.settings.touch_recent(&path);
-                self.settings.save();
+                // Dropping the active file again leaves Options open.
+                if let Some(snapshot) = &mut self.options_snapshot {
+                    let confirmed = snapshot.settings_for_recent(&path, &self.settings);
+                    if confirmed.try_save() {
+                        let hint = self.settings_saved.as_ref().map_or(0, Vec::len);
+                        self.settings_saved = settings_json(confirmed, hint);
+                    } else {
+                        self.settings_pending = true;
+                    }
+                } else {
+                    self.settings.save();
+                }
                 return;
             }
         }
@@ -12316,7 +12327,10 @@ impl App {
 
     fn save_to_with(&mut self, path: PathBuf, progress: bool) {
         if self.is_lossy_cdr_source(&path) {
-            self.dialog = crate::ui::dialogs::Dialog::ConfirmCdrOverwrite { path };
+            self.dialog = crate::ui::dialogs::Dialog::ConfirmCdrOverwrite {
+                path,
+                state: (self.engine.instance(), self.engine.revision()),
+            };
             return;
         }
         self.save_to_confirmed(path, progress);
@@ -14570,6 +14584,10 @@ impl App {
             return;
         }
         crate::ui::publish_pdf::pdf_save_dialog(&st.file).save_file(self, move |app, path| {
+            if let Err(message) = st.check_drawing(app) {
+                app.status = message;
+                return;
+            }
             let mut st = st;
             st.file = crate::ui::publish_pdf::with_pdf_extension(path);
             app.dialog = crate::ui::dialogs::Dialog::PublishPdf(Box::new(st));
@@ -18824,7 +18842,8 @@ mod tests {
         app.open_path_with_password(path.clone(), "");
         app.save_to(path.clone());
         assert!(
-            matches!(&app.dialog, crate::ui::dialogs::Dialog::ConfirmCdrOverwrite { path: target } if target == &path)
+            matches!(&app.dialog, crate::ui::dialogs::Dialog::ConfirmCdrOverwrite { path: target, state }
+                if target == &path && *state == (app.engine.instance(), app.engine.revision()))
         );
         assert_eq!(std::fs::read(&path).unwrap(), original);
         let copy = dir.join("copy.cdr");

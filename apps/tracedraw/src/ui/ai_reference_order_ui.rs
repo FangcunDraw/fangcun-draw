@@ -7,28 +7,8 @@
 //!
 //! The rules of the order are in `ai_reference_order.rs`; the state is
 //! in `ai_image.rs`. This file only draws the row of pictures and tells
-//! the app what the user did. It is a separate file, so that the
-//! docker (`ui/ai_generate_docker.rs`) need not be touched for it.
-//!
-//! How the panel uses it:
-//!
-//! ```ignore
-//! // Inside `reference_materials`, where the thumbnails are drawn:
-//! let refs = app.ai_image.references.clone();
-//! let textures: Vec<Option<egui::TextureHandle>> =
-//!     refs.iter().map(|r| texture(ui.ctx(), &r.png)).collect();
-//! crate::ui::ai_reference_order_ui::reference_row(app, ui, &refs, &textures);
-//! ```
-//!
-//! What the panel has to do:
-//!
-//! 1. Draw the row with [`reference_row`] in place of the plain
-//!    `horizontal_wrapped` loop of the thumbnails. The row takes the
-//!    pictures and their textures (the `texture` helper of the docker
-//!    makes them); a picture without a texture is left out, as it is
-//!    today.
-//! 2. Nothing else: the order is changed by the app, never by the
-//!    panel.
+//! the app what the user did. The docker passes texture handles so the
+//! full pictures need not be copied each frame.
 //!
 //! How the order is changed:
 //!
@@ -41,9 +21,9 @@
 use crate::app::App;
 use crate::i18n::tr;
 use crate::theme::Tokens;
-use crate::ui::btn_icons::Ib;
+use crate::ui::btn_icons::{with_icons_only, Ib};
 use crate::ui::tips::RichTip;
-use egui::{Pos2, Sense, Ui, Vec2};
+use egui::{Pos2, Rect, Sense, Ui, Vec2};
 
 /// The picture being dragged, and the place it came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,42 +40,45 @@ const DRAG: &str = "aigen_reference_drag";
 /// it was last seen is then the place it was dropped on.
 const DRAG_POS: &str = "aigen_reference_drag_pos";
 
+/// Only adjacent thumbnails with a shared vertical span have a gap.
+/// A wrapped row must not create a target across the previous row.
+fn insertion_gap(a: Rect, b: Rect) -> Option<Rect> {
+    let (left, right) = if a.left() < b.left() { (a, b) } else { (b, a) };
+    let gap = Rect::from_min_max(
+        Pos2::new(left.right(), left.top().max(right.top())),
+        Pos2::new(right.left(), left.bottom().min(right.bottom())),
+    );
+    gap.is_positive().then_some(gap)
+}
+
 /// The row of reference pictures, with the buttons that change their
 /// order and take one away.
 ///
-/// The pictures are drawn in the order they are given; the panel draws
-/// them today in a row of thumbnails, and this draws the same row with
-/// the remove cross and the two order buttons under each picture, and a
-/// drag on each picture.
-///
-/// `textures` holds the texture of every picture, in the same order; a
-/// picture whose texture is missing is left out, as the panel leaves it
-/// out today.
+/// A missing texture keeps its place and its remove button.
 ///
 /// A picture that is dragged onto another one moves there: the app is
 /// told through [`App::ai_move_reference`], so the picture the service
 /// takes as the example stays in step with the row.
-#[allow(dead_code)]
 pub fn reference_row(
     app: &mut App,
     ui: &mut Ui,
-    pictures: &[crate::ai_image::SourceImage],
     textures: &[Option<egui::TextureHandle>],
 ) {
-    let count = pictures.len();
+    let count = textures.len();
+    let drag_id = ui.make_persistent_id((DRAG, app.engine.instance()));
+    let pos_id = drag_id.with(DRAG_POS);
     let (latest, down, released) = ui.input(|i| {
         (
-            i.pointer.latest_pos(),
+            i.pointer.interact_pos(),
             i.pointer.primary_down(),
             i.pointer.primary_released(),
         )
     });
-    let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    let dragging = ui.ctx().data(|d| d.get_temp::<Drag>(egui::Id::new(DRAG)));
+    let cancelled = !ui.is_enabled() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut dragging = ui.ctx().data(|d| d.get_temp::<Drag>(drag_id));
+    let mut source_released = false;
     // The place the pointer was last seen, for the frame it is gone.
-    let last_pos = ui
-        .ctx()
-        .data(|d| d.get_temp::<Pos2>(egui::Id::new(DRAG_POS)));
+    let last_pos = ui.ctx().data(|d| d.get_temp::<Pos2>(pos_id));
     let pointer = latest.or(last_pos);
     // The place a dragged picture would land on.
     let mut target: Option<usize> = None;
@@ -107,43 +90,64 @@ pub fn reference_row(
 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-        for (i, _) in pictures.iter().enumerate() {
-            let Some(Some(tex)) = textures.get(i) else {
-                continue;
-            };
-            let sz = tex.size_vec2();
-            let scale = 46.0 / sz.x.max(sz.y).max(1.0);
-            ui.vertical(|ui| {
-                let response = ui.add(
-                    egui::Image::new((tex.id(), sz * scale)).sense(Sense::click_and_drag()),
-                );
-                // A picture the user takes hold of.
-                if response.drag_started() {
-                    ui.ctx()
-                        .data_mut(|d| d.insert_temp(egui::Id::new(DRAG), Drag { from: i }));
-                }
-                // The picture the pointer is over.
-                let over = pointer.is_some_and(|p| response.rect.contains(p));
-                if over && dragging.is_some() {
-                    // The picture under the pointer is told from the
-                    // others while a picture is dragged.
-                    target = Some(i);
+        // Reserve the button row before placing each thumbnail so the
+        // whole group wraps together in a narrow panel.
+        let width = 3.0 * (14.0 + 2.0 * ui.spacing().button_padding.x) + 4.0;
+        let height = 46.0 + ui.spacing().item_spacing.y + ui.spacing().interact_size.y;
+        let mut previous = None;
+        for (i, tex) in textures.iter().enumerate() {
+            let layout = egui::Layout::top_down(egui::Align::Min);
+            ui.allocate_ui_with_layout(Vec2::new(width, height), layout, |ui| {
+                let response = if let Some(tex) = tex {
+                    let sz = tex.size_vec2();
+                    let scale = 46.0 / sz.x.max(sz.y).max(1.0);
+                    ui.add(egui::Image::new((tex.id(), sz * scale)).sense(Sense::click_and_drag()))
+                } else {
+                    let (rect, response) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
                     ui.painter().rect_stroke(
-                        response.rect.shrink(1.0),
-                        2.0,
-                        egui::Stroke::new(2.0, Tokens::accent()),
+                        rect, 2.0, egui::Stroke::new(1.0, Tokens::border()),
                         egui::epaint::StrokeKind::Inside,
                     );
+                    response.on_hover_text(tr("aiimg.unreadable_image"))
+                };
+                // A picture the user takes hold of.
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    let drag = Drag { from: i };
+                    dragging = Some(drag);
+                    ui.ctx().data_mut(|d| d.insert_temp(drag_id, drag));
+                    // A backwards drag can start over a gap already drawn this frame.
+                    ui.ctx().request_repaint();
                 }
+                if response.drag_stopped_by(egui::PointerButton::Primary) {
+                    source_released = dragging == Some(Drag { from: i });
+                }
+                let inside = pointer.filter(|p| !cancelled && ui.clip_rect().contains(*p));
+                if let (Some(drag), Some(p)) = (dragging, inside) {
+                    let marker = egui::Stroke::new(2.0, Tokens::accent());
+                    if response.rect.contains(p) {
+                        target = Some(i);
+                        ui.painter().rect_stroke(
+                            response.rect.shrink(1.0), 2.0, marker, egui::epaint::StrokeKind::Inside,
+                        );
+                    } else if let Some(gap) = previous
+                        .and_then(|rect| insertion_gap(rect, response.rect))
+                        .filter(|gap| target.is_none() && gap.contains(p))
+                    {
+                        // Removing an earlier picture shifts this gap one place left.
+                        target = Some(if drag.from < i { i - 1 } else { i });
+                        ui.painter().line_segment([gap.center_top(), gap.center_bottom()], marker);
+                    }
+                }
+                previous = Some(response.rect);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);
                     let cross = ui
-                        .add(crate::ui::btn_icons::Ib::with_text("aigen.remove_reference", "").small())
+                        .add(Ib::with_text("aigen.remove_reference", "").small())
                         .rich_tip(tr("aigen.remove_reference"));
                     if cross.clicked() {
                         remove = Some(i);
                     }
-                    if let Some(earlier) = order_buttons(ui, i, count) {
+                    if let Some(earlier) = with_icons_only(true, || order_buttons(ui, i, count)) {
                         step = Some((i, earlier));
                     }
                 });
@@ -155,15 +159,14 @@ pub fn reference_row(
     // on.
     if dragging.is_some() {
         if let Some(p) = latest {
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(egui::Id::new(DRAG_POS), p));
+            ui.ctx().data_mut(|d| d.insert_temp(pos_id, p));
         }
         if !down || released || cancelled {
             ui.ctx().data_mut(|d| {
-                d.remove::<Drag>(egui::Id::new(DRAG));
-                d.remove::<Pos2>(egui::Id::new(DRAG_POS));
+                d.remove::<Drag>(drag_id);
+                d.remove::<Pos2>(pos_id);
             });
-            if released && !cancelled {
+            if released && source_released && !cancelled {
                 if let (Some(drag), Some(target)) = (dragging, target) {
                     if drag.from != target {
                         app.ai_move_reference(drag.from, target);
@@ -198,7 +201,7 @@ fn order_buttons(ui: &mut Ui, index: usize, count: usize) -> Option<bool> {
     let earlier = ui
         .add_enabled(
             index > 0,
-            Ib::with_text("aigen.ref_up", "").small(),
+            Ib::with_text("aigen.ref_up", tr("docker.move_up")).small(),
         )
         .rich_tip_always(tr("docker.move_up"));
     if earlier.clicked() {
@@ -207,7 +210,7 @@ fn order_buttons(ui: &mut Ui, index: usize, count: usize) -> Option<bool> {
     let later = ui
         .add_enabled(
             index + 1 < count,
-            Ib::with_text("aigen.ref_down", "").small(),
+            Ib::with_text("aigen.ref_down", tr("docker.move_down")).small(),
         )
         .rich_tip_always(tr("docker.move_down"));
     if later.clicked() {
@@ -219,6 +222,18 @@ fn order_buttons(ui: &mut Ui, index: usize, count: usize) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reference_gap_stops_at_the_row_edges() {
+        let a = Rect::from_min_size(Pos2::ZERO, Vec2::splat(46.0));
+        let b = a.translate(Vec2::new(72., 0.));
+        let gap = insertion_gap(a, b).expect("adjacent thumbnails");
+        assert!(gap.contains(Pos2::new(60., 20.)));
+        assert!(!gap.contains(Pos2::new(60., 53.)));
+        assert!(!gap.contains(Pos2::new(120., 20.)));
+        assert_eq!(insertion_gap(b, a), Some(gap));
+        assert!(insertion_gap(b, a.translate(Vec2::new(0., 72.))).is_none());
+    }
 
     #[test]
     fn a_drag_remembers_the_place_it_started_at() {

@@ -1094,11 +1094,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if resize_done {
         app.settings.save();
     }
-    if let Some(id) = star_of {
-        toggle_favorite(&mut app.settings.search_favorites, id);
-    }
     if modal.should_close() {
         app.command_search.close();
+        // A cancelling press and a result activation can share a frame.
+        return;
+    }
+    if let Some(id) = star_of {
+        toggle_favorite(&mut app.settings.search_favorites, id);
     }
     if let Some(f) = run.filter(|f| !blocked(f)) {
         app.command_search.close();
@@ -1830,8 +1832,28 @@ mod tests {
         frame(&mut app, key(Key::Enter, Modifiers::NONE));
         assert!(app.command_search.open && app.pending_command.is_none());
         assert_eq!(app.settings.search_recent, recent);
-        frame(&mut app, key(Key::Escape, Modifiers::NONE));
+        app.select(vec![a]);
+        frame(&mut app, vec![key_event(Key::Escape, true, Modifiers::NONE)]);
         assert!(!app.command_search.open, "Esc closes the box");
+        assert_eq!(app.selection, vec![a]);
+        frame(&mut app, vec![key_event(Key::Escape, true, Modifiers::NONE)]);
+        frame(&mut app, vec![key_event(Key::Escape, false, Modifiers::NONE)]);
+        assert_eq!(app.selection, vec![a], "holding Escape must not deselect");
+        assert_eq!(app.tool, crate::tools::Tool::Ellipse);
+
+        // Cancellation wins even if an activation arrives in the same pass.
+        frame(&mut app, key(Key::P, Modifiers::COMMAND | Modifiers::SHIFT));
+        frame(&mut app, Vec::new());
+        assert!(app.command_search.open);
+        app.command_search.query = "duplicate".into();
+        let mut both = key(Key::Escape, Modifiers::NONE);
+        both.extend(key(Key::Enter, Modifiers::NONE));
+        frame(&mut app, both);
+        assert!(!app.command_search.open && app.pending_command.is_none());
+        assert_eq!(app.settings.search_recent, recent);
+        assert_eq!(app.selection, vec![a]);
+        frame(&mut app, key(Key::Escape, Modifiers::NONE));
+        assert!(app.selection.is_empty(), "a fresh Esc goes to the canvas");
     }
 
     /// The browser version's list shows the alternative key of every row

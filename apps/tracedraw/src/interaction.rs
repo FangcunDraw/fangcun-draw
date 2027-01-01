@@ -6384,6 +6384,38 @@ impl App {
         result
     }
 
+    // Escape clears egui focus before keyboard() runs. The search modal
+    // and the in-place name editor still need that press later this pass.
+    fn search_or_rename_owns_keys(&self, ctx: &egui::Context) -> bool {
+        let no_dialog = matches!(self.dialog, crate::ui::dialogs::Dialog::None);
+        let search = no_dialog && self.command_search.open;
+        if !ctx.input(|i| i.key_pressed(Key::Escape) || i.key_released(Key::Escape)) {
+            return search;
+        }
+        // A held Escape may repeat after the control has disappeared.
+        // Stop filtering at the release or the next fresh press.
+        let id = egui::Id::new(("panel_cancel_held", ctx.viewport_id()));
+        let mut held = ctx.data_mut(|d| d.remove_temp::<bool>(id)).unwrap_or(false);
+        if held {
+            ctx.input_mut(|i| {
+                i.events.retain(|event| {
+                    if let egui::Event::Key { key: Key::Escape, pressed, repeat, .. } = event {
+                        held &= *pressed && *repeat;
+                        return !held;
+                    }
+                    true
+                });
+            });
+        }
+        let cancel = no_dialog
+            && ctx.input(|i| i.key_pressed(Key::Escape))
+            && (search || crate::ui::objects_docker::inline_rename_had_focus(ctx));
+        if (held || cancel) && ctx.input(|i| i.key_down(Key::Escape)) {
+            ctx.data_mut(|d| d.insert_temp(id, true));
+        }
+        search || cancel
+    }
+
     pub fn keyboard(&mut self, ctx: &egui::Context) {
         crate::ui::assistant_docker::escape::release(ctx);
         // The pen's pressure, which the raw input hook read from this
@@ -6406,6 +6438,9 @@ impl App {
         // Q held on its own: snapping off for as long as it is held,
         // set again below when the drawing has the keyboard (#3072).
         self.snap_held_off = false;
+        if self.search_or_rename_owns_keys(ctx) {
+            return;
+        }
         // A macro's message, input box, modal form or error owns the
         // keyboard (see ui/macros_ui.rs); Esc stops a running macro.
         if self.macros.modal() {

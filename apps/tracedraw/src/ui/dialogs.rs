@@ -1782,6 +1782,7 @@ pub enum Dialog {
     /// The original CDR contains details this drawing could not keep.
     ConfirmCdrOverwrite {
         path: std::path::PathBuf,
+        state: (u64, u64),
     },
     /// A drawing could not be read, including from the Welcome Screen.
     OpenDrawingError(String),
@@ -2575,10 +2576,12 @@ pub fn show(app: &mut App, ctx: &Context) {
     // drawing on exit must not confirm the theme for the next autosave.
     if !matches!(app.dialog, Dialog::Options) {
         let exiting = app.quit_after_closing && matches!(app.dialog, Dialog::ConfirmClose);
-        if let Some(snapshot) = app.options_snapshot.as_ref().filter(|_| exiting) {
-            snapshot.restore_theme(&mut app.settings);
+        if let Some(snapshot) = app.options_snapshot.take() {
+            if exiting {
+                snapshot.restore_theme(&mut app.settings);
+            }
+            snapshot.keep_document(app);
         }
-        app.options_snapshot = None;
         app.shortcut_editor.capture = None;
     }
     crate::ui::line_style::apply_units_request(app, ctx);
@@ -3626,11 +3629,17 @@ pub fn show(app: &mut App, ctx: &Context) {
                 }
             }
         }
-        Dialog::ConfirmCdrOverwrite { path } => {
-            let body = format!("{}\n{}", tr("dialog.replace_incomplete_cdr"), path.display());
-            if let Some(accept) = modal_template::danger(ctx, &tr("dialog.replace"), &body, "dialog.replace") {
-                if accept { app.save_to_confirmed(path.clone(), false); }
+        Dialog::ConfirmCdrOverwrite { path, state } => {
+            if !app.drawing_shown() || *state != (app.engine.instance(), app.engine.revision()) {
+                modal_template::restore_focus(ctx);
+                app.status = tr("status.cancelled");
                 close = true;
+            } else {
+                let body = format!("{}\n{}", tr("dialog.replace_incomplete_cdr"), path.display());
+                if let Some(accept) = modal_template::danger(ctx, &tr("dialog.replace"), &body, "dialog.replace") {
+                    if accept { app.save_to_confirmed(path.clone(), false); }
+                    close = true;
+                }
             }
         }
         Dialog::ConfirmRemoval(request) => {
@@ -8512,7 +8521,7 @@ fn print_fields(app: &mut App, ui: &mut Ui, st: &mut PrintState, close: &mut boo
         let issues_tab = if issues.is_empty() {
             tr("print.tab_no_issues")
         } else {
-            trf("print.tab_issues", &[("n", &issues.len().to_string())])
+            crate::ui::preflight_dialog::summary(&issues)
         };
         let tabs = [
             tr("print.tab_general"),
@@ -11227,6 +11236,74 @@ pub(crate) mod tests {
         assert_eq!(text(3 * 1024 * 1024 + 512 * 1024), "3.50 MB");
     }
 
+    #[test]
+    fn the_print_tab_separates_warnings_and_notes_in_narrow_settings() {
+        use crate::preflight::{Check, Issue};
+
+        let issue = |check| Issue {
+            check,
+            page: Some(0),
+            shape: None,
+            detail: String::new(),
+            inner: Vec::new(),
+        };
+        for (language, width) in [("zh-CN", 596.0), ("zh-CN", 148.0), ("fr", 148.0)] {
+            crate::i18n::with_thread_language(language, || {
+                let ctx = crate::theme::ui_context();
+                let mut app = App::headless();
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0));
+                for (enabled, warnings, notes) in [
+                    (true, 0, 0),
+                    (true, 1, 0),
+                    (true, 0, 2),
+                    (true, 2, 33),
+                    (false, 2, 33),
+                ] {
+                    app.settings.printing.preflight = enabled;
+                    let mut issues = vec![issue(Check::MissingFont); warnings];
+                    issues.resize(warnings + notes, issue(Check::EmptyPage));
+                    // Stay on another tab so only the tab label can show the counts.
+                    let mut st = PrintState {
+                        tab: 2,
+                        preflight: Some(issues),
+                        ..Default::default()
+                    };
+                    let input = egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    };
+                    let mut close = false;
+                    let mut out = ctx.run_ui(input, |ui| {
+                        print_fields(&mut app, ui, &mut st, &mut close)
+                    });
+                    out.textures_delta.clear();
+                    let none = tr("print.tab_no_issues");
+                    let split = trf(
+                        "preflight.summary",
+                        &[("w", &warnings.to_string()), ("n", &notes.to_string())],
+                    );
+                    let label = |text: &str| {
+                        out.shapes.iter().find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(t) if t.galley.text() == text => {
+                                Some((t.visual_bounding_rect(), shape.clip_rect, t.galley.elided))
+                            }
+                            _ => None,
+                        })
+                    };
+                    let total = trf("print.tab_issues", &[("n", &(warnings + notes).to_string())]);
+                    assert!(label(&total).is_none());
+                    assert_eq!(label(&none).is_some(), enabled && warnings + notes == 0);
+                    let counts = label(&split);
+                    assert_eq!(counts.is_some(), enabled && warnings + notes > 0);
+                    if let Some((rect, clip, elided)) = counts.or_else(|| label(&none)) {
+                        assert!(!elided, "{language}: incomplete tab");
+                        assert!(screen.intersect(clip).expand(1.0).contains_rect(rect), "{language}: {rect:?}");
+                    }
+                }
+            });
+        }
+    }
+
     /// #4837: the Print dialog's Preview pane button shows the sheets as
     /// they print beside the settings, a sheet at a time, built again
     /// when the drawing changes; turned off, the pane and its sheets go.
@@ -11888,6 +11965,7 @@ pub(crate) mod tests {
             Dialog::ConfirmClose,
             Dialog::ConfirmCdrOverwrite {
                 path: "/nowhere/art.cdr".into(),
+                state: (app.engine.instance(), app.engine.revision()),
             },
             Dialog::DamagedFile {
                 path: "/nowhere/art.cdr".into(),
@@ -12039,6 +12117,56 @@ pub(crate) mod tests {
         }
         let mut out = ctx.run_ui(input, |ui| show(app, &ui.ctx().clone()));
         out.textures_delta.clear();
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn replacing_an_incomplete_cdr_requires_the_same_visible_drawing_and_revision() {
+        use crate::files;
+
+        files::zip_written("cdr-overwrite", |dir| {
+            for change in ["switch", "edit", "welcome", "same"] {
+                let mut app = App::headless();
+                let other = app.active_doc;
+                app.new_document();
+                let path = dir.join(format!("{change}.cdr"));
+                files::write(&path, b"original").unwrap();
+                app.cdr_lossy_source = Some(files::canonical(&path));
+                app.save_to(path.clone());
+                let ctx = crate::theme::ui_context();
+                for _ in 0..3 {
+                    frame(&ctx, &mut app, false);
+                }
+                // Tab moves focus from Cancel to Replace.
+                frame_texts(&ctx, &mut app, vec![egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+                match change {
+                    "switch" => app.switch_document(other),
+                    "edit" => app.add_page_frame(),
+                    "welcome" => app.show_welcome = true,
+                    _ => {}
+                }
+                assert!(matches!(app.dialog, Dialog::ConfirmCdrOverwrite { .. }));
+                let before = app.file.clone();
+                frame(&ctx, &mut app, true);
+                assert!(matches!(app.dialog, Dialog::None), "{change}");
+                let bytes = files::read(&path).unwrap();
+                if change == "same" {
+                    assert_ne!(bytes.as_slice(), b"original");
+                    assert_eq!(app.file.as_ref(), Some(&path));
+                } else {
+                    assert_eq!(bytes.as_slice(), b"original", "{change}");
+                    assert_eq!(app.file, before, "{change}");
+                    assert_eq!(app.status, tr("status.cancelled"), "{change}");
+                }
+            }
+        })
+        .unwrap();
     }
 
     #[test]

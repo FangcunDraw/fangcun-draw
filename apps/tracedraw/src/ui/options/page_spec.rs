@@ -138,7 +138,145 @@ pub(super) fn card(app: &mut App, ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{document_controls, OptionsSnapshot};
     use super::*;
+
+    #[test]
+    fn cancel_at_the_undo_limit_restores_trim_bleed_saved_state_and_redo() {
+        let mut app = App::headless();
+        let initial = app.doc().metadata.bleed;
+        let size = app.page_size();
+        set_bleed(&mut app, initial + 1.);
+        set_bleed(&mut app, initial + 2.);
+        app.engine.undo().unwrap();
+        app.settings.undo_levels = 1;
+        app.apply_runtime_settings();
+        app.engine.mark_saved();
+        let previous = app.engine.last_step_id();
+        let history = app.engine.history_labels();
+        assert_eq!((history.0.len(), history.1.len()), (1, 1));
+
+        app.options_snapshot = Some(OptionsSnapshot::take(&app));
+        assert!(document_controls(&mut app, |_| {}));
+        assert!(!app.engine.in_preview());
+        let trim = Size::new(size.width + 20., size.height);
+        assert!(document_controls(&mut app, |app| resize(app, trim)));
+        assert!(document_controls(&mut app, |app| set_bleed(app, initial + 3.)));
+        assert_eq!(app.page_size(), trim);
+        assert_eq!(app.doc().metadata.bleed, initial + 3.);
+        app.options_snapshot.take().unwrap().restore(&mut app);
+
+        assert!(!app.engine.in_preview());
+        assert!(!app.engine.is_dirty());
+        assert_eq!(app.page_size(), size);
+        assert_eq!(app.doc().metadata.bleed, initial + 1.);
+        assert_eq!(app.engine.last_step_id(), previous);
+        assert_eq!(app.engine.history_labels(), history);
+        app.engine.redo().unwrap();
+        assert_eq!(app.doc().metadata.bleed, initial + 2.);
+        assert_eq!(app.page_size(), size);
+    }
+
+    #[test]
+    fn cancelling_a_parked_drawing_leaves_the_active_units_and_history_alone() {
+        let mut app = App::headless();
+        let first = app.active_doc;
+        app.units = Units::Inches;
+        let bleed = app.doc().metadata.bleed;
+        app.options_snapshot = Some(OptionsSnapshot::take(&app));
+        app.units = Units::Meters;
+        assert!(document_controls(&mut app, |app| set_bleed(app, bleed + 3.)));
+        let pending = app.options_snapshot.take().unwrap();
+
+        app.new_document();
+        app.units = Units::Points;
+        set_bleed(&mut app, bleed + 5.);
+        let revision = app.engine.revision();
+        let step = app.engine.last_step_id();
+        pending.restore(&mut app);
+        assert_eq!(app.units, Units::Points);
+        assert_eq!(app.doc().metadata.bleed, bleed + 5.);
+        assert_eq!(app.engine.revision(), revision);
+        assert_eq!(app.engine.last_step_id(), step);
+        app.switch_document(first);
+        assert_eq!(app.units, Units::Inches);
+        assert_eq!(app.doc().metadata.bleed, bleed);
+        assert!(!app.engine.in_preview());
+    }
+
+    #[test]
+    fn undoing_a_preview_then_cancelling_allows_the_next_page_edit() {
+        let mut app = App::headless();
+        let bleed = app.doc().metadata.bleed;
+        set_bleed(&mut app, bleed + 1.);
+        app.engine.undo().unwrap();
+        let original = app.engine.history_labels();
+
+        app.options_snapshot = Some(OptionsSnapshot::take(&app));
+        assert!(document_controls(&mut app, |app| set_bleed(app, bleed + 2.)));
+        app.engine.undo().unwrap();
+        assert_eq!(app.doc().metadata.bleed, bleed);
+        app.options_snapshot.take().unwrap().restore(&mut app);
+        assert!(!app.engine.in_preview());
+        assert_eq!(app.engine.history_labels(), original);
+        app.engine.redo().unwrap();
+        assert_eq!(app.doc().metadata.bleed, bleed + 1.);
+
+        app.options_snapshot = Some(OptionsSnapshot::take(&app));
+        assert!(document_controls(&mut app, |app| set_bleed(app, bleed + 3.)));
+        app.options_snapshot.take().unwrap().keep_document(&mut app);
+        assert!(!app.engine.in_preview());
+        assert_eq!(app.doc().metadata.bleed, bleed + 3.);
+        app.engine.undo().unwrap();
+        assert_eq!(app.doc().metadata.bleed, bleed + 1.);
+    }
+
+    #[test]
+    fn options_leave_another_preview_and_later_edits_alone() {
+        let mut app = App::headless();
+        let bleed = app.doc().metadata.bleed;
+        app.engine.begin_preview();
+        set_bleed(&mut app, bleed + 2.);
+        app.options_snapshot = Some(OptionsSnapshot::take(&app));
+        assert!(!document_controls(&mut app, |app| set_bleed(app, bleed + 4.)));
+        app.options_snapshot.take().unwrap().restore(&mut app);
+        assert!(app.engine.in_preview());
+        assert_eq!(app.doc().metadata.bleed, bleed + 2.);
+        app.engine.withdraw_preview();
+        assert_eq!(app.doc().metadata.bleed, bleed);
+
+        // A different tool started a fresh preview before the dialog closed.
+        app.options_snapshot = Some(OptionsSnapshot::take(&app));
+        assert!(document_controls(&mut app, |app| set_bleed(app, bleed + 1.)));
+        app.engine.withdraw_preview();
+        app.engine.begin_preview();
+        set_bleed(&mut app, bleed + 4.);
+        app.options_snapshot.take().unwrap().restore(&mut app);
+        assert!(app.engine.in_preview());
+        assert_eq!(app.doc().metadata.bleed, bleed + 4.);
+        app.engine.withdraw_preview();
+
+        // Keeping one preview and opening another need not change revision.
+        app.options_snapshot = Some(OptionsSnapshot::take(&app));
+        assert!(document_controls(&mut app, |app| set_bleed(app, bleed + 1.)));
+        let revision = app.engine.revision();
+        app.engine.keep_preview();
+        app.engine.begin_preview();
+        assert_eq!(app.engine.revision(), revision);
+        assert!(!document_controls(&mut app, |app| set_bleed(app, bleed + 4.)));
+        app.options_snapshot.take().unwrap().restore(&mut app);
+        assert!(app.engine.in_preview());
+        app.engine.withdraw_preview();
+        assert_eq!(app.doc().metadata.bleed, bleed + 1.);
+
+        app.options_snapshot = Some(OptionsSnapshot::take(&app));
+        assert!(document_controls(&mut app, |app| set_bleed(app, bleed + 2.)));
+        let later = Size::new(app.page_size().width + 20., app.page_size().height);
+        resize(&mut app, later);
+        app.options_snapshot.take().unwrap().restore(&mut app);
+        assert_eq!(app.page_size(), later);
+        assert!(!app.engine.in_preview());
+    }
 
     #[test]
     fn print_units_and_independent_undo_steps() {
