@@ -717,9 +717,15 @@ mod tests {
         let again = with_files_opened_by_system(&args);
         assert!(again.iter().any(|a| a == "/Users/a/b c.cdr"));
         assert_eq!(again.iter().filter(|a| *a == "/x.tdraw").count(), 1);
+        // Rooted paths without a drive acquire the current drive on Windows.
+        let reopened = file_args(&again);
+        assert!(reopened.iter().all(|path| path.is_absolute()));
         assert_eq!(
-            file_args(&again),
-            [PathBuf::from("/x.tdraw"), PathBuf::from("/Users/a/b c.cdr")]
+            reopened,
+            [
+                std::path::absolute("/x.tdraw").expect("document path"),
+                std::path::absolute("/Users/a/b c.cdr").expect("drawing path"),
+            ]
         );
     }
 

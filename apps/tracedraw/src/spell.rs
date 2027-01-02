@@ -806,6 +806,12 @@ mod tests {
     /// (#4539).
     #[test]
     fn misspelled_words_are_found_by_their_ranges() {
+        // The system dictionary may silently accept all-uppercase acronyms.
+        // Isolate the editor's two skip options with the built-in dictionary.
+        configure(SpellConfig {
+            disabled: vec![SYSTEM_CHECKER.into()],
+            ..Default::default()
+        });
         let text = "the qzxvbnm casa, 'zzqx' NASAQ zq2w";
         let r = misspelled_ranges(text, false, false);
         let words: Vec<String> = r
@@ -813,6 +819,8 @@ mod tests {
             .map(|(a, b)| text.chars().skip(*a).take(b - a).collect())
             .collect();
         assert_eq!(words, vec!["qzxvbnm", "zzqx", "NASAQ", "zq2w"]);
+        assert_eq!(misspelled_ranges(text, true, false), r[..3]);
+        assert_eq!(misspelled_ranges(text, false, true), [r[0], r[1], r[3]]);
         let skipped = misspelled_ranges(text, true, true);
         assert_eq!(skipped.len(), 2, "{skipped:?}");
         let (a, b, w) = misspelled_word_at(text, 6, false, false).unwrap();
