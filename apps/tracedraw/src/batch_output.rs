@@ -439,6 +439,97 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, st: &PrintState, close: &mu
 mod tests {
     use super::*;
 
+    /// Leave the process between two PDF records. No in-memory progress or
+    /// destructors can help the next process resume the CSV job (#117).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn csv_pdf_restart_keeps_verified_records_and_rejects_changed_rows() {
+        use crate::ui::dialogs::PrintMergeState;
+        use std::{fs, process};
+        use tracedraw_core::{Point, ShapeKind, TextSpan};
+
+        const CHILD_DIR: &str = "TRACEDRAW_TEST_P08_CSV_CHILD_DIR";
+        const STOPPED: i32 = 71;
+        if let Some(dir) = std::env::var_os(CHILD_DIR) {
+            let dir = PathBuf::from(dir);
+            let original = fs::read(dir.join("proof.tdraw")).unwrap();
+            let doc = Document::from_tdraw_bytes(&original).unwrap();
+            let input = render::input_hash(&doc).unwrap();
+            resume::save(&dir, &input, 2, "pdf", |i, _| {
+                if i == 1 {
+                    process::exit(STOPPED);
+                }
+                Ok(tracedraw_io::pdf::document_to_pdf(
+                    &doc.with_master_layers_on_pages(&[i]),
+                ))
+            })
+            .unwrap();
+            panic!("the worker must exit before publishing record two");
+        }
+
+        let mut app = App::headless();
+        app.new_shape(ShapeKind::Text {
+            spans: vec![TextSpan::new("Card <Code>", "Arial", 12.0)],
+            origin: Point::new(10.0, 10.0),
+            frame: None,
+            align: Default::default(),
+            para: Default::default(),
+            on_path: None,
+        })
+        .unwrap();
+        let merge = |csv| {
+            let (headers, rows) = crate::export::parse_csv(csv);
+            let state = PrintMergeState { headers, rows, ..Default::default() };
+            crate::print_merge::merged_document(&app, &state).unwrap()
+        };
+        let doc = merge("Code,Qty\nA01,2\nB02,3\n");
+        assert_eq!(doc.pages.len(), 2);
+        let dir = std::env::temp_dir().join(format!("p08-csv-restart-{}", process::id()));
+        fs::create_dir(&dir).unwrap();
+        let mut proof = Vec::new();
+        doc.write_tdraw_version(&mut proof, tracedraw_core::document::TDRAW_FORMAT_VERSION)
+            .unwrap();
+        fs::write(dir.join("proof.tdraw"), &proof).unwrap();
+        let child = process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "batch_output::tests::csv_pdf_restart_keeps_verified_records_and_rejects_changed_rows"])
+            .env(CHILD_DIR, &dir)
+            .output()
+            .unwrap();
+        assert_eq!(child.status.code(), Some(STOPPED), "{child:?}");
+        let first = dir.join("record-0001.pdf");
+        let receipt = dir.join(".batch-resume-v1/record-0001.pdf.sha256");
+        let original = fs::read(&first).unwrap();
+        let hash = fs::read_to_string(&receipt).unwrap();
+        assert!(original.starts_with(b"%PDF-"));
+        assert!(!dir.join("record-0002.pdf").exists());
+        assert!(!dir.join("batch.csv").exists());
+
+        let changed = merge("Code,Qty\nA01,2\nC03,3\n");
+        let different = render::input_hash(&changed).unwrap();
+        assert!(resume::changed(&dir, &different, 2, "pdf").unwrap());
+        let err = resume::save(&dir, &different, 2, "pdf", |_, _| unreachable!()).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        let reopened = Document::from_tdraw_bytes(&proof).unwrap();
+        let input = render::input_hash(&reopened).unwrap();
+        let mut encoded = Vec::new();
+        resume::save(&dir, &input, 2, "pdf", |i, _| {
+            encoded.push(i);
+            Ok(tracedraw_io::pdf::document_to_pdf(
+                &reopened.with_master_layers_on_pages(&[i]),
+            ))
+        })
+        .unwrap();
+        assert_eq!(encoded, [1]);
+        assert_eq!(fs::read(&first).unwrap(), original);
+        assert_eq!(fs::read_to_string(receipt).unwrap(), hash);
+        let report = fs::read_to_string(dir.join("batch.csv")).unwrap();
+        assert_eq!(report.lines().count(), 3);
+        assert!(report.contains(&format!(",1,record-0001.pdf,{input},{hash},ok")));
+        assert!(report.contains(",2,record-0002.pdf,"));
+        assert!(fs::read(dir.join("record-0002.pdf")).unwrap().starts_with(b"%PDF-"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn resumed_batch_estimates_only_fresh_outputs_and_counts_down() {
         let ctx = crate::theme::ui_context();
