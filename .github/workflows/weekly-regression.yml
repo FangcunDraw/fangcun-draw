@@ -7,7 +7,7 @@ on:
       clipboard_probe:
         type: boolean
         default: false
-        description: Run the Windows clipboard reproducer only
+        description: Compare the full editor test prefix on Windows
 permissions:
   contents: read
 concurrency:
@@ -16,11 +16,16 @@ concurrency:
 jobs:
   clipboard-probe:
     if: inputs.clipboard_probe
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [a67cb8874bdf7b534624b831f964954864460a3a, ffd082e67ecf9d75083676991338f182135aca36]
     runs-on: windows-latest
-    timeout-minutes: 70
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ matrix.revision }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.97.0
       - uses: Swatinem/rust-cache@v2
@@ -33,24 +38,39 @@ jobs:
             Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.target.name -eq 'tracedraw' -and $_.executable })
           if ($suite.Count -ne 1) { throw 'Expected exactly one editor test executable' }
           "SUITE=$($suite[0].executable)" >> $env:GITHUB_ENV
-      - name: Compare serial and concurrent clipboard runs
+      - name: Replay the modules preceding clipboard in the same process
         working-directory: apps/tracedraw
         shell: python
         run: |
           import os, re, subprocess, sys
           suite = os.environ["SUITE"]
+          def listing(args):
+              raw = subprocess.check_output([suite, '--list', '--color', 'never', *args])
+              return sorted(line[:-6] for line in raw.decode().splitlines() if line.endswith(': test'))
+          tests = listing([])
+          modules = sorted({t.split('::')[0] for t in tests if t.split('::')[0] > 'clipboard'})
+          expected = [t for t in tests if t.split('::')[0] <= 'clipboard']
+          # A libtest filter matches substrings. Retain extra modules if
+          # excluding them would also drop any earlier test.
+          args = [x for m in modules if not any(m+'::' in t for t in expected)
+                  for x in ('--skip', m + '::')]
+          selected = listing(args)
+          if not set(expected).issubset(selected) or len(expected) < 1400:
+              sys.exit('Incomplete prefix')
+          print('Expected', len(expected), 'selected', len(selected), 'extra', len(selected)-len(expected), flush=True)
           failures = []
-          for threads, count in [(4, 12), (1, 4), (8, 8)]:
-              for index in range(count):
-                  p = subprocess.run([suite, "clipboard::", "--test-threads", str(threads),
-                                      "--nocapture", "--color", "never"], stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, timeout=180)
-                  lines = p.stdout.decode("utf8", "replace").splitlines()
-                  results = [s for s in lines if s.startswith("test result:")]
-                  print(threads, index, hex(p.returncode & 0xffffffff), results, flush=True)
-                  if p.returncode or not results or not re.search(r"ok\. [1-9]\d* passed;", results[-1]):
-                      failures.append((threads,index,p.returncode))
-                      print("\n".join(lines[-35:]), flush=True)
+          for threads in [None, 4, 8]:
+              options = [] if threads is None else ['--test-threads', str(threads)]
+              p = subprocess.run([suite, '--color', 'never', *options, *args], stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, timeout=1500)
+              lines = p.stdout.decode('utf8', 'replace').splitlines()
+              done = {s[5:].split(' ... ')[0] for s in lines if s.startswith('test ') and ' ... ' in s}
+              missing = sorted(set(expected)-done)
+              print('threads', threads, 'exit', hex(p.returncode & 0xffffffff), 'missing', len(missing),
+                    'first unfinished', missing[:8], 'summary', lines[-2:], flush=True)
+              if p.returncode or missing or not any(re.search(r'^test result: ok\. [1-9]\d* passed;', s) for s in lines):
+                  failures.append((threads, p.returncode))
+                  print('\n'.join(lines[-28:]), flush=True)
           if failures:
               sys.exit(str(failures))
   regression:
