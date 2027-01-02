@@ -1241,6 +1241,9 @@ pub struct App {
     pub paste_seen: bool,
     /// A system clipboard read and picture preparation running in the background.
     pub clipboard_paste: Option<crate::clipboard::PendingPaste>,
+    /// Internal-paste fixtures supply their own result before any native read.
+    #[cfg(test)]
+    pub(crate) internal_paste_fixture: bool,
     /// The clipboard's text being read off the window's thread for the
     /// text being edited, and that text (#4636).
     pub text_paste_read: Option<(std::sync::mpsc::Receiver<Option<String>>, ShapeId)>,
@@ -3949,6 +3952,8 @@ impl App {
             pen_editing: false,
             paste_seen: false,
             clipboard_paste: None,
+            #[cfg(test)]
+            internal_paste_fixture: false,
             text_paste_read: None,
             curve: None,
             text_edit: None,

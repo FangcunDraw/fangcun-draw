@@ -4516,6 +4516,7 @@ fn a_moved_centre_of_rotation_is_kept_with_the_object() {
 #[test]
 fn copy_cut_and_paste_events_work_on_objects() {
     let (ctx, mut app, id) = setup();
+    app.internal_paste_fixture = true;
     let n = shape_count(&app);
     frame(&ctx, &mut app, vec![Event::Copy], Modifiers::COMMAND);
     assert!(app.clipboard.is_some());
@@ -4576,6 +4577,7 @@ fn copy_cut_and_paste_events_work_on_objects() {
 #[test]
 fn ctrl_shift_v_pastes_into_view_even_with_ctrl_missing_from_the_key_itself() {
     let (ctx, mut app, _) = setup();
+    app.internal_paste_fixture = true;
     let n = shape_count(&app);
     frame(&ctx, &mut app, vec![Event::Copy], Modifiers::COMMAND);
     assert!(app.clipboard.is_some());
@@ -4598,6 +4600,7 @@ fn ctrl_shift_v_pastes_into_view_even_with_ctrl_missing_from_the_key_itself() {
 #[test]
 fn ctrl_v_pastes_when_only_its_release_comes_through() {
     let (ctx, mut app, _) = setup();
+    app.internal_paste_fixture = true;
     let n = shape_count(&app);
     let v_up = |mods: Modifiers| Event::Key {
         key: egui::Key::V,
