@@ -16031,3 +16031,7 @@ gallery_debug.error = "Open failed"
 save_state.changed = "Unsaved changes"
 save_state.last = "Last saved at {time}"
 save_state.backup = "Next automatic backup in {time}"
+
+menu.fangcun = "Fangcun"
+welcome.quick_tools = "AI kaj presproduktado"
+fangcun.trace = "Spurado kaj AI-pligrandigo"
