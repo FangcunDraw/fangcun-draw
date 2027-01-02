@@ -835,6 +835,10 @@ mod tests {
             assert!(folder.join(FONTS).join(file).is_file());
             assert!(report.contains(family));
         }
+        // If the host has none of the fixture families, the package has no
+        // font files yet. Set up the bundled face only after checking the
+        // original package, so a missing copy still fails above.
+        std::fs::create_dir_all(folder.join(FONTS)).expect("fixture font directory");
         // Opened again, the fonts of its Fonts folder are loaded first.
         let font = folder.join(FONTS).join("Selawik-Bold-copy.ttf");
         std::fs::write(&font, include_bytes!("../assets/fonts/Selawik-Bold.ttf"))
