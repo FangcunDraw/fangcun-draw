@@ -227,6 +227,24 @@ fn recent_folders_shorten_with_the_available_width_and_hide_picker_uris() {
 }
 
 #[test]
+fn wide_start_keeps_tools_beside_quick_actions_above_recent_files() {
+    let (ctx, mut app) = setup();
+    app.settings.welcome_entry = None;
+    let size = vec2(1200.0, 600.0);
+    frame(&ctx, &mut app, size, 1.0, vec![]);
+    let out = frame(&ctx, &mut app, size, 1.0, vec![]);
+    let quick = label(&out, &tr("welcome.quick"));
+    let heading = format!("{} · {}", tr("menu.fangcun"), tr("welcome.quick_tools"));
+    let tools = label(&out, &heading);
+    assert!(quick.right() < tools.left());
+    assert!(quick.top() < tools.bottom() && tools.top() < quick.bottom());
+    if !crate::files::WEB {
+        let recent = label(&out, &tr("welcome.recent_documents"));
+        assert!(label(&out, &tr("p07.title")).bottom() < recent.top());
+    }
+}
+
+#[test]
 fn start_tools_open_settings_and_the_chosen_image_mode() {
     use crate::ui::dialogs::Dialog;
     use crate::ui::menus::fangcun::Tool;

@@ -656,8 +656,17 @@ fn get_started(app: &mut App, ui: &mut Ui, stacked: bool) {
         });
         ui.add(egui::Label::new(tr("welcome.learn_1_body")).wrap());
     }
-    quick_actions(app, ui, stacked);
-    quick_tools(app, ui);
+    // Share the top band on wide windows so recent files stay within
+    // reach of the wheel even when the first-visit guide is visible.
+    if !stacked && ui.available_width() >= 1120.0 + ui.spacing().item_spacing.x {
+        ui.columns(2, |columns| {
+            quick_actions(app, &mut columns[0], false);
+            quick_tools(app, &mut columns[1]);
+        });
+    } else {
+        quick_actions(app, ui, stacked);
+        quick_tools(app, ui);
+    }
     if stacked {
         start_buttons(app, ui);
         if !crate::files::WEB {
