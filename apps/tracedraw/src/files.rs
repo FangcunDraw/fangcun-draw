@@ -224,7 +224,9 @@ pub fn document_path(uri: &str, name: &str) -> PathBuf {
     } else {
         name
     };
-    PathBuf::from(DOCUMENT_ROOT).join(escaped).join(name)
+    // document_uri parses a virtual address with literal '/' separators.
+    // PathBuf::join would introduce native separators on Windows.
+    PathBuf::from(format!("{DOCUMENT_ROOT}/{escaped}/{name}"))
 }
 
 /// The content URI of a path made by [`document_path`]; `None` for any
@@ -1672,10 +1674,13 @@ pub fn parse_bookmarks(text: &str) -> Vec<(String, PathBuf)> {
                 Some((u, l)) => (u, l.trim()),
                 None => (line, ""),
             };
-            let path = PathBuf::from(percent_decode(uri.strip_prefix("file://")?));
-            if !path.is_absolute() {
+            // A local GTK file URI has an empty authority and a Unix path,
+            // independent of the system parsing the bookmark list.
+            let local = uri.strip_prefix("file://")?;
+            if !local.starts_with('/') {
                 return None;
             }
+            let path = PathBuf::from(percent_decode(local));
             let name = if label.is_empty() {
                 path.file_name()
                     .map(|n| n.to_string_lossy().to_string())
@@ -3518,6 +3523,11 @@ mod tests {
         assert_eq!(path.file_name().unwrap(), "logo.cdr");
         assert_eq!(path.extension().unwrap(), "cdr");
         assert!(path.starts_with(DOCUMENT_ROOT));
+        assert!(path.to_str().unwrap().ends_with("/logo.cdr"));
+        let encoded = "content://provider/share%2Ffolder/label%20one";
+        let picked = document_path(encoded, "order/42.cdr");
+        assert_eq!(document_uri(&picked).as_deref(), Some(encoded));
+        assert_eq!(picked.file_name().unwrap(), "order_42.cdr");
         assert!(is_document_path(&path));
         assert_eq!(document_uri(&path).as_deref(), Some(uri));
         assert_eq!(canonical(&path), path);
@@ -3736,7 +3746,7 @@ mod tests {
         ] {
             let (_, text) = sources
                 .iter()
-                .find(|(p, _)| p.ends_with(&format!("/{name}")))
+                .find(|(p, _)| Path::new(p).ends_with(name))
                 .expect(name);
             assert!(text.contains("FolderUse::"), "{name}");
         }
@@ -3847,18 +3857,28 @@ mod tests {
         let run_media = root.join("run/media/ana");
         let mnt = root.join("mnt");
         let gvfs = root.join("gvfs");
+        // The on-disk fixture needs a legal Windows name. The display-name
+        // assertions below still exercise the original GVFS identifiers.
+        let share = gvfs.join(if cfg!(windows) {
+            "photos"
+        } else {
+            "smb-share:server=nas,share=photos"
+        });
         for d in [
             user_media.join("USB STICK"),
             user_media.join(".hidden"),
             run_media.join("CARD"),
             mnt.join("backup"),
-            gvfs.join("smb-share:server=nas,share=photos"),
+            share.clone(),
         ] {
             std::fs::create_dir_all(&d).expect("folder");
         }
         let table = format!(
             "/dev/sda1 / ext4 rw 0 0\n/dev/sdb1 {}/USB\\040STICK vfat rw 0 0\nproc /proc proc rw 0 0\n",
-            user_media.display()
+            user_media
+                .to_string_lossy()
+                .replace('\\', r"\134")
+                .replace(' ', r"\040")
         );
         assert_eq!(
             parse_mount_points(&table)[1],
@@ -3881,7 +3901,7 @@ mod tests {
                 user_media.join("USB STICK"),
                 run_media.join("CARD"),
                 mnt.join("backup"),
-                gvfs.join("smb-share:server=nas,share=photos"),
+                share,
             ]
         );
         assert_eq!(drive_name(&user_media.join("USB STICK")), "USB STICK");
@@ -3899,6 +3919,7 @@ mod tests {
     /// and an optional name; other addresses are no folders here (#1391).
     #[test]
     fn desktop_bookmarks_are_read() {
+        assert!(parse_bookmarks("file://server/share\nfile://relative\nfile://%2Fhost").is_empty());
         assert_eq!(
             parse_bookmarks(
                 "file:///home/ana/My%20Work Work\nfile:///srv/print\nsftp://host/x Remote\n\n"
