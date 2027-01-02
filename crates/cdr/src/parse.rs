@@ -19350,6 +19350,65 @@ pub(crate) mod tests {
         assert!(near(t.padding, 2.0), "{}", t.padding);
     }
 
+    fn reopen_native(doc: &Document) -> Document {
+        let mut bytes = Vec::new();
+        doc.write_tdraw_version(&mut bytes, tracedraw_core::document::TDRAW_FORMAT_VERSION)
+            .expect("save the imported drawing");
+        Document::from_tdraw_bytes(&bytes).expect("reopen the imported drawing")
+    }
+
+    /// Synthetic grid for #800. Both merge directions occur in one table,
+    /// alongside a blank cell and a label with an internal space.
+    #[test]
+    fn merged_table_labels_and_fills_survive_native_reopen() {
+        let v = 14;
+        let cells = [
+            (0, 0, 300_000, 200_000, 9, "展位 A12"),
+            (300_000, 0, 600_000, 100_000, 5, "数量20"),
+            (300_000, 100_000, 300_000, 100_000, 0, ""),
+            (600_000, 100_000, 300_000, 100_000, 0, "合计 20"),
+        ];
+        let body = [
+            chunk(b"mcfg", &mcfg(v, 2_100_000, 2_970_000)),
+            chunk(b"fild", &solid_fild_v13(9, (0, 0, 255))),
+            chunk(b"fild", &solid_fild_v13(5, (255, 0, 0))),
+            chunk(b"outl", &outl_v13(7, 0, 0)),
+            chunk(b"font", &font_chunk(0, "Arial")),
+            list(b"page", &list(b"layr", &table_group(v, (0.0, 0.0), &cells))),
+        ]
+        .concat();
+        let (doc, report) = parse(&riff(b"CDRE", &body), v);
+        assert_eq!(report.skipped_objects, 0, "{:?}", report.warnings);
+        assert_eq!(report.shapes, 1);
+        let reopened = reopen_native(&doc);
+        for drawing in [&doc, &reopened] {
+            let ShapeKind::Table(t) = &first_shape(drawing).kind else {
+                panic!("expected an editable table");
+            };
+            assert_eq!((t.rows(), t.cols(), t.cells.len()), (2, 3, 6));
+            assert!(t.border.is_some());
+            assert!(t.col_widths.iter().all(|w| (*w - 30.0).abs() < 1e-6));
+            assert!(t.row_heights.iter().all(|h| (*h - 10.0).abs() < 1e-6));
+            let cell = |r, c| &t.cells[t.cell_index(r, c).expect("cell")];
+            assert_eq!((cell(0, 0).row_span, cell(0, 0).col_span), (2, 1));
+            assert_eq!((cell(0, 1).row_span, cell(0, 1).col_span), (1, 2));
+            assert_eq!(cell(0, 0).fill, Some(Fill::Solid(Color::rgb8(0, 0, 255))));
+            assert_eq!(cell(0, 1).fill, Some(Fill::Solid(Color::rgb8(255, 0, 0))));
+            for (row, col, expected, covered) in [
+                (0, 0, "展位 A12", false),
+                (0, 1, "数量20", false),
+                (0, 2, "", true),
+                (1, 0, "", true),
+                (1, 1, "", false),
+                (1, 2, "合计 20", false),
+            ] {
+                let text: String = cell(row, col).text.iter().map(|s| s.text.as_str()).collect();
+                assert_eq!(text, expected, "cell {row},{col}");
+                assert_eq!(t.covered(row, col), covered, "cell {row},{col}");
+            }
+        }
+    }
+
     /// A table whose cells' far edges miss the next cell's corner by a
     /// hundredth of a millimetre or two keeps one row per row, each cell
     /// with its text and fill, and the texts keep their colour (#6223):
@@ -21318,19 +21377,21 @@ pub(crate) mod tests {
                 ),
             )
         };
-        let mut record = vec![0u8; 548];
-        for u in "Logo".encode_utf16().chain([0]) {
-            record.extend_from_slice(&u.to_le_bytes());
-        }
-        let definition = list(
-            b"grp ",
-            &[
-                chunk(b"spnd", &u32s(&[0x77])),
-                list(b"lgob", &chunk(b"loda", &loda(0, &[(ARG_SYMBOL, record)]))),
-                square([1.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
-            ]
-            .concat(),
-        );
+        let definition = |id, name: &str| {
+            let mut record = vec![0u8; 548];
+            for u in name.encode_utf16().chain([0]) {
+                record.extend_from_slice(&u.to_le_bytes());
+            }
+            list(
+                b"grp ",
+                &[
+                    chunk(b"spnd", &u32s(&[id])),
+                    list(b"lgob", &chunk(b"loda", &loda(0, &[(ARG_SYMBOL, record)]))),
+                    square([1.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+                ]
+                .concat(),
+            )
+        };
         let instance = |m: [f64; 6]| {
             list(
                 b"symb",
@@ -21352,7 +21413,7 @@ pub(crate) mod tests {
         let body = [
             chunk(b"mcfg", &mcfg(v, 2_100_000, 2_970_000)),
             chunk(b"sblk", &u32s(&[0, 0x55, 0x77])),
-            list(b"sytr", &definition),
+            list(b"sytr", &definition(0x77, "Logo")),
             list(
                 b"page",
                 &list(
@@ -21417,6 +21478,36 @@ pub(crate) mod tests {
             "{instances:?} {:?}",
             plain.bounds()
         );
+        // #801: an unused definition precedes the one placed on the page.
+        // Dropping it would silently change the instance's index on reopen.
+        let library = [
+            chunk(b"mcfg", &mcfg(v, 2_100_000, 2_970_000)),
+            chunk(b"sblk", &u32s(&[0, 0x44, 0x66, 0, 0x55, 0x77])),
+            list(
+                b"sytr",
+                &[definition(0x66, "Unused"), definition(0x77, "Logo")].concat(),
+            ),
+            list(b"page", &list(b"layr", &instance(moved))),
+        ]
+        .concat();
+        let (library, report) = parse(&riff(b"CDRF", &library), v);
+        assert_eq!(report.skipped_objects, 0, "{:?}", report.warnings);
+        let reopened = reopen_native(&library);
+        for drawing in [&library, &reopened] {
+            let names: Vec<_> = drawing.symbols.iter().map(|s| s.name.as_str()).collect();
+            assert_eq!(names, ["Unused", "Logo"]);
+            let shape = first_shape(drawing);
+            let ShapeKind::SymbolInstance { index } = &shape.kind else {
+                panic!("expected a symbol instance");
+            };
+            assert_eq!(*index, 1);
+            let r = drawing.symbols[*index].shape.bounds();
+            let actual = Rect::from_points(
+                shape.transform * Point::new(r.x0, r.y0),
+                shape.transform * Point::new(r.x1, r.y1),
+            );
+            assert!(close(actual, plain.bounds()), "{actual:?}");
+        }
         // A symbol the file lacks: left out with a warning.
         let lacking = [
             chunk(b"mcfg", &mcfg(v, 2_100_000, 2_970_000)),
