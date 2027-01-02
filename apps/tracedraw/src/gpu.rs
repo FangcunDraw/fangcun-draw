@@ -715,7 +715,7 @@ pub fn note_renderer(cc: &eframe::CreationContext<'_>, mode: Mode) {
             // Shadows may be blurred on the card (Options > General), not
             // on the software adapter, which is the CPU itself.
             if mode == Mode::Hardware {
-                crate::gpu_fx::install(&rs.device, &rs.queue);
+                crate::gpu_fx::install(&rs.device, &rs.queue, &rs.adapter);
             }
             let i = rs.adapter.get_info();
             format!("{} ({:?})", i.name, i.backend)

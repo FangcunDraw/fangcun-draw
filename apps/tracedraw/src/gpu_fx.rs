@@ -15,11 +15,16 @@ use eframe::wgpu;
 
 /// Pixels each workgroup works on along a row or a column.
 const TILE: u32 = 256;
+const STRIP_LINES: u32 = 32;
 /// The widest radius the shader takes (the renderer asks at most 110).
 const MAX_RADIUS: u32 = 128;
 /// Pixels a workgroup keeps in shared memory (`cache` in the shader): a
 /// tile and the widest radius either side.
 const CACHE: u32 = TILE + 2 * MAX_RADIUS;
+
+fn rgba_bytes(w: u32, h: u32) -> Option<u64> {
+    (u64::from(w) * u64::from(h)).checked_mul(4)
+}
 
 /// One pass of the box blur: each pixel of row (or column) `o` the
 /// average, rounded to the nearest level, of the `2r + 1` pixels about it, the edge
@@ -70,6 +75,33 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
     let q = (acc + vec4<u32>(span / 2u)) / vec4<u32>(span);
     dst[index(o, i)] = q.x | (q.y << 8u) | (q.z << 16u) | (q.w << 24u);
 }
+
+// Software adapters emulate all the workgroup lanes and shared memory.
+// Give each lane a separate line and slide its sum along one tile. Only
+// the first pixel needs a full window, including at a tile boundary.
+@compute @workgroup_size(32)
+fn strips(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let inner = select(p.h, p.w, p.horizontal == 1u);
+    let outer = select(p.w, p.h, p.horizontal == 1u);
+    let o = gid.x;
+    if (o >= outer) { return; }
+    let start = gid.y * TILE;
+    let end = min(start + TILE, inner);
+    let span = 2u * p.r + 1u;
+    var sum = vec4<u32>(0u);
+    for (var k = 0u; k < span; k++) {
+        let j = clamp(i32(start + k) - i32(p.r), 0, i32(inner) - 1);
+        sum += unpack(src[index(o, u32(j))]);
+    }
+    for (var i = start; i < end; i++) {
+        let q = (sum + vec4<u32>(p.r)) / vec4<u32>(span);
+        dst[index(o, i)] = q.x | (q.y << 8u) | (q.z << 16u) | (q.w << 24u);
+        let leaving = u32(max(i32(i) - i32(p.r), 0));
+        let entering = min(i + p.r + 1u, inner - 1u);
+        sum -= unpack(src[index(o, leaving)]);
+        sum += unpack(src[index(o, entering)]);
+    }
+}
 "#;
 
 /// The box blur of the graphics card the window is drawn on.
@@ -78,6 +110,7 @@ pub struct GpuBlur {
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
+    strips: bool,
     /// Whether Options asks for it; read at every blur.
     enabled: AtomicBool,
     /// Set once the card failed: the CPU blurs from then on.
@@ -102,7 +135,7 @@ fn limits_allow(limits: &wgpu::Limits) -> bool {
 impl GpuBlur {
     /// The blur on `device`, `None` when the device cannot run its
     /// shader or the shader cannot be made.
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Option<GpuBlur> {
+    fn new(device: wgpu::Device, queue: wgpu::Queue, strips: bool) -> Option<GpuBlur> {
         if !limits_allow(&device.limits()) {
             return None;
         }
@@ -146,7 +179,7 @@ impl GpuBlur {
                 label: Some("shadow blur"),
                 layout: Some(&pl),
                 module: &module,
-                entry_point: Some("main"),
+                entry_point: Some(if strips { "strips" } else { "main" }),
                 compilation_options: Default::default(),
                 cache: None,
             });
@@ -158,6 +191,7 @@ impl GpuBlur {
             queue,
             pipeline,
             layout,
+            strips,
             enabled: AtomicBool::new(false),
             broken: AtomicBool::new(false),
             turn: Mutex::new(()),
@@ -167,7 +201,9 @@ impl GpuBlur {
     /// Whether a layer `w` x `h` blurred with `radius` fits the card.
     fn fits(&self, w: u32, h: u32, radius: u32) -> bool {
         let limits = self.device.limits();
-        let bytes = (w as u64) * (h as u64) * 4;
+        let Some(bytes) = rgba_bytes(w, h) else {
+            return false;
+        };
         let groups = limits.max_compute_workgroups_per_dimension;
         w > 0
             && h > 0
@@ -246,11 +282,20 @@ impl GpuBlur {
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.pipeline);
+            let groups = |inner: u32, outer: u32| {
+                if self.strips {
+                    (outer.div_ceil(STRIP_LINES), inner.div_ceil(TILE))
+                } else {
+                    (inner.div_ceil(TILE), outer)
+                }
+            };
+            let (hx, hy) = groups(w, h);
+            let (vx, vy) = groups(h, w);
             for _ in 0..passes {
                 pass.set_bind_group(0, &gh, &[]);
-                pass.dispatch_workgroups(w.div_ceil(TILE), h, 1);
+                pass.dispatch_workgroups(hx, hy, 1);
                 pass.set_bind_group(0, &gv, &[]);
-                pass.dispatch_workgroups(h.div_ceil(TILE), w, 1);
+                pass.dispatch_workgroups(vx, vy, 1);
             }
         }
         enc.copy_buffer_to_buffer(&a, 0, &read, 0, size);
@@ -261,16 +306,22 @@ impl GpuBlur {
             return None;
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        read.map_async(wgpu::MapMode::Read, .., move |r| {
-            let _ = tx.send(r.is_ok());
+        read.map_async(wgpu::MapMode::Read, .., move |result| {
+            let _ = tx.send(result);
         });
-        d.poll(wgpu::PollType::Wait {
+        if let Err(error) = d.poll(wgpu::PollType::Wait {
             submission_index: Some(index),
             timeout: Some(std::time::Duration::from_secs(5)),
-        })
-        .ok()?;
-        if !rx.recv_timeout(std::time::Duration::from_secs(5)).ok()? {
+        }) {
+            log::warn!("shadow blur submission failed for {w}x{h} r{radius}: {error:?}");
             return None;
+        }
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(Ok(())) => {}
+            error => {
+                log::warn!("shadow blur readback failed for {w}x{h} r{radius}: {error:?}");
+                return None;
+            }
         }
         let out = read.get_mapped_range(..).ok()?.to_vec();
         read.unmap();
@@ -282,7 +333,7 @@ impl tracedraw_render::accel::BlurAccelerator for GpuBlur {
     fn box_blur(&self, data: &mut [u8], w: u32, h: u32, radius: u32, passes: u32) -> bool {
         if !self.enabled.load(Ordering::Relaxed)
             || self.broken.load(Ordering::Relaxed)
-            || data.len() as u64 != (w as u64) * (h as u64) * 4
+            || rgba_bytes(w, h) != Some(data.len() as u64)
             || !self.fits(w, h, radius)
         {
             return false;
@@ -310,11 +361,11 @@ static BLUR: OnceLock<Arc<GpuBlur>> = OnceLock::new();
 /// Make the blur on the graphics card the window is drawn on and hand it
 /// to the renderer. Only for a window drawn on a graphics card: on the
 /// software adapter the "card" is the CPU itself.
-pub fn install(device: &wgpu::Device, queue: &wgpu::Queue) {
+pub fn install(device: &wgpu::Device, queue: &wgpu::Queue, adapter: &wgpu::Adapter) {
     if BLUR.get().is_some() {
         return;
     }
-    let Some(blur) = GpuBlur::new(device.clone(), queue.clone()) else {
+    let Some(blur) = GpuBlur::new(device.clone(), queue.clone(), use_strips(adapter)) else {
         log::info!("the graphics card cannot blur shadows; they are blurred on the CPU");
         return;
     };
@@ -323,6 +374,12 @@ pub fn install(device: &wgpu::Device, queue: &wgpu::Queue) {
         tracedraw_render::accel::set_blur_accelerator(Some(blur));
         log::info!("shadows can be blurred on the graphics card");
     }
+}
+
+fn use_strips(adapter: &wgpu::Adapter) -> bool {
+    let info = adapter.get_info();
+    info.backend == wgpu::Backend::Dx12
+        && (info.device_type == wgpu::DeviceType::Cpu || crate::gpu::is_software_name(&info.name))
 }
 
 /// Follow Options: blur on the card or not. Cheap; called every frame.
@@ -373,7 +430,7 @@ mod tests {
     /// A device on any Vulkan, Metal or Direct3D 12 adapter, a CPU one
     /// such as lavapipe included (a test machine often has no graphics
     /// card); `None` when there is none.
-    fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
+    fn device() -> Option<(wgpu::Device, wgpu::Queue, bool)> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
         desc.backends = wgpu::Backends::PRIMARY;
         let instance = wgpu::Instance::new(desc);
@@ -382,7 +439,22 @@ mod tests {
             ..Default::default()
         };
         let adapter = pollster::block_on(instance.request_adapter(&options)).ok()?;
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
+        let info = adapter.get_info();
+        eprintln!(
+            "Blur adapter: {} ({:?}, {:?})",
+            info.name, info.backend, info.device_type
+        );
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
+        Some((device, queue, use_strips(&adapter)))
+    }
+
+    #[test]
+    fn blur_buffer_size_never_wraps() {
+        assert_eq!(rgba_bytes(301, 257), Some(301 * 257 * 4));
+        assert_eq!(rgba_bytes(0, u32::MAX), Some(0));
+        assert_eq!(rgba_bytes(u32::MAX, u32::MAX), None);
+        assert_eq!(rgba_bytes(1 << 31, 1 << 31), None);
     }
 
     /// A device that takes no storage buffers in a compute shader, as an
@@ -435,7 +507,7 @@ mod tests {
         device.on_uncaptured_error(std::sync::Arc::new(move |_| {
             seen.store(true, Ordering::Relaxed);
         }));
-        assert!(GpuBlur::new(device.clone(), queue).is_none());
+        assert!(GpuBlur::new(device.clone(), queue, false).is_none());
         let _ = device.poll(wgpu::PollType::Poll);
         assert!(!failed.load(Ordering::Relaxed), "the device was asked");
     }
@@ -467,17 +539,27 @@ mod tests {
     /// Skipped on a machine where wgpu finds no adapter at all.
     #[test]
     fn the_card_blurs_exactly_as_the_cpu() {
-        let Some((device, queue)) = device() else {
+        let Some((device, queue, strips)) = device() else {
             eprintln!("no wgpu adapter; skipped");
             return;
         };
-        let blur = GpuBlur::new(device, queue).expect("shader");
+        if !strips {
+            compare_pixels(device.clone(), queue.clone(), true);
+        }
+        compare_pixels(device, queue, strips);
+    }
+
+    fn compare_pixels(device: wgpu::Device, queue: wgpu::Queue, strips: bool) {
+        eprintln!("Checking {} blur", if strips { "strip" } else { "tile" });
+        let blur = GpuBlur::new(device, queue, strips).expect("shader");
         blur.enabled.store(true, Ordering::Relaxed);
         for (w, h, r, passes) in [
             (301, 257, 4, 3),
             (640, 300, 64, 3),
             (300, 513, 110, 1),
             (517, 260, 1, 3),
+            (1, 33, MAX_RADIUS, 1),
+            (257, 1, MAX_RADIUS, 1),
         ] {
             let mut cpu = layer(w, h);
             let mut gpu = cpu.clone();
@@ -486,7 +568,17 @@ mod tests {
                 blur.box_blur(gpu.data_mut(), w, h, r, passes),
                 "{w}x{h} r{r}"
             );
-            assert!(cpu.data() == gpu.data(), "{w}x{h} r{r} x{passes} differs");
+            if let Some(i) = cpu.data().iter().zip(gpu.data()).position(|(a, b)| a != b) {
+                panic!(
+                    "{w}x{h} r{r} x{passes} differs at ({}, {}), channel {}: CPU {}, GPU {}",
+                    (i / 4) % w as usize,
+                    (i / 4) / w as usize,
+                    i % 4,
+                    cpu.data()[i],
+                    gpu.data()[i],
+                );
+            }
+            assert_eq!(cpu.data().len(), gpu.data().len());
         }
     }
 
@@ -494,16 +586,17 @@ mod tests {
     /// the layer is left as it was for the CPU.
     #[test]
     fn the_card_declines_what_it_should_not_do() {
-        let Some((device, queue)) = device() else {
+        let Some((device, queue, strips)) = device() else {
             return;
         };
-        let blur = GpuBlur::new(device, queue).expect("shader");
+        let blur = GpuBlur::new(device, queue, strips).expect("shader");
         let mut pm = layer(300, 300);
         let before = pm.clone();
         assert!(!blur.box_blur(pm.data_mut(), 300, 300, 4, 3), "off");
         blur.enabled.store(true, Ordering::Relaxed);
         assert!(!blur.box_blur(pm.data_mut(), 300, 300, MAX_RADIUS + 1, 1));
         assert!(!blur.box_blur(pm.data_mut(), 300, 299, 4, 3));
+        assert!(!blur.box_blur(pm.data_mut(), u32::MAX, u32::MAX, 4, 3));
         assert!(pm.data() == before.data());
     }
 
@@ -517,7 +610,7 @@ mod tests {
     fn compare_a_page_of_shadows() {
         use tracedraw_core::geometry::{Rect, Size, Vec2};
         use tracedraw_core::{Color, Document, Fill, Shape, ShapeKind};
-        let Some((device, queue)) = device() else {
+        let Some((device, queue, strips)) = device() else {
             eprintln!("no wgpu adapter; skipped");
             return;
         };
@@ -575,7 +668,7 @@ mod tests {
         tracedraw_render::accel::set_blur_accelerator(None);
         let _ = time("processor (warm-up)");
         let cpu = time("processor");
-        let blur = Arc::new(GpuBlur::new(device, queue).expect("shader"));
+        let blur = Arc::new(GpuBlur::new(device, queue, strips).expect("shader"));
         blur.enabled.store(true, Ordering::Relaxed);
         tracedraw_render::accel::set_blur_accelerator(Some(blur));
         let _ = time("graphics card (warm-up)");

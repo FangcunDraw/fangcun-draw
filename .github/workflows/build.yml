@@ -98,6 +98,12 @@ jobs:
         run: |
           python3 scripts/ci/test_check_shortcut_discovery.py
           python3 scripts/ci/check_shortcut_discovery.py
+      # Preview builds pin Rust 1.97.0, run --locked and print the commit and
+      # toolchain they used (scripts/ci/check_preview_toolchain.py, #802).
+      - name: Preview toolchain
+        run: |
+          python3 scripts/ci/test_check_preview_toolchain.py
+          python3 scripts/ci/check_preview_toolchain.py
       # Pinned so the clippy gate matches what contributors run locally;
       # bump it together with the version noted in AGENTS.md.
       - uses: dtolnay/rust-toolchain@1.97.0

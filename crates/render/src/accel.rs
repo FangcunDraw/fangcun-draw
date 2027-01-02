@@ -106,6 +106,19 @@ mod tests {
         }
     }
 
+    // An adapter can refuse a valid layer after a failed readback. Exercise
+    // that path without a graphics device or a second global test fixture.
+    struct Declining(AtomicUsize, std::thread::ThreadId);
+
+    impl BlurAccelerator for Declining {
+        fn box_blur(&self, _: &mut [u8], _: u32, _: u32, _: u32, _: u32) -> bool {
+            if std::thread::current().id() == self.1 {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+            false
+        }
+    }
+
     /// The card is asked only on screen and only for large layers; the
     /// guard puts back what was there before.
     #[test]
@@ -136,6 +149,22 @@ mod tests {
         }
         box_blur(&mut big, 4, 3);
         assert_eq!(c.0.load(Ordering::SeqCst), 2);
+        let declined = Arc::new(Declining(AtomicUsize::new(0), std::thread::current().id()));
+        set_blur_accelerator(Some(declined.clone()));
+        let mut layer = tiny_skia::Pixmap::new(301, 257).expect("layer");
+        for (i, pixel) in layer.data_mut().chunks_exact_mut(4).enumerate() {
+            let alpha = (i % 251) as u8;
+            pixel.copy_from_slice(&[alpha, alpha / 2, 0, alpha]);
+        }
+        let mut expected = layer.clone();
+        crate::box_blur_passes(&mut expected, 4, 3);
+        assert_ne!(layer.data(), expected.data());
+        {
+            let _screen = on_screen(true);
+            box_blur(&mut layer, 4, 3);
+        }
         set_blur_accelerator(None);
+        assert_eq!(declined.0.load(Ordering::SeqCst), 1);
+        assert!(layer.data() == expected.data(), "fallback changed pixels");
     }
 }

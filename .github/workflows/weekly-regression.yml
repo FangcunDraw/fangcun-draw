@@ -32,3 +32,99 @@ jobs:
       - name: Record revision and outcome
         if: always()
         run: echo "$GITHUB_SHA — ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+  regression-windows-x64:
+    runs-on: windows-latest
+    # A full workspace build and test on Windows is slower than on Linux, so
+    # allow 120 minutes (more than the Linux job's 100) to avoid killing a
+    # healthy but slow run. No test is skipped or limited.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Record adapter and verify both formula anchors and the blur
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p tracedraw --lib -- --exact --nocapture \
+            gpu_fx::tests::the_card_blurs_exactly_as_the_cpu \
+            ui::formula_dialog::tests::a_formula_comes_in_upright \
+            ui::formula_dialog::tests::an_off_origin_formula_keeps_its_ink_anchor_after_repeated_edits \
+            2>&1 | tee windows-probes.log
+          grep -F 'test result: ok. 3 passed' windows-probes.log
+          grep -F 'Checking strip blur' windows-probes.log
+      - name: Workspace and editor tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --workspace --no-fail-fast 2>&1 | tee weekly-regression-windows-x64.log
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-regression-windows-x64-log
+          path: weekly-regression-windows-x64.log
+          if-no-files-found: warn
+      - name: Write job summary
+        if: always()
+        shell: bash
+        run: |
+          log="weekly-regression-windows-x64.log"
+          has_result=$(grep -c 'test result:' "$log" 2>/dev/null || true)
+          : "${has_result:=0}"
+          {
+            echo "## Weekly regression (Windows x64)"
+            echo ""
+            echo "- Commit SHA: \`${GITHUB_SHA}\`"
+            echo "- Job status: ${{ job.status }}"
+            echo ""
+            if [ ! -f "$log" ]; then
+              echo "No log file was produced; the test step did not start."
+              exit 0
+            fi
+            targets=$(grep -F 'error: test failed, to rerun pass' "$log" || true)
+            failing=$(grep -E '^test .+ \.\.\. FAILED' "$log" || true)
+            abnormal=""
+            if grep -qiE 'overflowed its stack|stack overflow' "$log"; then
+              abnormal="${abnormal}stack overflow reported by a test process; "
+            fi
+            if grep -qE 'STATUS_STACK_OVERFLOW|STATUS_ACCESS_VIOLATION|SIGABRT|signal: [0-9]+|process didn.t exit successfully' "$log"; then
+              abnormal="${abnormal}a test process was terminated by a signal or abort; "
+            fi
+            if grep -q 'error: could not compile' "$log"; then
+              abnormal="${abnormal}a target failed to compile; "
+            fi
+            if [ "$has_result" -eq 0 ] && [ "${{ job.status }}" != "success" ]; then
+              abnormal="${abnormal}no normal test result line although the job did not succeed (a test process exited early); "
+            fi
+            echo "### Failing test targets"
+            echo ""
+            if [ -n "$targets" ]; then
+              echo '```'
+              echo "$targets"
+              echo '```'
+            else
+              echo "None: every target that ran reported a result with no failure."
+            fi
+            echo ""
+            echo "### Failing test cases"
+            echo ""
+            if [ -n "$failing" ]; then
+              echo '```'
+              echo "$failing"
+              echo '```'
+            else
+              echo "None."
+            fi
+            echo ""
+            echo "### Abnormal abort"
+            echo ""
+            if [ -n "$abnormal" ]; then
+              echo "$abnormal"
+            else
+              echo "None: no early exit, signal or stack overflow marker in the log."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
