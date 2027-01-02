@@ -16,22 +16,34 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 
-/// Where the data of each lent face starts, to know them by.
-static LENT: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+/// A database can be dropped or reject a face. Its former buffer address
+/// must not make an unrelated document font in that allocation non-embeddable.
+struct LentFace {
+    start: usize,
+    owner: Weak<Vec<u8>>,
+}
 
-/// Mark `data` as a face read from the system.
-pub(crate) fn mark_lent(data: &[u8]) {
+static LENT: Mutex<Vec<LentFace>> = Mutex::new(Vec::new());
+
+/// Mark the buffer while the database owns it, without keeping it alive.
+pub(crate) fn mark_lent(data: &Arc<Vec<u8>>) {
     if let Ok(mut lent) = LENT.lock() {
-        lent.push(data.as_ptr() as usize);
+        lent.retain(|entry| entry.owner.strong_count() != 0);
+        lent.push(LentFace {
+            start: data.as_ptr() as usize,
+            owner: Arc::downgrade(data),
+        });
     }
 }
 
 /// `data` is a face read from the system (not from a file).
 pub(crate) fn is_lent(data: &[u8]) -> bool {
-    LENT.lock()
-        .is_ok_and(|lent| lent.contains(&(data.as_ptr() as usize)))
+    LENT.lock().is_ok_and(|lent| {
+        lent.iter()
+            .any(|face| face.start == data.as_ptr() as usize && face.owner.strong_count() != 0)
+    })
 }
 
 /// What the loaded faces answer to: their family names and their
@@ -118,7 +130,7 @@ pub(crate) fn add(
 ) -> Vec<fontdb::ID> {
     let mut added = Vec::new();
     for data in faces {
-        mark_lent(data.as_slice());
+        mark_lent(&data);
         let source: std::sync::Arc<dyn AsRef<[u8]> + Sync + Send> = data;
         added.extend(super::load_source(db, fontdb::Source::Binary(source)));
     }
@@ -347,14 +359,82 @@ mod tests {
     /// elsewhere are not.
     #[test]
     fn a_lent_face_is_known_by_its_data() {
-        // Lent faces are known by where they lie, and the faces the
-        // application lends stay loaded; freed here, the next font a test
-        // running beside this one read into the same place passed for lent.
-        let lent: &[u8] = SELAWIK.to_vec().leak();
+        let lent = Arc::new(SELAWIK.to_vec());
         let other = SELAWIK.to_vec();
-        mark_lent(lent);
-        assert!(is_lent(lent));
+        mark_lent(&lent);
+        assert!(is_lent(&lent));
         assert!(!is_lent(&other));
-        assert_eq!(checksum(lent), checksum(&other));
+        assert_eq!(checksum(&lent), checksum(&other));
+
+        // Take back the very same allocation after its owner is gone.
+        let bytes = Arc::try_unwrap(lent).expect("no permanent font reference");
+        assert!(!is_lent(&bytes));
+    }
+
+    /// While the database keeps the buffer, the face stays lent and its
+    /// embedding stays forbidden.
+    #[test]
+    fn a_held_lent_face_stays_lent() {
+        let lent = Arc::new(SELAWIK.to_vec());
+        mark_lent(&lent);
+        // Every clone keeps the buffer alive, so the face remains lent.
+        let held = Arc::clone(&lent);
+        assert!(is_lent(&lent));
+        assert!(is_lent(&held));
+    }
+
+    /// A document font read from a file never passes for a face the
+    /// system lent, even with identical bytes in an independent
+    /// allocation.
+    #[test]
+    fn an_independent_allocation_with_the_same_bytes_is_never_lent() {
+        let lent = Arc::new(SELAWIK.to_vec());
+        mark_lent(&lent);
+        let document = SELAWIK.to_vec();
+        assert_eq!(checksum(&lent), checksum(&document));
+        assert!(is_lent(&lent));
+        assert!(!is_lent(&document));
+    }
+
+    /// Once the lent buffer is released, its address no longer counts, so
+    /// a document font in that allocation is not misjudged as lent.
+    #[test]
+    fn a_released_lent_buffer_does_not_lend_its_address() {
+        let owner = Arc::new(SELAWIK.to_vec());
+        mark_lent(&owner);
+        assert!(is_lent(&owner));
+        drop(owner);
+        // The buffer is gone; a document font that reuses the allocation
+        // is its own data and must not be refused.
+        let document = SELAWIK.to_vec();
+        assert!(!is_lent(&document));
+    }
+
+    /// A lent face whose owner is gone no longer counts, and the next
+    /// lent face prunes it, so the registry does not grow without bound.
+    #[test]
+    fn dead_lent_faces_are_pruned() {
+        // Weak handles with no owner stand for faces whose buffer is gone.
+        // Their addresses are not real allocations, so they cannot collide
+        // with a face another test lends.
+        if let Ok(mut lent) = LENT.lock() {
+            lent.extend((0..4).map(|i| LentFace {
+                start: usize::MAX - i,
+                owner: Weak::new(),
+            }));
+        }
+        // Marking a live face prunes every owner that is gone.
+        let live = Arc::new(SELAWIK.to_vec());
+        mark_lent(&live);
+        // Only the placeholder entries can sit at the very top of the
+        // address space, and all of them must be gone.
+        let remaining = LENT
+            .lock()
+            .expect("registry")
+            .iter()
+            .filter(|face| face.start >= usize::MAX - 4)
+            .count();
+        assert_eq!(remaining, 0);
+        assert!(is_lent(&live));
     }
 }
