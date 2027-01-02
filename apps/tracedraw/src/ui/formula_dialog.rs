@@ -68,8 +68,7 @@ impl App {
                 }
                 _ => Point::ZERO,
             };
-            let h = tracedraw_core::geometry::Shape::bounding_box(&laid_path).height();
-            let path = Affine::translate((at.x, at.y - h)) * laid_path;
+            let path = align_top_left(laid_path, at);
             let cmds = [
                 Command::SetShapeKind {
                     shape: id,
@@ -92,7 +91,7 @@ impl App {
         let layer = self.active_layer()?;
         let b = tracedraw_core::geometry::Shape::bounding_box(&laid_path);
         let c = self.page_rect().center();
-        let path = Affine::translate((c.x - b.width() / 2.0, c.y - b.height() / 2.0)) * laid_path;
+        let path = Affine::translate(c - b.center()) * laid_path;
         let id = self.engine.new_shape_id();
         let mut shape = Shape::new(id, ShapeKind::Path { path, closed: true });
         shape.fill = Fill::Solid(tracedraw_core::Color::BLACK);
@@ -154,6 +153,13 @@ fn fewer_nodes(path: &tracedraw_core::BezPath) -> tracedraw_core::BezPath {
 fn page_curve(laid: &tracedraw_core::BezPath) -> tracedraw_core::BezPath {
     let h = tracedraw_core::geometry::Shape::bounding_box(laid).height();
     Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, h]) * laid.clone()
+}
+
+// Reducing a glyph's nodes can move its bounds off the local origin.
+// Anchor the actual ink, including any residual left or bottom offset.
+fn align_top_left(path: tracedraw_core::BezPath, at: Point) -> tracedraw_core::BezPath {
+    let bounds = tracedraw_core::geometry::Shape::bounding_box(&path);
+    Affine::translate(at - Point::new(bounds.x0, bounds.y1)) * path
 }
 
 /// The preview: the formula drawn black on white, fitted to the room.
@@ -389,6 +395,21 @@ mod tests {
             panic!();
         };
         assert_eq!(st.spec.source, r"\frac{a}{b} + \sqrt{c}");
+    }
+
+    #[test]
+    fn an_off_origin_formula_keeps_its_ink_anchor_after_repeated_edits() {
+        let at = Point::new(101.0, 152.0);
+        let mut path = tracedraw_core::BezPath::new();
+        path.move_to((-0.125, -0.000034));
+        path.line_to((8.0, 15.75));
+        for _ in 0..3 {
+            path = align_top_left(path, at);
+            let b = tracedraw_core::geometry::Shape::bounding_box(&path);
+            assert!((b.x0 - at.x).abs() < 1e-6 && (b.y1 - at.y).abs() < 1e-6);
+            assert!((b.width() - 8.125).abs() < 1e-6);
+            assert!((b.height() - 15.750034).abs() < 1e-6);
+        }
     }
 
     /// A formula comes in upright: the page has Y up, the layout Y down,
