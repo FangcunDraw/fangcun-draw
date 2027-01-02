@@ -3,13 +3,58 @@ on:
   schedule:
     - cron: '23 19 * * 0'
   workflow_dispatch:
+    inputs:
+      clipboard_probe:
+        type: boolean
+        default: false
+        description: Run the Windows clipboard reproducer only
 permissions:
   contents: read
 concurrency:
   group: integration-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  clipboard-probe:
+    if: inputs.clipboard_probe
+    runs-on: windows-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Compile the unchanged debug suite
+        shell: pwsh
+        run: |
+          $artifacts = cargo test --locked -p tracedraw --lib --no-run --message-format=json-render-diagnostics
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $suite = @($artifacts | ForEach-Object { ConvertFrom-Json -InputObject $_ } |
+            Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.target.name -eq 'tracedraw' -and $_.executable })
+          if ($suite.Count -ne 1) { throw 'Expected exactly one editor test executable' }
+          "SUITE=$($suite[0].executable)" >> $env:GITHUB_ENV
+      - name: Compare serial and concurrent clipboard runs
+        working-directory: apps/tracedraw
+        shell: python
+        run: |
+          import os, re, subprocess, sys
+          suite = os.environ["SUITE"]
+          failures = []
+          for threads, count in [(4, 12), (1, 4), (8, 8)]:
+              for index in range(count):
+                  p = subprocess.run([suite, "clipboard::", "--test-threads", str(threads),
+                                      "--nocapture", "--color", "never"], stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, timeout=180)
+                  lines = p.stdout.decode("utf8", "replace").splitlines()
+                  results = [s for s in lines if s.startswith("test result:")]
+                  print(threads, index, hex(p.returncode & 0xffffffff), results, flush=True)
+                  if p.returncode or not results or not re.search(r"ok\. [1-9]\d* passed;", results[-1]):
+                      failures.append((threads,index,p.returncode))
+                      print("\n".join(lines[-35:]), flush=True)
+          if failures:
+              sys.exit(str(failures))
   regression:
+    if: ${{ !inputs.clipboard_probe }}
     runs-on: ubuntu-latest
     timeout-minutes: 100
     steps:
@@ -33,6 +78,7 @@ jobs:
         if: always()
         run: echo "$GITHUB_SHA — ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
   regression-windows-x64:
+    if: ${{ !inputs.clipboard_probe }}
     runs-on: windows-latest
     # A full workspace build and test on Windows is slower than on Linux, so
     # allow 120 minutes (more than the Linux job's 100) to avoid killing a
