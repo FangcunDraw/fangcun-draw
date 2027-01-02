@@ -10777,11 +10777,20 @@ mod tests {
         }));
         assert_eq!(opened, Some(1501));
         // Nested past what a file holds: not written, and the error says why.
-        let doc = nested(MAX_JSON_DEPTH / 3 + 10);
+        let mut doc = nested(MAX_JSON_DEPTH / 3 + 10);
         let err = super::on_deep_stack(|| doc.to_json().expect_err("too deep").to_string());
         assert!(err.contains("would not open again"), "{err}");
         let mut packed = Vec::new();
         assert!(doc.write_tdraw_version(&mut packed, 2).is_err());
+        // This deliberately unrepresentable fixture is over 5,000 groups
+        // deep. Dismantle it iteratively so recursive Vec destruction cannot
+        // abort the test harness after both rejection checks on Windows.
+        let mut pending = std::mem::take(&mut doc.pages[0].layers[0].shapes);
+        while let Some(mut shape) = pending.pop() {
+            if let ShapeKind::Group { children } = &mut shape.kind {
+                pending.append(children);
+            }
+        }
     }
 
     /// Bullet numbers (#1443): written as numbers, letters or Roman
