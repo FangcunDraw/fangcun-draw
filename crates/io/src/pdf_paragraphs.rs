@@ -983,17 +983,32 @@ fn links_between(blocks: &[Vec<Block>]) -> Vec<((usize, usize), (usize, usize))>
                 continue;
             }
             let width = a.width();
+            let next_width = b.width();
+            let next_word = b.first().first_word_width();
             // The text goes on: the first word of the next block would
             // not have fitted at the end of this one.
             let room = a.left() + width - a.last().right;
-            if room > b.first().first_word_width() {
+            if room > next_word {
                 continue;
             }
-            // As wide (its ragged lines may all end a little short) and
-            // as spaced.
-            if b.width() > width + 1.0
-                || (b.lines.len() > 1
-                    && (b.width() < width * 0.8 || (b.leading - a.leading).abs() > 0.1))
+            if b.lines.len() > 1
+                && (next_width < width * 0.8 || (b.leading - a.leading).abs() > 0.1)
+            {
+                continue;
+            }
+            // The widest printed line is only a lower bound on the frame.
+            // A few ragged lines on page one can underestimate it (#799).
+            // Accept a wider measure only for aligned body text crossing a
+            // page mid-sentence, and recheck the break at that wider edge.
+            if next_width > width + 1.0
+                && (b_at.0 == pi
+                    || b.lines.len() < 2
+                    || (a.left() - b.left()).abs() > LINE_UP_MM
+                    || b.indent.abs() > LINE_UP_MM
+                    || next_width - width > (2.0 * a.first().em()).min(width * 0.1)
+                    || a.left() + next_width - a.last().right > next_word
+                    || !a.last().text().trim_end().ends_with(char::is_alphanumeric)
+                    || !b.first().text().trim_start().starts_with(char::is_lowercase))
             {
                 continue;
             }
@@ -1494,6 +1509,30 @@ mod tests {
             .shapes
             .iter()
             .all(|s| matches!(s.kind, ShapeKind::Text { frame: None, .. })));
+    }
+
+    #[test]
+    fn a_wider_second_page_still_needs_evidence_of_continuation() {
+        let linked = |end: &str, last_width, start: &str, left, width| {
+            let (a, wa) = page(&[
+                ("First line of text", 20.0, 30.0, 96.0),
+                (end, 20.0, 25.0, last_width),
+            ]);
+            let (b, wb) = page(&[
+                (start, left, 270.0, width),
+                ("last line.", left, 265.0, 25.0),
+            ]);
+            let blocks = [(&a, &wa), (&b, &wb)]
+                .map(|(p, w)| blocks_of(&lines_of(&p.shapes, w, &HashMap::new())));
+            !links_between(&blocks).is_empty()
+        };
+        assert!(linked("was published", 92.0, "from. More text", 20.0, 99.0));
+        // Four letters fit in the extra space at the wider measure.
+        assert!(!linked("was published", 87.0, "from here", 20.0, 99.0));
+        assert!(!linked("A short paragraph.", 92.0, "from here", 20.0, 99.0));
+        assert!(!linked("was published", 92.0, "New paragraph", 20.0, 99.0));
+        assert!(!linked("was published", 92.0, "from here", 25.0, 99.0));
+        assert!(!linked("was published", 95.0, "somewhere else", 20.0, 110.0));
     }
 
     /// Body text whose last line on a page is full goes on at the top of
