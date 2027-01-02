@@ -313,7 +313,16 @@ pub fn audit(dockers: bool, dialogs: bool, options: bool) -> Vec<Missing> {
         app.show_dockers = false;
     }
     if dialogs {
-        for dialog in crate::ui::dialogs::tests::all_dialogs(&app) {
+        for mut dialog in crate::ui::dialogs::tests::all_dialogs(&app) {
+            // Exercise all external paste choices even on a headless runner
+            // with no clipboard, without querying the user's clipboard.
+            if let crate::ui::dialogs::Dialog::PasteSpecial(st) = &mut dialog {
+                st.loaded = true;
+                st.has_text = true;
+                st.is_svg = true;
+                st.has_image = true;
+                st.choice = 3;
+            }
             let name = format!("{dialog:?}");
             let name = name.split(['(', ' ', '{']).next().unwrap_or("").to_string();
             app.dialog = dialog;

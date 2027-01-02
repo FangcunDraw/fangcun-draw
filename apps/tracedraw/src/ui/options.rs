@@ -4315,6 +4315,10 @@ fn spelling_tab(app: &mut App, ui: &mut Ui) {
                                     system.join(", ")
                                 ),
                             )
+                            .rich_tip(crate::ui::tips::pair(
+                                "options.windows_spell_checker",
+                                "options.spelling_note",
+                            ))
                             .changed()
                         {
                             p.disabled_dictionaries.retain(|n| n != name);

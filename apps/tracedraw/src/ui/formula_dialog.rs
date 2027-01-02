@@ -411,9 +411,15 @@ mod tests {
         let b = tracedraw_core::geometry::Shape::bounding_box(path);
         let mid = b.x0 + 0.6 * b.width();
         let top = |right: bool| {
-            path.elements()
-                .iter()
-                .filter_map(|e| e.end_point())
+            use kurbo::{ParamCurve, ParamCurveExtrema};
+            // Curved glyphs can reach their highest point between nodes.
+            path.segments()
+                .flat_map(|segment| {
+                    [0.0, 1.0]
+                        .into_iter()
+                        .chain(segment.extrema())
+                        .map(move |t| segment.eval(t))
+                })
                 .filter(|p| (p.x > mid) == right)
                 .map(|p| p.y)
                 .fold(f64::MIN, f64::max)
