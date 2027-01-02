@@ -257,19 +257,28 @@ impl GpuBlur {
         let index = self.queue.submit([enc.finish()]);
         let failed = [memory, validation].map(|g| pollster::block_on(g.pop()));
         if let Some(e) = failed.iter().flatten().next() {
+            #[cfg(test)]
+            eprintln!("GPU error scope: {e:?}");
             log::warn!("the graphics card could not blur a shadow: {e}");
             return None;
         }
         let (tx, rx) = std::sync::mpsc::channel();
         read.map_async(wgpu::MapMode::Read, .., move |r| {
+            #[cfg(test)]
+            eprintln!("GPU readback callback: {r:?}");
             let _ = tx.send(r.is_ok());
         });
-        d.poll(wgpu::PollType::Wait {
+        let polled = d.poll(wgpu::PollType::Wait {
             submission_index: Some(index),
             timeout: Some(std::time::Duration::from_secs(5)),
-        })
-        .ok()?;
-        if !rx.recv_timeout(std::time::Duration::from_secs(5)).ok()? {
+        });
+        #[cfg(test)]
+        eprintln!("GPU poll: {polled:?}");
+        polled.ok()?;
+        let mapped = rx.recv_timeout(std::time::Duration::from_secs(5));
+        #[cfg(test)]
+        eprintln!("GPU readback channel: {mapped:?}");
+        if !mapped.ok()? {
             return None;
         }
         let out = read.get_mapped_range(..).ok()?.to_vec();
@@ -382,6 +391,7 @@ mod tests {
             ..Default::default()
         };
         let adapter = pollster::block_on(instance.request_adapter(&options)).ok()?;
+        eprintln!("GPU test adapter: {:?}", adapter.get_info());
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
     }
 

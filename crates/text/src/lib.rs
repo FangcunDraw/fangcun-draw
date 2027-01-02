@@ -4391,12 +4391,16 @@ impl FontSystem {
         let weight = fontdb::Weight(target);
         let base = weight_base(family);
         // The stand-in the user chose comes first (#936).
-        let chosen = chosen.then(|| self.chosen_substitute(family)).flatten();
-        let mut fams: Vec<fontdb::Family> = chosen
-            .as_deref()
-            .map(fontdb::Family::Name)
-            .into_iter()
-            .collect();
+        // The picker includes legacy family names. Resolve those just as
+        // a directly selected face before trying automatic replacements.
+        if let Some((id, _)) = chosen
+            .then(|| self.chosen_substitute(family))
+            .flatten()
+            .and_then(|name| self.own_face(&db, &name, bold, italic))
+        {
+            return Some((id, target));
+        }
+        let mut fams = Vec::new();
         fams.extend(
             substitutes(base.unwrap_or(family))
                 .into_iter()
@@ -4556,6 +4560,13 @@ impl FontSystem {
         }
         let id = self.face_for(family, false, false)?;
         let db = self.db();
+        // Preserve the selected label only if it resolves to the face
+        // actually used. A removed font must still show the fallback.
+        if let Some(name) = self.chosen_substitute(family).filter(|name| {
+            self.own_face(&db, name, false, false).map(|f| f.0) == Some(id)
+        }) {
+            return Some(name);
+        }
         let face = db.face(id)?;
         face.families.first().map(|(name, _)| name.clone())
     }
@@ -10113,14 +10124,13 @@ mod tests {
     /// the text starts in the right-hand column.
     #[test]
     fn uneven_columns_take_their_own_widths_and_order() {
-        if !has_fonts() {
-            return;
-        }
-        let f = fonts();
+        // Use the same advances on every runner, including machines that
+        // have no system fonts. Keep the narrow column's exact bounds.
+        let f = system_with(&[SELAWIK]);
         let text = "word ".repeat(400);
         let lay = |para: &ParagraphStyle| {
             f.layout(&TextRequest {
-                spans: &[span(&text)],
+                spans: &[TextSpan::new(&text, "Selawik", 12.0)],
                 frame: Some(Size::new(100.0, 40.0)),
                 align: TextAlign::Left,
                 para,
@@ -15063,6 +15073,23 @@ mod tests {
         f.set_substitute("Gone Grotesk", None);
         assert_eq!(f.substitute("Gone Grotesk"), Some(auto));
         assert!(f.chosen_substitute("Gone Grotesk").is_none());
+    }
+
+    #[test]
+    fn a_session_substitute_can_use_a_legacy_family_name() {
+        let f = system_with(&[SELAWIK, QUICKSAND]);
+        let missing = "Missing label face";
+        let alias = "Quicksand Light";
+        let automatic = f.automatic_substitute(missing);
+        let expected = f.face_for(alias, false, false).expect("legacy face");
+        f.set_substitute(missing, Some(alias));
+        assert_eq!(f.face_for(missing, false, false), Some(expected));
+        assert_eq!(f.substitute(missing).as_deref(), Some(alias));
+        assert_eq!(f.automatic_substitute(missing), automatic);
+        f.set_substitute(missing, Some("Uninstalled selection"));
+        assert_eq!(f.substitute(missing), automatic);
+        f.set_substitute(missing, None);
+        assert_eq!(f.substitute(missing), automatic);
     }
 
     /// The file to embed for a face is the one that draws its text
