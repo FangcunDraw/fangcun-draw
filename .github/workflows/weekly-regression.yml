@@ -3,13 +3,66 @@ on:
   schedule:
     - cron: '23 19 * * 0'
   workflow_dispatch:
+    inputs:
+      diagnostics_only:
+        description: Run only the focused Windows diagnostics on this validation branch
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
   group: integration-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  windows-file-regression:
+    if: inputs.diagnostics_only
+    name: Windows file and output diagnostics
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Run file, package, spelling and batch tests
+        shell: bash
+        run: |
+          set -o pipefail
+          git rev-parse HEAD
+          rustc -Vv
+          cargo test --locked -p tracedraw --lib -- \
+            files::tests:: clipboard::tests::android_clipboard_documents_become_a_picture_or_files \
+            instance::tests::files_the_system_opens_reach_the_inbox_and_a_restart \
+            package::tests:: spell::tests::misspelled_words_are_found_by_their_ranges \
+            batch_output::tests::csv_pdf_restart_keeps_verified_records_and_rejects_changed_rows \
+            2>&1 | tee focused.log
+          for test in a_picked_document_keeps_its_uri_and_shows_its_name desktop_bookmarks_are_read \
+            mounted_drives_memory_cards_and_shares_are_listed no_dialog_picks_a_folder_without_asking_the_platform \
+            android_clipboard_documents_become_a_picture_or_files files_the_system_opens_reach_the_inbox_and_a_restart \
+            a_package_holds_the_drawing_its_pictures_fonts_and_a_report misspelled_words_are_found_by_their_ranges \
+            csv_pdf_restart_keeps_verified_records_and_rejects_changed_rows; do
+            grep -F "::$test ... ok" focused.log || exit 1
+          done
+      - name: Exercise the two previous stack aborts independently
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p tracedraw-core --lib -- document::tests::deeply_nested_groups_open --exact 2>&1 | tee deep.log
+          grep -F '::deeply_nested_groups_open ... ok' deep.log
+      - name: Replay the table context menu
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p tracedraw --lib -- table::tests::the_context_menu_has_the_table_commands --exact 2>&1 | tee menu.log
+          grep -F '::the_context_menu_has_the_table_commands ... ok' menu.log
+      - name: Check the GPU comparison separately
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p tracedraw --lib -- gpu_fx::tests::the_card_blurs_exactly_as_the_cpu --exact --nocapture
   regression:
+    if: ${{ !inputs.diagnostics_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 100
     steps:
@@ -33,6 +86,7 @@ jobs:
         if: always()
         run: echo "$GITHUB_SHA — ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
   regression-windows-x64:
+    if: ${{ !inputs.diagnostics_only }}
     runs-on: windows-latest
     # A full workspace build and test on Windows is slower than on Linux, so
     # allow 120 minutes (more than the Linux job's 100) to avoid killing a
