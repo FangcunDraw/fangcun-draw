@@ -32,10 +32,15 @@ takes effect at once (no restart).
   back costs more than blurring them.
 - The shader does the same box blur as the processor: each pass, for
   every pixel, adds the `2r + 1` pixels about it along the row (then the
-  column), the edge pixel repeated past the edge, and divides rounding
-  down; three passes of radius `r` (at most 64) for a shadow, one pass of
+  column), the edge pixel repeated past the edge, and rounds the average
+  to the nearest level. It uses three passes of radius `r` (at most 64)
+  for a shadow, one pass of
   `1.7 r` (at most 110) for an even ("Average") feather. The result is
   the same pixels, byte for byte (`gpu_fx::tests::the_card_blurs_exactly_as_the_cpu`).
+- When the compute shader runs on a Direct3D 12 software adapter, each
+  lane slides a sum along a strip of up to 256 pixels. This avoids
+  emulating shared tile memory and barriers. The five-second device
+  wait and the pixel comparison are the same for both paths.
 - Only renders shown on screen use it (`RenderOptions::draft`): the
   canvas, its backdrop, object thumbnails and the tray. Exports,
   printing, Convert to Bitmap and the `.cdr` shadow pictures always blur
