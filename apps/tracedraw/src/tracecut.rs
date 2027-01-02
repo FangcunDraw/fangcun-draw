@@ -648,6 +648,8 @@ pub struct TraceCutState {
     /// Opened from the TraceCut panel on one tool: no tool list, the
     /// settings beside the preview (#5823).
     pub focused: bool,
+    /// Reveal the production ticket once when launched from Fangcun.
+    pub reveal_ticket: bool,
 }
 
 /// A zoomed or panned preview: interface points per millimetre and the

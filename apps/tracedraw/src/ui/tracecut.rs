@@ -292,16 +292,27 @@ fn settings_part(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, max_h: f32)
                 }
                 super::fc_jobs::show(app, ui);
                 ui.push_id(("fc_ticket", app.engine.instance(), app.page), |ui| {
-                    ui.collapsing(tr("fc_ticket.title"), |ui| {
-                        {
+                    let reveal = std::mem::take(&mut st.reveal_ticket);
+                    if reveal {
+                        ui.scroll_to_cursor(Some(egui::Align::TOP));
+                    }
+                    egui::CollapsingHeader::new(tr("fc_ticket.title"))
+                        .open(reveal.then_some(true))
+                        .show(ui, |ui| {
                             let b = app.tracecut_selection_box().unwrap_or_else(|| app.page_rect());
                             let size = format!("{:.2} × {:.2} mm", b.width(), b.height());
-                            let print = super::fc_ticket::show(ui, st.settings.cost.copies, app.doc().pages.len() as u32, &size, app, deal.as_ref());
+                            let print = super::fc_ticket::show(
+                                ui,
+                                st.settings.cost.copies,
+                                app.doc().pages.len() as u32,
+                                &size,
+                                app,
+                                deal.as_ref(),
+                            );
                             if let Some(text) = print {
                                 super::fc_print::save(app, &text, true);
                             }
-                        }
-                    });
+                        });
                 });
                 ui.horizontal_wrapped(|ui| {
                     use crate::ui::btn_icons::Ib;

@@ -425,6 +425,7 @@ PNG/PDF/SVG and cached CDR output keep its appearance. See
 | Quick Start: review Chinese order fields and resolve conflicting values before applying them to the draft; notes and data sources stay in memory | in review |
 | Replay the guided tour from Help and follow highlighted controls (#307) | works |
 | Welcome Screen with tabs; its document tab closes to a house that shows it again (see `behavior/documents.md`) | works |
+| [Fangcun menu and welcome shortcuts](behavior/fangcun-menu.md) for AI, image tools, print production, quoting and tickets | implemented, pending verification |
 | [Welcome Screen start page](fangcun/e91-welcome.md) with recent and template cards, a language picker, file drop previews and a single column in small windows (#308) | implemented, pending verification |
 | Help > Benchmark (also in Options > General): scores from 1.0 to 9.9 for the processor (all cores and one), the memory and the graphics, the overall score the lowest; under 4.0 a warning that large drawings will be slow on this computer, and Light zoom turned on; the results with and without hardware acceleration kept side by side; Copy Results as text (see `behavior/benchmark.md`) | works |
 | About box with the banner, icon, facts (author, license, source code, co-author) and copyright; opens from the Welcome Screen too (see `behavior/about-and-startup.md`) | works |

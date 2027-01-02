@@ -10,12 +10,14 @@ pub(super) fn requested(app: &App, ui: &Ui) -> bool {
         .unwrap_or(false)
 }
 
+pub(crate) fn request_connections(app: &App, ui: &Ui) {
+    ui.data_mut(|d| d.insert_temp(jump(app), true));
+    ui.ctx().request_repaint();
+}
+
 fn activate(app: &mut App, ui: &Ui, key: &str) {
     match key {
-        "conn.title" => {
-            ui.data_mut(|d| d.insert_temp(jump(app), true));
-            ui.ctx().request_repaint();
-        }
+        "conn.title" => request_connections(app, ui),
         "dialog.plugins" => app.dialog = Dialog::Plugins,
         "options.appearance" => crate::ui::ai_ui::open_options(app, OptionsPage::Appearance),
         _ => unreachable!(),

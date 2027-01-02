@@ -1891,14 +1891,13 @@ pub(crate) mod invoke {
     }
 }
 
-/// The menus of the menu bar in order, with their title keys: File, Edit,
-/// View, Object, Text (with Table as a submenu), Image, Effects, Page,
-/// Tools, Window, Help. The keys keep their historical names (`layout`
-/// for Page, `bitmaps` for Image) so saved shortcuts keep working.
-pub(crate) fn all_menus() -> [(&'static str, fn(&mut App, &mut Ui)); 11] {
+/// The menu bar in order. Fangcun stays near File on narrow windows.
+/// Historical command keys keep saved shortcuts working.
+pub(crate) fn all_menus() -> [(&'static str, fn(&mut App, &mut Ui)); 12] {
     [
         ("menu.file", file_menu),
         ("menu.edit", edit_menu),
+        ("menu.fangcun", fangcun_menu),
         ("menu.view", view_menu),
         ("menu.object", object_menu),
         ("menu.text", text_menu),
@@ -1912,7 +1911,34 @@ pub(crate) fn all_menus() -> [(&'static str, fn(&mut App, &mut Ui)); 11] {
 }
 
 /// The menus the bar shows with no drawing open.
-const MENUS_WITHOUT_DRAWING: [&str; 4] = ["menu.file", "menu.tools", "menu.window", "menu.help"];
+const MENUS_WITHOUT_DRAWING: [&str; 5] = [
+    "menu.file",
+    "menu.tools",
+    "menu.fangcun",
+    "menu.window",
+    "menu.help",
+];
+
+pub(super) mod fangcun;
+
+fn fangcun_menu(app: &mut App, ui: &mut Ui) {
+    // Aliases must not replace canonical paths when collecting or invoking commands.
+    if invoke::active() {
+        return;
+    }
+    for (i, group) in fangcun::GROUPS.iter().enumerate() {
+        if i > 0 {
+            sep(ui);
+        }
+        for &tool in *group {
+            let tip = tool.blocked(app).map(tr);
+            let key = tool.key();
+            if item_tip(ui, key, "", tip.is_none(), tip.as_deref()) {
+                tool.open(app, ui);
+            }
+        }
+    }
+}
 
 /// Walk the menus without showing them, in a Ui of their own far off
 /// the screen, so nothing is drawn, hit or laid out beside the real
@@ -2479,9 +2505,8 @@ mod tests {
         all_menus().to_vec()
     }
 
-    /// The menu bar holds eleven menus in this order: File, Edit, View,
-    /// Object, Text, Image, Effects, Page, Tools, Window, Help. Table is
-    /// a submenu of Text and the trace commands sit under Image > Trace;
+    /// The original eleven menus retain their order around Fangcun.
+    /// Table is a submenu of Text and the trace commands sit under Image > Trace;
     /// the command keys stay as they were, so saved shortcuts still work.
     #[test]
     fn the_menu_bar_lists_eleven_menus_in_order() {
@@ -2491,6 +2516,7 @@ mod tests {
             [
                 "menu.file",
                 "menu.edit",
+                "menu.fangcun",
                 "menu.view",
                 "menu.object",
                 "menu.text",
@@ -2506,8 +2532,8 @@ mod tests {
         assert_eq!(
             titles,
             [
-                "File", "Edit", "View", "Object", "Text", "Image", "Effects", "Page", "Tools",
-                "Window", "Help",
+                "File", "Edit", "Fangcun", "View", "Object", "Text", "Image", "Effects", "Page",
+                "Tools", "Window", "Help",
             ]
         );
         for key in MENUS_WITHOUT_DRAWING {
@@ -2557,7 +2583,14 @@ mod tests {
                 .position(|e| e.path.first().map(String::as_str) == Some(menu))
                 .unwrap_or_else(|| panic!("{menu} has no command"))
         };
-        let order: Vec<usize> = keys.iter().map(|k| first(k)).collect();
+        // Fangcun repeats existing commands so they remain discoverable,
+        // while the command registry keeps only the original canonical rows.
+        assert!(!entries.iter().any(|e| e.path.first().is_some_and(|k| k == "menu.fangcun")));
+        let order: Vec<usize> = keys
+            .iter()
+            .filter(|k| **k != "menu.fangcun")
+            .map(|k| first(k))
+            .collect();
         assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
     }
 
@@ -2576,6 +2609,51 @@ mod tests {
             }
         });
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn fangcun_menu_lists_all_start_tools_and_opens_remix() {
+        let ctx = crate::theme::ui_context();
+        let mut app = mixed_app();
+        app.settings.ai_enabled = true;
+        let tools: Vec<_> = fangcun::GROUPS.iter().flat_map(|g| g.iter().copied()).collect();
+        for tool in fangcun::START {
+            assert!(tools.contains(&tool));
+        }
+        let target = tools.iter().position(|t| *t == fangcun::Tool::Remix).expect("remix");
+        replay::start(target);
+        run_frame(&ctx, |ui| fangcun_menu(&mut app, ui));
+        let (hit, rows) = replay::finish();
+        assert_eq!(rows, tools.len());
+        assert_eq!(hit.as_deref(), Some("aigen.mode_remix"));
+        assert!(app.ai_image.mode == crate::ai_image::Mode::Remix);
+        assert!(app.docker_open(DockerTab::AiGenerate));
+    }
+
+    #[test]
+    fn fangcun_routes_keep_settings_off_and_open_the_requested_production_page() {
+        use fangcun::Tool;
+        let ctx = crate::theme::ui_context();
+        let mut app = mixed_app();
+        app.settings.ai_enabled = false;
+        app.settings.tracecut.show = true;
+        run_frame(&ctx, |ui| {
+            Tool::Create.open(&mut app, ui);
+            assert!(matches!(app.dialog, Dialog::Options));
+            assert!(!app.ai_features_on());
+            app.selection.clear();
+            assert_eq!(Tool::Trace.blocked(&app), Some("aiimg.need_bitmap"));
+            Tool::Imposition.open(&mut app, ui);
+            assert!(matches!(&app.dialog, Dialog::Print(st) if st.tab == 3));
+            if Tool::Batch.blocked(&app).is_none() {
+                Tool::Batch.open(&mut app, ui);
+                assert!(matches!(&app.dialog, Dialog::Print(st) if st.tab == 7));
+            }
+            Tool::Ticket.open(&mut app, ui);
+            assert!(matches!(&app.dialog, Dialog::TraceCut(st) if st.reveal_ticket));
+            Tool::Quote.open(&mut app, ui);
+            assert!(matches!(&app.dialog, Dialog::TraceCut(st) if st.settings.cost.customer_quote));
+        });
     }
 
     #[test]
@@ -3740,7 +3818,7 @@ mod tests {
         let mut app = mixed_app();
         let mut taken = Vec::new();
         let mut letter = ' ';
-        for key in ["menu.file", "menu.edit", "menu.view", "menu.object"] {
+        for key in ["menu.file", "menu.edit", "menu.fangcun", "menu.view", "menu.object"] {
             let c = access::choose(&tr(key), &taken).map(|a| a.1).unwrap_or(' ');
             taken.push(c);
             letter = c;

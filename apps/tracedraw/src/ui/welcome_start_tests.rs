@@ -225,3 +225,45 @@ fn recent_folders_shorten_with_the_available_width_and_hide_picker_uris() {
     let picked = Path::new("/content/content:%2F%2Fprivate%2Fid/drawing.tdraw");
     assert_eq!(recent_folder(picked, 180.0), "");
 }
+
+#[test]
+fn start_tools_open_settings_and_the_chosen_image_mode() {
+    use crate::ui::dialogs::Dialog;
+    use crate::ui::menus::fangcun::Tool;
+    for tool in [Tool::Settings, Tool::Remix, Tool::Vector] {
+        let (ctx, mut app) = setup();
+        app.settings.ai_enabled = true;
+        let before = app.docs.len();
+        frame(&ctx, &mut app, DESKTOP, 1.0, vec![]);
+        let out = frame(&ctx, &mut app, DESKTOP, 1.0, vec![]);
+        click(&ctx, &mut app, label(&out, &tr(tool.key())).center());
+        if tool == Tool::Settings {
+            assert!(matches!(app.dialog, Dialog::Options));
+            assert_eq!(app.docs.len(), before);
+        } else {
+            assert!(!app.show_welcome);
+            assert_eq!(app.docs.len(), before.max(1));
+            let mode = if tool == Tool::Remix {
+                crate::ai_image::Mode::Remix
+            } else {
+                crate::ai_image::Mode::Vector
+            };
+            assert!(app.ai_image.mode == mode && !app.ai_image.info);
+        }
+    }
+}
+
+#[test]
+fn narrow_start_tools_fit_and_keep_their_order() {
+    with_thread_language("zh-CN", || {
+        for width in [180.0, 360.0] {
+            let (ctx, mut app) = setup();
+            let size = vec2(width, 1600.0);
+            frame(&ctx, &mut app, size, 1.0, vec![]);
+            let out = frame(&ctx, &mut app, size, 1.0, vec![]);
+            let tools = crate::ui::menus::fangcun::START.map(|t| label(&out, &tr(t.key())));
+            assert!(tools.iter().all(|r| r.left() >= 0.0 && r.right() <= width + 1.0));
+            assert!(tools.windows(2).all(|p| p[1].top() >= p[0].top()));
+        }
+    });
+}

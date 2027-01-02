@@ -598,6 +598,45 @@ fn quick_actions(app: &mut App, ui: &mut Ui, stacked: bool) {
     }
 }
 
+/// Equal columns keep long translations inside the viewport at high zoom.
+fn quick_tools(app: &mut App, ui: &mut Ui) {
+    use super::menus::fangcun::START;
+
+    ui.strong(format!("{} · {}", tr("menu.fangcun"), tr("welcome.quick_tools")));
+    let gap = 4.0;
+    let available = ui.available_width();
+    let columns = if available >= 560.0 {
+        5
+    } else if available >= 220.0 {
+        2
+    } else {
+        1
+    };
+    let width = ((available + gap) / columns as f32 - gap).max(1.0);
+    for row in START.chunks(columns) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for &tool in row {
+                let label = tr(tool.key());
+                let reason = tool.blocked(app);
+                let button = egui::Button::new(label.as_str())
+                    .truncate()
+                    .min_size(egui::vec2(width, 26.0));
+                let r = ui.add_enabled_ui(reason.is_none(), |ui| {
+                    ui.add_sized([width, 26.0], button)
+                }).inner;
+                super::keyboard_actions::mark(ui, &r);
+                if let Some(key) = reason {
+                    r.rich_disabled_tip(tr(key));
+                } else if r.rich_tip(label).clicked() {
+                    tool.open(app, ui);
+                }
+            }
+        });
+    }
+    ui.add_space(6.0);
+}
+
 fn get_started(app: &mut App, ui: &mut Ui, stacked: bool) {
     use super::btn_icons::Ib;
     if app.settings.welcome_entry.is_none() {
@@ -618,6 +657,7 @@ fn get_started(app: &mut App, ui: &mut Ui, stacked: bool) {
         ui.add(egui::Label::new(tr("welcome.learn_1_body")).wrap());
     }
     quick_actions(app, ui, stacked);
+    quick_tools(app, ui);
     if stacked {
         start_buttons(app, ui);
         if !crate::files::WEB {

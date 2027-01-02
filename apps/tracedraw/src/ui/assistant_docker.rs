@@ -23,7 +23,7 @@ pub(super) mod diagnosis;
 pub(crate) mod escape;
 mod history;
 mod sessions;
-mod shortcuts;
+pub(super) mod shortcuts;
 mod suggestions;
 mod timeline;
 mod permission_card;
