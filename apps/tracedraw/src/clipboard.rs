@@ -1711,6 +1711,15 @@ impl App {
             mark: self.clipboard.as_ref().map(|cb| cb.system),
             above: self.focus_paste_reference(),
         };
+        // A fixture must never launch a real reader and then orphan it by
+        // swapping the receiver. Keep the production request and destination.
+        #[cfg(test)]
+        if self.internal_paste_fixture {
+            send.send(Ok(PreparedPaste::Internal)).expect("paste result");
+            self.clipboard_paste = Some(pending);
+            self.status = tr("status.pasting");
+            return;
+        }
         match std::thread::Builder::new()
             .name("clipboard-paste".into())
             .spawn(move || {
@@ -1779,14 +1788,8 @@ impl App {
 
     #[cfg(test)]
     pub(crate) fn complete_internal_paste_for_test(&mut self) {
-        if let Some(pending) = self.clipboard_paste.as_mut() {
-            // Keep the request's destination, but make the result independent
-            // of the desktop clipboard available to a test runner.
-            let (send, ready) = std::sync::mpsc::channel();
-            pending.ready = ready;
-            send.send(Ok(PreparedPaste::Internal)).expect("paste result");
-            self.poll_clipboard_paste();
-        }
+        assert!(self.internal_paste_fixture);
+        assert!(!self.poll_clipboard_paste(), "fixture still waiting for a reader");
     }
 
     fn clipboard_paste_failed(&mut self, error: &str) {
@@ -3098,6 +3101,7 @@ mod tests {
     #[test]
     fn paste_above_selection_lands_in_front_of_the_selection() {
         let mut app = App::headless();
+        app.internal_paste_fixture = true;
         let rect = |app: &mut App, x: f64| {
             app.new_shape(ShapeKind::Rect {
                 rect: tracedraw_core::geometry::Rect::new(x, 10.0, x + 20.0, 30.0),
@@ -3149,6 +3153,7 @@ mod tests {
     #[test]
     fn paste_above_selection_inside_a_group_lands_beside_the_object() {
         let mut app = App::headless();
+        app.internal_paste_fixture = true;
         let rect = |app: &mut App, x: f64| {
             app.new_shape(ShapeKind::Rect {
                 rect: tracedraw_core::geometry::Rect::new(x, 10.0, x + 20.0, 30.0),
@@ -3511,6 +3516,30 @@ mod tests {
             .collect();
         assert_eq!(order, vec![reference, pasted, top]);
         assert_eq!(app.engine.history_labels().0.len(), steps + 1);
+    }
+
+    #[test]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn an_internal_fixture_never_starts_a_native_reader() {
+        let mut app = copied(&svg_text());
+        app.internal_paste_fixture = true;
+        let before = shape_count(&app);
+        for i in 1..=3 {
+            let (probe, observed) = std::sync::mpsc::channel();
+            app.start_clipboard_paste(None, move || {
+                let _ = probe.send(());
+                Err("unexpected native read".into())
+            });
+            assert_eq!(
+                observed.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected),
+                "the unused reader must be dropped before the request returns"
+            );
+            assert!(app.clipboard_paste_busy());
+            app.complete_internal_paste_for_test();
+            assert!(!app.clipboard_paste_busy());
+            assert_eq!(shape_count(&app), before + i);
+        }
     }
 
     #[test]
